@@ -3,6 +3,9 @@
   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
     <BuildActionEntries>
       <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="FACE30000000000000000001" BuildableName="SideAWidget.appex" BlueprintName="SideAWidget" ReferencedContainer="container:Vinyl.xcodeproj"/>
+      </BuildActionEntry>
+      <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
         <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="E13F628763F9504FC360A9AB" BuildableName="Vinyl.app" BlueprintName="Vinyl" ReferencedContainer="container:Vinyl.xcodeproj"/>
       </BuildActionEntry>
     </BuildActionEntries>

@@ -1,6 +1,6 @@
-# Vinyl · 原视频对照修订版
+# Side.A · 原视频对照修订版
 
-已读取用户提供的完整 [参考视频](https://github.com/ZhaoLegs/vinyl-player/releases/download/reference-assets/vinyl-reference.mp4)，提取全部 185 帧，并对打开、抽出、翻面、关闭逐帧核对。原片为 1600×1200、30fps、6.167 秒。
+已读取用户提供的完整 [参考视频](https://github.com/ZhaoLegs/Side.A/releases/download/reference-assets/vinyl-reference.mp4)，提取全部 185 帧，并对打开、抽出、翻面、关闭逐帧核对。原片为 1600×1200、30fps、6.167 秒。
 
 ## 本轮修订
 
@@ -30,7 +30,7 @@ SwiftUI 项目为 `Vinyl/Vinyl.xcodeproj`，需要 Xcode 27 SDK。源码同步�
 
 ## Xcode 原生录屏
 
-**已完成并核对原生录屏**：[下载 MP4](recordings/vinyl-native-ios27.mp4)（约 9.93 秒，1206×2622）· [成功的 Actions 记录](https://github.com/ZhaoLegs/vinyl-player/actions/runs/42477404823)。
+**已完成并核对原生录屏**：[下载 MP4](recordings/vinyl-native-ios27.mp4)（约 9.93 秒，1206×2622）· [成功的 Actions 记录](https://github.com/ZhaoLegs/Side.A/actions/runs/42477404823)。
 
 录制源码提交为 `66596571bb9bfec2a2be9e52627cb467ba34bee8`。Xcode 27.1 Release 构建通过，iOS 27.2 / iPhone 17 Pro 模拟器完成首页→打开→抽出→收回→B 面→返回首页。已查看录屏抽帧，封面、唱片标签及发行图片均显示，系统 TabView 在详情隐藏、返回后恢复。这是模拟器录制；真机性能和参考视频的像素级一致性尚未验证。
 

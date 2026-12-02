@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Run production preview policy, personal-cache cleanup and delayed favorite resolution."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+assert "enum DemoPresentationPolicy" in source, \
+    "Missing preview policy for fresh authorized users and revoked access"
+spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
+motion = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(motion)
+
+policy = motion.block(source, "enum DemoPresentationPolicy")
+ownership = motion.block(source, "enum HomeFollowOwnership").replace(
+    "UserDefaults = .standard", "UserDefaults = preferenceDefaults"
+)
+preference = motion.block(source, "static var preferred: Bool?")
+preference_harness = (
+    'enum PreviewPreference { static let prefKey = "vinyl.demoLibraryEnabled"\n'
+    + preference.replace("UserDefaults.standard", "preferenceDefaults") + "\n}\n"
+)
+cache = motion.block(source, "enum HomeCache")
+for marker in ("@MainActor static func load()", "static func save(_ list:"):
+    cache = cache.replace(motion.block(cache, marker), "")
+cache = cache.replace(
+    "FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]", "testRoot"
+).replace(
+    "FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]", "testRoot"
+)
+resolver = motion.block(source, "func resolveLovedItems() async")
+commit_guard = motion.block(source, "private func canApply(_ generation: Int)").replace("private ", "")
+refresh = motion.block(source, "func refreshAccess() async")
+assert refresh.index("HomeCache.clear()") < refresh.index("lovedItems = GridScrollProfile"), \
+    "Revocation must erase personal storage before choosing an empty/preview display"
+assert "demoDisplayStash = nil" in refresh and "Self.lovedCache = []" in refresh, \
+    "Revocation must invalidate stashed favorites and their cached IDs"
+home = motion.block(source, "func refreshHome(")
+assert "DemoPresentationPolicy.recordLiveLibrary" in home and "HomeCache.loadLoved()" in home, \
+    "Finish a successful connection before replacing preview favorites"
+
+support = r"""
+import Foundation
+let testRoot = URL(fileURLWithPath: CommandLine.arguments[1])
+let preferenceSuite = "vinyl.preview-preference.test.\(UUID().uuidString)"
+let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
+enum MusicAuthorization {
+    enum Status { case authorized, denied }
+    static var currentStatus = Status.authorized
+}
+struct MusicItemID: Codable, Hashable {
+    let rawValue: String
+    init(_ value: String) { rawValue = value }
+}
+struct Album: Codable { let id: MusicItemID }
+struct Playlist: Codable {}
+struct Song: Codable {}
+enum MusicCollection {
+    case album(Album, catalog: Bool)
+    case playlist(Playlist)
+    case librarySongs([Song])
+    var id: String {
+        if case .album(let a, _) = self { return "album-" + a.id.rawValue }
+        return "other"
+    }
+    var identityKeys: [String] { [id] }
+}
+enum DemoLibrary {
+    static var preferred: Bool? = nil
+    static var shouldShow = false
+    static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") }
+    static func isDemo(_ item: MusicCollection) -> Bool { item.id.hasPrefix("album-demo-") }
+}
+func check(_ ok: @autoclosure () -> Bool, _ message: String) {
+    if !ok() { print("FAIL: \(message)"); exit(1) }
+}
+@MainActor enum Network {
+    static var pause = false
+    static var waiting: CheckedContinuation<Void, Never>?
+    static func response() async {
+        if pause { await withCheckedContinuation { waiting = $0 } }
+    }
+    static func release() { waiting?.resume(); waiting = nil }
+}
+struct ResourceResponse<T> { let items: [T] }
+struct MusicCatalogResourceRequest<T> {
+    let id: MusicItemID
+    init(matching: KeyPath<T, MusicItemID>, equalTo id: MusicItemID) { self.id = id }
+    @MainActor func response() async throws -> ResourceResponse<T> {
+        await Network.response()
+        return ResourceResponse(items: [Album(id: id) as! T])
+    }
+}
+struct MusicLibraryRequest<T> {
+    mutating func filter(matching: KeyPath<T, MusicItemID>, equalTo: MusicItemID) {}
+    func response() async throws -> ResourceResponse<T> { ResourceResponse(items: []) }
+}
+"""
+harness = r"""
+@MainActor final class Store {
+    var accessGeneration = 0
+    var authorized = true
+    var lovedItems: [MusicCollection] = []
+    var lovedCollections: Set<String> = ["album-one"]
+    struct Stash { var lovedItems: [MusicCollection] }
+    var demoDisplayStash: Stash?
+    static func sameItem(_ a: MusicCollection, _ b: MusicCollection) -> Bool { a.id == b.id }
+    func scheduleEmptyAlbumVerification(extra: [MusicCollection]) {}
+""" + commit_guard + "\n" + resolver + "\n}\n"
+checks = r"""
+@MainActor func run() async throws {
+    let suite = "vinyl.preview-policy.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer {
+        defaults.removePersistentDomain(forName: suite)
+        preferenceDefaults.removePersistentDomain(forName: preferenceSuite)
+    }
+    func preview(_ authorized: Bool, _ preferred: Bool? = nil) -> Bool {
+        DemoPresentationPolicy.shouldShow(isAuthorized: authorized, preferred: preferred, defaults: defaults)
+    }
+    DemoPresentationPolicy.prepareLaunch(isAuthorized: false, hasCachedLibrary: false, defaults: defaults)
+    check(preview(false), "fresh/not-determined/first-denied users must see bundled preview")
+    DemoPresentationPolicy.recordAuthorization(isAuthorized: true, defaults: defaults)
+    check(preview(true), "authorization without subscription/library must retain preview")
+    DemoPresentationPolicy.recordLiveLibrary(available: false, defaults: defaults)
+    check(preview(true), "an empty or failed live refresh must not remove preview")
+    check(preview(false) && preview(false, true),
+          "unauthorized users must see bundled preview, including after revocation")
+    check(!preview(true, false), "an explicit preview-off preference must win when authorized")
+    DemoPresentationPolicy.recordLiveLibrary(available: true, defaults: defaults)
+    check(!preview(true), "a successful live connection replaces automatic preview")
+    check(preview(true, true), "manual preview still works after connecting")
+    DemoPresentationPolicy.recordLiveLibrary(available: false, defaults: defaults)
+    check(!preview(true), "empty later refreshes must not turn existing users into preview users")
+    defaults.removePersistentDomain(forName: suite)
+    DemoPresentationPolicy.prepareLaunch(isAuthorized: false, hasCachedLibrary: true, defaults: defaults)
+    check(preview(false) && !preview(true),
+          "existing users see preview while unauthorized and their real library while authorized")
+    defaults.removePersistentDomain(forName: suite)
+    DemoPresentationPolicy.prepareLaunch(isAuthorized: true, hasCachedLibrary: false, defaults: defaults)
+    check(preview(true), "fresh launch with permission retained by iOS must still show preview")
+    PreviewPreference.preferred = false
+    check(PreviewPreference.preferred == nil,
+          "Release must ignore a stored acceptance-test switch that was hidden from users")
+    print("PASS: fresh launch, first denial, retained authorization, no subscription, revocation, migration and manual preference")
+
+    try FileManager.default.createDirectory(at: testRoot, withIntermediateDirectories: true)
+    let real = MusicCollection.album(Album(id: MusicItemID("one")), catalog: true)
+    let demo = MusicCollection.album(Album(id: MusicItemID("demo-one")), catalog: false)
+    HomeCache.saveLoved([real])
+    HomeCache.saveTopPins([real])
+    HomeCache.saveFavPins([real])
+    HomeFollowOwnership.save([real.id: ["artist-one"]])
+    check(HomeFollowOwnership.load() == [real.id: ["artist-one"]],
+          "authorized launch must restore cached catalog ownership")
+    try Data("[{}]".utf8).write(to: testRoot.appendingPathComponent("home-feed.json"))
+    check(HomeCache.hasPersonalData, "migration detects existing real caches")
+    check(HomeCache.loadLoved().count == 1 && HomeCache.loadTopPins().count == 1
+          && HomeCache.loadFavPins().count == 1, "authorized cache round trip")
+    MusicAuthorization.currentStatus = .denied
+    check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty
+          && HomeCache.loadFavPins().isEmpty, "revoked launch cannot display any personal cache")
+    HomeCache.clear()
+    check(preferenceDefaults.data(forKey: HomeFollowOwnership.defaultsKey) == nil,
+          "revocation must erase cached catalog ownership")
+    for file in ["home-feed.json", "loved-albums.json", "home-pins.json", "favorite-pins.json"] {
+        check(!FileManager.default.fileExists(atPath: testRoot.appendingPathComponent(file).path),
+              "revocation must erase \(file)")
+    }
+    HomeCache.saveLoved([real])
+    check(HomeCache.loadLoved().isEmpty && !HomeCache.hasPersonalData, "unauthorized writes must be rejected")
+    MusicAuthorization.currentStatus = .authorized
+    HomeCache.saveLoved([demo])
+    HomeCache.saveTopPins([demo])
+    HomeCache.saveFavPins([demo])
+    check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty
+          && HomeCache.loadFavPins().isEmpty, "bundled preview must never pollute personal storage")
+    print("PASS: personal cache round trip, revoked cache reads/writes, complete cleanup and demo isolation")
+
+    let store = Store()
+    DemoLibrary.shouldShow = true
+    store.lovedItems = [demo]
+    await store.resolveLovedItems()
+    check(store.lovedItems.map(\.id) == [demo.id], "real favorites must not appear inside preview")
+    check(HomeCache.loadLoved().map(\.id) == [real.id], "resolved real favorites are staged until live connection")
+    DemoLibrary.shouldShow = false
+    store.lovedItems = []
+    HomeCache.clear()
+    await store.resolveLovedItems()
+    check(store.lovedItems.map(\.id) == [real.id], "normal favorite resolution still publishes real albums")
+    store.lovedItems = []
+    HomeCache.clear()
+    Network.pause = true
+    let pending = Task { await store.resolveLovedItems() }
+    for _ in 0..<1000 {
+        if Network.waiting != nil { break }
+        await Task.yield()
+    }
+    check(Network.waiting != nil, "favorite resolution must be suspended at its network boundary")
+    store.accessGeneration += 1
+    store.authorized = false
+    MusicAuthorization.currentStatus = .denied
+    store.lovedCollections = []
+    DemoLibrary.shouldShow = true
+    store.lovedItems = [demo]
+    HomeCache.clear()
+    Network.release()
+    await pending.value
+    check(store.lovedItems.map(\.id) == [demo.id] && !HomeCache.hasPersonalData,
+          "a delayed favorite response after revocation must preserve preview without restoring personal data")
+    print("PASS: preview favorite staging, normal resolution and delayed-response revocation race")
+}
+Task {
+    do { try await run(); exit(0) }
+    catch { print("FAIL: \(error)"); exit(1) }
+}
+dispatchMain()
+"""
+with tempfile.TemporaryDirectory(prefix="vinyl-demo-access-") as temp:
+    folder = Path(temp)
+    swift = folder / "main.swift"
+    swift.write_text("\n".join([support, policy, preference_harness, ownership, cache, harness, checks]))
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    binary = folder / "check"
+    subprocess.run(["xcrun", "swiftc", "-O", "-sdk", sdk, str(swift), "-o", str(binary)], check=True)
+    subprocess.run([str(binary), str(folder / "cache")], check=True)
+    debug_swift = folder / "debug-preference.swift"
+    debug_swift.write_text(
+        'import Foundation\nlet preferenceSuite = "vinyl.debug-preference.test.\\(UUID().uuidString)"\n'
+        'let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!\n'
+        + preference_harness
+        + '\nPreviewPreference.preferred = false\n'
+        + 'precondition(PreviewPreference.preferred == false, "Debug acceptance switch must remain usable")\n'
+        + 'PreviewPreference.preferred = true\n'
+        + 'precondition(PreviewPreference.preferred == true)\n'
+        + 'preferenceDefaults.removePersistentDomain(forName: preferenceSuite)\n'
+        + 'print("PASS: acceptance switch still works in Debug")\n'
+    )
+    subprocess.run(["xcrun", "swift", "-D", "DEBUG", str(debug_swift)], check=True)

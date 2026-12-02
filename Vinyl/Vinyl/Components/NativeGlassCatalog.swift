@@ -45,6 +45,7 @@ import UIKit
 ///
 /// 这里的 4 个 tab 都是普通 `Tab`（不写 role）—— 系统 tab bar 天然等宽 +
 /// 选中高亮，与「4 个 tab 同处一条胶囊」的设计一致。
+#if HAS_IOS27_SDK
 @available(iOS 27.0, *)
 struct NativeTabBar27Example: View {
     @State private var tab = 0
@@ -80,6 +81,7 @@ struct NativeProminentTab27Example: View {
         .tabViewStyle(.tabBarOnly)
     }
 }
+#endif
 
 // MARK: - ② 底部渐变高斯模糊：iOS 26 系统 scroll edge effect
 
@@ -164,7 +166,7 @@ struct NativeGlassButtonsExample: View {
 
             // 系统 toolbar：item 自动玻璃化，显式写法仍是 .glass
             // 可配置材质用 .buttonStyle(.glass(.regular.tint(.orange).interactive()))
-            Button("收藏", systemImage: "heart") { }
+            Button("收藏", systemImage: "star") { }
                 .buttonStyle(.glass)
         }
     }
@@ -183,7 +185,7 @@ struct NativeGlassContainerExample: View {
         GlassEffectContainer(spacing: 24) {
             HStack(spacing: 16) {
                 if expanded {
-                    glassButton("收藏", symbol: "heart.fill")
+                    glassButton("收藏", symbol: "star.fill")
                     glassButton("分享", symbol: "square.and.arrow.up")
                 }
                 Button(expanded ? "收起" : "展开",
@@ -256,14 +258,14 @@ enum UIKitGlassFactory {
 /// 不是折射玻璃；Apple 明确不建议自己用 UIVisualEffectView 去仿造 Liquid Glass。
 enum LegacyGlassFactory {
     static func blurredView() -> UIVisualEffectView {
-        UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialLight))
+        UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     }
 
     static func configureTabBar() {
         let appearance = UITabBarAppearance()
         appearance.configureWithTransparentBackground()
-        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
-        appearance.backgroundColor = UIColor.white.withAlphaComponent(0.55)
+        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
+        appearance.backgroundColor = .clear
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
     }

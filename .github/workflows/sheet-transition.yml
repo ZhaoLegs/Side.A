@@ -1,0 +1,25 @@
+name: Sheet transition regression
+
+on:
+  push:
+    paths:
+      - "Vinyl/Vinyl/Views/LibraryView.swift"
+      - "scripts/test-sheet-open-transition.py"
+      - ".github/workflows/sheet-transition.yml"
+  pull_request:
+    paths:
+      - "Vinyl/Vinyl/Views/LibraryView.swift"
+      - "scripts/test-sheet-open-transition.py"
+      - ".github/workflows/sheet-transition.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  sheet-open:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check native sheet presentation ordering
+        run: python3 scripts/test-sheet-open-transition.py
