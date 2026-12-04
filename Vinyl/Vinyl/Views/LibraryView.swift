@@ -408,7 +408,47 @@ private struct HomeTimelineScrubber<Indicator: View>: View {
     }
 }
 
+private struct HomeLibraryConnectingLabel: View {
+    let count: Int
+    @State private var shown = 0
+    @State private var climbTask: Task<Void, Never>?
+
+    var body: some View {
+        Text(copy)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .onAppear { climb(to: count) }
+            .onChange(of: count) { _, n in climb(to: n) }
+            .onDisappear { climbTask?.cancel() }
+    }
+
+    private var copy: String {
+        if shown <= 0 { return L("正在连接你的专辑") }
+        if shown == 1 { return L("已连接 1 张专辑") }
+        return String(format: L("已连接 %lld 张专辑"), Int64(shown))
+    }
+
+    private func climb(to target: Int) {
+        climbTask?.cancel()
+        if target <= shown {
+            shown = max(0, target)
+            return
+        }
+        climbTask = Task { @MainActor in
+            while !Task.isCancelled, shown < target {
+                let remaining = target - shown
+                let step = max(1, remaining / 10)
+                shown = min(target, shown + step)
+                try? await Task.sleep(nanoseconds: 28_000_000)
+            }
+            if !Task.isCancelled { shown = target }
+        }
+    }
+}
+
 struct LibraryView: View {
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.openURL) private var openURL
@@ -425,6 +465,12 @@ struct LibraryView: View {
         case addedDate
         case artist
         case year
+    }
+    /// 没有添加日期的，按这次连接所在的月份算。
+    private static var currentConnectionMonth: Date {
+        let calendar = Calendar(identifier: .gregorian)
+        let parts = calendar.dateComponents([.year, .month], from: Date())
+        return calendar.date(from: DateComponents(year: parts.year, month: parts.month, day: 1)) ?? Date()
     }
     /// The shelf and its alphabet label use exactly the same cross-language key.
     private struct HomeAlphabeticalKey {
@@ -592,7 +638,8 @@ struct LibraryView: View {
             return entries.sorted { left, right in
                 switch sort {
                 case .addedDate:
-                    let added = newestDateOrder(left.item.libraryAddedDate, right.item.libraryAddedDate)
+                    let added = newestDateOrder(left.item.libraryAddedDate ?? LibraryView.currentConnectionMonth,
+                                                right.item.libraryAddedDate ?? LibraryView.currentConnectionMonth)
                     if added != .orderedSame { return added == .orderedAscending }
                     let release = newestDateOrder(left.item.releaseDate, right.item.releaseDate)
                     if release != .orderedSame { return release == .orderedAscending }
@@ -657,8 +704,7 @@ struct LibraryView: View {
             case .artist:
                 value = .alphabet(artistName ?? collection.artist)
             case .addedDate:
-                guard let date = collection.libraryAddedDate else { return nil }
-                value = .month(date)
+                value = .month(collection.libraryAddedDate ?? LibraryView.currentConnectionMonth)
             case .year:
                 guard let date = collection.releaseDate else { return nil }
                 value = .year(date)
@@ -671,7 +717,7 @@ struct LibraryView: View {
             case .month(let date):
                 let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
                 cachedLabel = parts.year.flatMap { year in
-                    parts.month.map { month in String(format: "%04d/%02d", year, month) }
+                    parts.month.map { month in String(format: "%04d.%02d", year, month) }
                 }
             case .year(let date):
                 cachedLabel = String(Calendar.current.component(.year, from: date))
@@ -1231,7 +1277,7 @@ struct LibraryView: View {
         GeometryReader { _ in
             ZStack(alignment: .topLeading) {
                 Group {
-                    if homeItems.isEmpty {
+                    if homeItems.isEmpty && !homeHoldsDemoWhileLoading {
                         Color.white
                     } else {
                         HomeCrateAurora()
@@ -1614,7 +1660,7 @@ struct LibraryView: View {
         if #available(iOS 26.0, *) {
             crateOrGrid   // 315: grid by default, the crate via the top-left button
                 // The larger bar owns the whole press area; retain the CD viewport.
-                .padding(.bottom, zm.tab == .library ? -2 * HomeTimelineLayout.contentOffset : 0)
+                .padding(.bottom, (zm.tab == .library && !music.demoLibraryEnabled && !homeHoldsDemoWhileLoading) ? -2 * HomeTimelineLayout.contentOffset : 0)
                 // 原生 scroll edge effect：.soft = 渐进模糊，随内容接近边缘逐渐增强
                 .scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
                 .safeAreaBar(edge: .top, spacing: 0) {
@@ -1636,9 +1682,10 @@ struct LibraryView: View {
                     // t158u：没有真实正在播放的曲目时不显示假的 mini player
                     // 294 (t750u): one bottom row — mini player + a native glass search button at the bottom-right
                     VStack(spacing: 0) {
-                    if zm.tab == .library {
+                    if zm.tab == .library, !music.demoLibraryEnabled, !homeHoldsDemoWhileLoading {
                         homeSortTimeline
                     }
+                    demoBannerAboveMiniPlayer
                     HStack(alignment: .center, spacing: 10) {
                         if showMini {
                             MiniPlayer(open: openNowPlaying, suggestion: miniSuggestion,
@@ -1681,7 +1728,6 @@ struct LibraryView: View {
                     // 393: hide the primary only while a stand-in covers a not-yet-resting bar,
                     // so 首页 and 收藏 收起 appear the same way as the 388 mini-bar close.
                     .opacity(shouldHidePrimaryMiniBar ? 0 : 1)
-                    .overlay(alignment: .top) { demoBannerAboveMiniPlayer }
                     }
                     }
                     .animation(.spring(duration: 0.4, bounce: 0), value: music.authorization)   // t642u: card slides in on 不允许
@@ -1704,6 +1750,7 @@ struct LibraryView: View {
                     // t498u: the mini player is pushed away with the grid on open, and comes back on close
                     .modifier(BarPushAway(zm: zm))
                     .modifier(CrateChromeLight(active: zm.tab == .library && zm.homeCratePreview))
+                    .allowsHitTesting(!homeHoldsDemoWhileLoading)
                 }
                 .overlay(alignment: .top) {
                     header
@@ -1723,9 +1770,11 @@ struct LibraryView: View {
                             .init(color: .clear, location: 1)
                         ], startPoint: .top, endPoint: .bottom)
                     )
+                Group {
                 AppleMusicCard().padding(.horizontal, DS.tabBarSideInset).padding(.bottom, 8)   // t634u
+                demoBannerAboveMiniPlayer
                 if showMini {
-                    if zm.tab == .library {
+                    if zm.tab == .library, !music.demoLibraryEnabled, !homeHoldsDemoWhileLoading {
                         homeSortTimeline
                     }
                     MiniPlayer(open: openNowPlaying, suggestion: miniSuggestion,
@@ -1738,24 +1787,30 @@ struct LibraryView: View {
                                onNext: releaseHomeMiniPlaybackLocks)
                         .padding(.horizontal, DS.tabBarSideInset)   // t634u (iOS < 26 path)
                         .padding(.bottom, 10)
-                        .overlay(alignment: .top) { demoBannerAboveMiniPlayer }
                 }
+                }
+                .allowsHitTesting(!homeHoldsDemoWhileLoading)
             }
         }
     }
 
-    /// Overlay the year without reserving extra space above the resting playback bar.
+    /// Demo connect bar is laid out inside the bottom safeAreaBar (8 pt above the mini player).
+    /// An overflowing `.overlay` + `alignmentGuide` drew it on top but outside the bar's hit-test
+    /// bounds, so taps fell through to HomeCrateStackView's full-rect `highPriorityGesture`, which
+    /// treats a short press as `openCurrent()` (album / song details).
+    @ViewBuilder
     private var demoBannerAboveMiniPlayer: some View {
-        DemoModeBanner()
-            .padding(.horizontal, DS.tabBarSideInset)
-            .opacity(zm.inlineSearch ? 0 : 1)
-            .allowsHitTesting(!zm.inlineSearch)
-            .alignmentGuide(.top) { dimensions in dimensions[.bottom] + 8 }
+        if !zm.inlineSearch, music.showingDemo, music.demoBannerVisible {
+            DemoModeBanner()
+                .padding(.horizontal, DS.tabBarSideInset)
+                .padding(.bottom, 8)
+        }
     }
 
     /// 313: the grid stays alive underneath (all its state / frames / paging untouched); the crate covers it
     @ViewBuilder private var crateOrGrid: some View {
-        let crateItems = homeCrateFadingOut ? homeCrateFadingItems : homeItems
+        let crateItems = homeCrateFadingOut ? homeCrateFadingItems
+            : homeItems
         let crateCoverSessionID = homeCrateFadingOut
             ? (homeCrateFadingSessionID ?? homeCrateCoverSessionID)
             : homeCrateCoverSessionID
@@ -1812,7 +1867,8 @@ struct LibraryView: View {
                         .opacity(zm.presented && !zm.homeKeep ? 0 : 1)
                         .animation(nil, value: zm.presented)
                         .allowsHitTesting(zm.tab == .library && !zm.inlineSearch && !zm.presented
-                                          && !homeCrateFadingOut && !homeSearchFollowRefresh.hidesCrate)
+                                          && !homeCrateFadingOut && !homeSearchFollowRefresh.hidesCrate
+                                          && !homeHoldsDemoWhileLoading)
                         .accessibilityHidden(zm.tab != .library || zm.inlineSearch || zm.presented
                                              || zm.showSettings || homeCrateFadingOut || homeSearchFollowRefresh.hidesCrate)
                         .transition(.opacity)
@@ -1820,11 +1876,14 @@ struct LibraryView: View {
             }
             .overlay {
                 if zm.tab == .library, !zm.inlineSearch, !zm.presented, homeCrateShowsLoading {
-                    ProgressView()
-                        .accessibilityIdentifier("home-crate-loading")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                    VStack(spacing: 14) {
+                        ProgressView()
+                        HomeLibraryConnectingLabel(count: music.albums.count)
+                    }
+                    .accessibilityIdentifier("home-crate-loading")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
             // 320: the search layers sit over whichever home is showing — they were overlays of gridScroll, which the
@@ -2083,7 +2142,8 @@ struct LibraryView: View {
     }
 
     /// t184u：真实资料加载完成后 mini player 常驻；占位阶段（还没有真实数据）隐藏
-    private var showMini: Bool { music.hasCurrentTrack || DemoMode.enabled || resumablePlayback != nil || !music.collections.isEmpty }
+    /// t1819u: while the live library is still paging in, keep the demo mini bar visible (non-interactive).
+    private var showMini: Bool { music.hasCurrentTrack || DemoMode.enabled || resumablePlayback != nil || !music.collections.isEmpty || homeHoldsDemoWhileLoading }
     /// Same strings the on-screen MiniPlayer is showing right now. The standing-in
     /// copy must use these, or 收起 swaps in a different title (f049 "Toxic Pony - Single"
     /// on the copy, f050 "Toxic Pony" on the primary) when nothing changed.
@@ -2449,6 +2509,15 @@ struct LibraryView: View {
             || (!skipsConnection && music.authorization == .notDetermined)
     }
 
+    /// t1819u: after connect, keep the demo wash and bottom chrome on screen
+    /// (non-interactive) while the live library pages in — don't swap to a blank white home.
+    /// t1822u: the held demo crate stays off so the live albums and the date/letter
+    /// rail can appear together when the live snapshot is ready.
+    private var homeHoldsDemoWhileLoading: Bool {
+        guard !DemoMode.enabled, !homeCrateHasVisibleSnapshot, !homeCrateFadingOut else { return false }
+        return music.isConnecting || music.isLoading || (music.authorized && !music.homeLoadedOnce)
+    }
+
     private var homeCrateShowsLoading: Bool {
         homeCrateInitialLoading || (homeCrateLoading && !homeCrateFadingOut)
             || homeSearchFollowRefresh.showsSpinner
@@ -2486,9 +2555,12 @@ struct LibraryView: View {
     }
     /// Pre-play mini-bar album: the focused home/关注 case, falling back to the first.
     private var suggestedCollection: MusicCollection? {
+        // t1822u: no placeholder album during the hold; live crate + timeline appear together.
+        guard !homeHoldsDemoWhileLoading else { return nil }
+        let items = homeItems
         let focusedID = zm.homeCratePreview ? focusCrateID : focusHomeID
-        if let id = focusedID, let c = homeItems.first(where: { $0.id == id }) { return c }
-        return homeItems.first
+        if let id = focusedID, let c = items.first(where: { $0.id == id }) { return c }
+        return items.first
     }
     private var miniSuggestedCollection: MusicCollection? {
         if homeTimelineMiniContent != nil { return homeTimelineMiniSnapshot?.collection }
@@ -2606,6 +2678,11 @@ struct LibraryView: View {
     }
 
     private var homeSortTimelineVisible: Bool {
+        // 未连接资料库时，演示模式不显示日期与底部横条。
+        guard !music.demoLibraryEnabled else { return false }
+        // t1822u: hide the date/letter rail until the live crate is on screen,
+        // so it appears together with the albums when loading ends.
+        guard !homeHoldsDemoWhileLoading else { return false }
         guard zm.tab == .library, !zm.inlineSearch, !homeCrateFilterTransition,
               !homeSearchFollowRefresh.hidesCrate else { return false }
         return !homeItems.isEmpty || homeCrateLoading || music.isLoading
@@ -3023,6 +3100,7 @@ struct LibraryView: View {
     private func connectMusic() {
         switch music.authorization {
         case .denied, .restricted:
+            music.markConnectionRequested()
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .authorized:
             Task { await music.refreshHome() }
@@ -7362,7 +7440,10 @@ struct SettingsSheet: View {
 
     private var authText: String {
         switch music.authorization {
-        case .authorized: return L("已连接")
+        case .authorized:
+            let n = Int64(music.albums.count)
+            if !music.homeLoadedOnce && n == 0 { return L("已连接") }
+            return n == 1 ? L("有 1 张专辑") : String(format: L("有 %lld 张专辑"), n)
         case .denied: return L("已拒绝")
         case .restricted: return L("受限制")
         default: return L("未连接")
@@ -7549,6 +7630,20 @@ private enum TipOption: Int, CaseIterable, Identifiable {
 
 // MARK: - t293u 首页 Apple Music 卡片
 
+private struct AppleMusicMark: View {
+    var size: CGFloat = 36
+    var body: some View {
+        Image("AppleMusicIcon")
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.223, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+
 /// Show only denied access or a confirmed, eligible non-subscriber. Debug builds can force a screenshot state.
 struct AppleMusicCard: View {
     @EnvironmentObject private var music: AppleMusicStore
@@ -7579,8 +7674,9 @@ struct AppleMusicCard: View {
     var body: some View {
         if let kind {
             HStack(spacing: 12) {
+                AppleMusicMark(size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kind == .unauthorized ? L("连接 Apple Music") : L("订阅 Apple Music"))
+                    Text(kind == .unauthorized ? L("连接苹果音乐") : L("订阅 Apple Music"))
                         .sideATextStyle(.headline)
                     Text(kind == .unauthorized ? L("授权后可播放你的资料库") : L("订阅后可播放完整曲库"))
                         .sideATextStyle(.subheadline)
@@ -7604,9 +7700,13 @@ struct AppleMusicCard: View {
         let b = Button(kind == .unauthorized ? L("授权") : L("订阅")) {
             switch kind {
             case .unauthorized:
-                if music.authorization == .denied || music.authorization == .restricted {
-                    if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) }
-                } else { Task { await music.connect() } }
+                switch music.authorization {
+                case .denied, .restricted:
+                    music.markConnectionRequested()
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                default:
+                    Task { await music.connect() }
+                }
             case .noSubscription:
                 showOffer = true
             }
@@ -8041,11 +8141,12 @@ struct DemoModeBanner: View {
     var body: some View {
         if music.showingDemo && music.demoBannerVisible {
             HStack(spacing: 12) {
+                AppleMusicMark(size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(music.demoUnavailable ? L("演示专辑需要联网播放") : L("当前是演示专辑"))
+                    Text(music.demoUnavailable ? L("演示专辑需要联网播放") : L("连接苹果音乐"))
                         .font(.system(size: titleSize, weight: .semibold))
                         .contentTransition(.opacity)
-                    Text(L("连接 Apple Music，开启你的音乐之旅"))
+                    Text(L("开启你的音乐之旅"))
                         .font(.system(size: descriptionSize))
                         .foregroundStyle(.secondary)
                         .lineLimit(nil)
@@ -8066,15 +8167,14 @@ struct DemoModeBanner: View {
     }
 
     private var accessibility: String {
-        let title = music.demoUnavailable ? L("演示专辑需要联网播放") : L("当前是演示专辑")
-        return title + "，" + L("连接 Apple Music，开启你的音乐之旅") + "，" + L("去联接")
+        let title = music.demoUnavailable ? L("演示专辑需要联网播放") : L("连接苹果音乐")
+        return title + "，" + L("开启你的音乐之旅") + "，" + L("去联接")
     }
 
     @ViewBuilder
     private var button: some View {
-        // Existing Apple Music connect action (same as the old top hint / AppleMusicCard 授权):
-        // denied / restricted → this app's Settings page; otherwise MusicAuthorization.request via connect().
-        // Never turns demo off.
+        // notDetermined → system Music authorization prompt.
+        // denied/restricted → this app's page in iOS Settings (the system prompt cannot be shown again).
         if #available(iOS 26.0, *) {
             Button(L("去联接")) { tap() }
                 .sideATextStyle(.headline)
@@ -8094,6 +8194,7 @@ struct DemoModeBanner: View {
     private func tap() {
         switch music.authorization {
         case .denied, .restricted:
+            music.markConnectionRequested()
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         default:
             Task { await music.connect() }
@@ -8588,6 +8689,7 @@ struct AppTopBar: View {
     private func connectMusic() {
         switch music.authorization {
         case .denied, .restricted:
+            music.markConnectionRequested()
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .authorized:
             Task { await music.refreshHome() }

@@ -20,10 +20,9 @@ struct ContentView: View {
     @State private var launchScreenVisible = !AppLaunchPresentation.completed
 
     private var showsFirstConnectionGuide: Bool {
-        music.showingFirstConnectionGuide && !GridScrollProfile.enabled
-            && !ProcessInfo.processInfo.arguments.contains("--no-connect")
-            && !ProcessInfo.processInfo.arguments.contains("--record-demo")
-            && !ProcessInfo.processInfo.arguments.contains("--debug-mini-cycle")
+        // First-open full-screen connect guide removed: open straight to home,
+        // and use the persistent bottom connect bar instead.
+        false
     }
 
     /// t543u: no bottom tab bar — the 首页 / 收藏 switch is in the top bar (AppTopBar). Both pages stay alive.

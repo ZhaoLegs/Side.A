@@ -142,9 +142,15 @@ enum MusicAccessPromptPolicy {
 
     static func kind(authorization: MusicAuthorization.Status, showingDemo: Bool,
                      subscriptionKnown: Bool, isChecking: Bool,
-                     canPlayCatalog: Bool, canBecomeSubscriber: Bool) -> Kind? {
+                     canPlayCatalog: Bool, canBecomeSubscriber: Bool,
+                     defaults: UserDefaults = .standard) -> Kind? {
         guard !showingDemo else { return nil }
         if authorization == .denied || authorization == .restricted { return .unauthorized }
+        // Published status starts as `.notDetermined` until refreshAccess() runs.
+        // A previously connected library must not flash the allow bar in that gap.
+        if authorization == .notDetermined {
+            return defaults.bool(forKey: DemoPresentationPolicy.liveLibraryKey) ? nil : .unauthorized
+        }
         guard authorization == .authorized, subscriptionKnown, !isChecking,
               !canPlayCatalog, canBecomeSubscriber else { return nil }
         return .noSubscription
@@ -436,13 +442,35 @@ final class AppleMusicStore: ObservableObject {
             shuffleOn = true
         }
     }
-    @Published private(set) var autoNextAlbum: Bool = UserDefaults.standard.bool(forKey: "vinyl.autoNextAlbum")
+    private static let autoNextAlbumKey = "vinyl.autoNextAlbum"
+    /// 未手动改过时：演示资料默认开，连接资料库后默认关。
+    private static func resolvedAutoNextAlbum() -> Bool {
+        if let stored = UserDefaults.standard.object(forKey: autoNextAlbumKey) as? Bool {
+            return stored
+        }
+        return DemoLibrary.shouldShow
+    }
+    @Published private(set) var autoNextAlbum: Bool = resolvedAutoNextAlbum()
+    /// 仅在用户还没亲自开关过时，跟演示/已连接状态同步默认值。
+    private func syncAutoNextAlbumDefault() {
+        guard UserDefaults.standard.object(forKey: Self.autoNextAlbumKey) == nil else { return }
+        let on = DemoLibrary.shouldShow
+        guard autoNextAlbum != on else { return }
+        autoNextAlbum = on
+        if !on {
+            endArmed = false
+            removeAutoAppendedAlbum()
+        }
+        applyPlayMode()
+        if on, resumeAutoNextAtQueueEnd() { return }
+        if on { trackAutoNextQueue() }
+    }
     func setAutoNextAlbum(_ on: Bool) {
         if autoNextAlbum != on {
             SideATelemetry.signal(.preferenceChanged, parameters: ["setting": "auto_next_album", "enabled": String(on)])
         }
         autoNextAlbum = on
-        UserDefaults.standard.set(on, forKey: "vinyl.autoNextAlbum")
+        UserDefaults.standard.set(on, forKey: Self.autoNextAlbumKey)
         if !on {
             endArmed = false
             removeAutoAppendedAlbum()
@@ -654,6 +682,9 @@ final class AppleMusicStore: ObservableObject {
         }
     }
     var connectionRequested: Bool { UserDefaults.standard.bool(forKey: Self.connectionKey) }
+    func markConnectionRequested() {
+        UserDefaults.standard.set(true, forKey: Self.connectionKey)
+    }
     var firstConnectionGuideStarted: Bool {
         UserDefaults.standard.bool(forKey: Self.firstConnectionPendingKey)
     }
@@ -677,30 +708,23 @@ final class AppleMusicStore: ObservableObject {
         applyDemoLibraryPreference()
     }
 
-    /// Demo hint bar above the mini player. Starts visible at the beginning of each demo session
-    /// (including a cold launch already on demo), then hides after 15s. Body refreshes do not
-    /// restart the clock; turning demo off and on again shows it once more. Hiding never exits demo.
+    /// Demo hint bar above the mini player. Stays visible for the whole demo session
+    /// (including a cold launch already on demo). Turning demo off hides it; turning
+    /// demo on again shows it once more. Hiding never exits demo.
     @Published private(set) var demoBannerVisible = DemoLibrary.shouldShow
     private var demoBannerSessionActive = false
     private var demoBannerHideTask: Task<Void, Never>?
 
     func beginDemoBannerIfNeeded() {
+        demoBannerHideTask?.cancel()
+        demoBannerHideTask = nil
         guard DemoLibrary.shouldShow else {
-            demoBannerHideTask?.cancel()
-            demoBannerHideTask = nil
             demoBannerSessionActive = false
             if demoBannerVisible { demoBannerVisible = false }
             return
         }
-        guard !demoBannerSessionActive else { return }
         demoBannerSessionActive = true
         if !demoBannerVisible { demoBannerVisible = true }
-        demoBannerHideTask?.cancel()
-        demoBannerHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.35)) { demoBannerVisible = false }
-        }
     }
     /// In-memory snapshot of the real on-screen state. Never written to HomeCache / UserDefaults.
     private var demoDisplayStash: DemoDisplayStash?
@@ -714,6 +738,7 @@ final class AppleMusicStore: ObservableObject {
 
     /// Full display isolation. HomeCache / lovedCollections / pins on disk are not written or cleared.
     private func applyDemoLibraryPreference() {
+        syncAutoNextAlbumDefault()
         if DemoLibrary.shouldShow {
             stashRealDisplayIfNeeded()
             if isPlaying, !demoAudio.active { player.pause() }
@@ -1593,6 +1618,7 @@ final class AppleMusicStore: ObservableObject {
             || collections.contains(where: DemoLibrary.isDemo)
         DemoPresentationPolicy.recordLiveLibrary(
             available: catalog || !albums.isEmpty || !playlists.isEmpty || !songs.isEmpty)
+        syncAutoNextAlbumDefault()
         if wasPreview, !DemoLibrary.shouldShow {
             lovedItems = HomeCache.loadLoved()
             topPins = HomeCache.loadTopPins()
@@ -1748,7 +1774,24 @@ final class AppleMusicStore: ObservableObject {
             albumCursor.consume(albumResponse.items.count)
             playlistCursor.consume(playlistResponse.items.count)
             songCursor.consume(songResponse?.items.count ?? 0)
+            let pageRemaining = !libraryLoaded
             libraryLoaded = true
+            // 第一次载入资料库时继续翻页，好让首页载入文案里的专辑数往上走。
+            if pageRemaining {
+                var extraPages = 0
+                while albumCursor.hasMore, canApply(generation), extraPages < 20 {
+                    var more = MusicLibraryRequest<Album>()
+                    more.limit = pageSize
+                    more.offset = albumCursor.offset
+                    more.sort(by: \.libraryAddedDate, ascending: false)
+                    let items = try await more.response().items
+                    guard canApply(generation) else { return }
+                    albums = HomeFeed.merged(groups: [albums, Array(items)], identityKeys: { [$0.id.rawValue] })
+                    albumCursor.consume(items.count)
+                    extraPages += 1
+                    if items.isEmpty { break }
+                }
+            }
         } catch is CancellationError {
         } catch {
             if canApply(generation) { report(error, action: L("读取资料库失败")) }
@@ -4199,266 +4242,42 @@ enum MotionLog {
 
 /// 343 (user): legally playable sample albums for a user who hasn't authorized Apple Music, so home and 收藏 are never
 /// blank. 347 (user t1215u–t1218u: 多来一些 · 联网不要下载本地的): 38 full albums STREAMED from the Internet Archive —
-/// Musopen recordings released as Public Domain Mark 1.0 (MusopenCollectionAsFlac) / CC0 1.0 (musopen-chopin). No audio
-/// in the app bundle and none written to disk (AVPlayer streams over HTTP, its buffer is in memory). Covers: original
-/// artwork made for Vinyl (bundled, ~50 KB each). Built as real MusicKit `Album` / `Song` values (decoded from
-/// Apple-Music-API-shaped JSON) so every existing view shows them unchanged; ids start with `demo-`, artwork URLs use the
-/// `vinyl-demo://` scheme (ArtworkCache reads the bundle).
+/// 预埋一百首全球点播最多的歌曲的试听（约三十秒）。封面为官方唱片封面，音频用公开试听地址在线播放，不写入磁盘，也不需要连接资料库。
 enum DemoLibrary {
-    struct Track { let title: String; let path: String; let seconds: Double }
+    struct Track { let title: String; let path: String; let seconds: Double; let artist: String? }
     struct Spec { let n: Int; let title: String; let artist: String; let date: String; let genre: String; let item: String; let tracks: [Track] }
-    static let specs: [Spec] = [
-        Spec(n: 1, title: "Goldberg Variations, BWV 988", artist: "Johann Sebastian Bach", date: "1741-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Aria", path: "Bach_GoldbergVariations/JohannSebastianBach-01-GoldbergVariationsBwv.988-Aria.mp3", seconds: 292.0),
-            Track(title: "Variation 1", path: "Bach_GoldbergVariations/JohannSebastianBach-02-GoldbergVariationsBwv.988-Variation1.mp3", seconds: 114.0),
-            Track(title: "Variation 2", path: "Bach_GoldbergVariations/JohannSebastianBach-03-GoldbergVariationsBwv.988-Variation2.mp3", seconds: 87.0),
-            Track(title: "Variation 3 · Canon on the Unison", path: "Bach_GoldbergVariations/JohannSebastianBach-04-GoldbergVariationsBwv.988-Variation3.CanonOnTheUnison.mp3", seconds: 113.0),
-            Track(title: "Variation 4", path: "Bach_GoldbergVariations/JohannSebastianBach-05-GoldbergVariationsBwv.988-Variation4.mp3", seconds: 53.0),
-            Track(title: "Variation 5", path: "Bach_GoldbergVariations/JohannSebastianBach-06-GoldbergVariationsBwv.988-Variation5.mp3", seconds: 77.0),
-            Track(title: "Variation 6 · Canon on the Second", path: "Bach_GoldbergVariations/JohannSebastianBach-07-GoldbergVariationsBwv.988-Variation6.CanonOnTheSecond.mp3", seconds: 62.0),
-            Track(title: "Variation 7", path: "Bach_GoldbergVariations/JohannSebastianBach-08-GoldbergVariationsBwv.988-Variation7.mp3", seconds: 174.0)]),
-        Spec(n: 2, title: "String Quartet No. 6, Op. 18", artist: "Ludwig van Beethoven", date: "1800-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.mp3", seconds: 281.0),
-            Track(title: "II. Adagio ma non troppo", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-02-AdagioMaNonTroppo.mp3", seconds: 421.0),
-            Track(title: "III. Scherzo. Allegro", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-03-ScherzoAllegro.mp3", seconds: 252.0),
-            Track(title: "IV. La Malinconia. Adagio", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-04-adagioLaMalinconia.mp3", seconds: 492.0)]),
-        Spec(n: 3, title: "Symphony No. 3 \"Eroica\"", artist: "Ludwig van Beethoven", date: "1804-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-01-AllegroConBrio.mp3", seconds: 911.0),
-            Track(title: "II. Marcia funebre. Adagio assai", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-02-MarciaFunebreAdagioAssai.mp3", seconds: 928.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-03-ScherzoAllegroVivace.mp3", seconds: 349.0),
-            Track(title: "IV. Finale. Allegro molto", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-04-FinaleAllegroMolto.mp3", seconds: 704.0)]),
-        Spec(n: 4, title: "String Quartet No. 1 in A major", artist: "Alexander Borodin", date: "1879-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-01-Moderato-Allegro.mp3", seconds: 887.0),
-            Track(title: "II. Andante con moto", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-02-AndanteConMoto.mp3", seconds: 517.0),
-            Track(title: "III. Scherzo. Prestissimo", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-03-ScherzoPrestissimo.mp3", seconds: 114.0),
-            Track(title: "IV. Allegro risoluto", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-04-Andante-AllegroRisoluto.mp3", seconds: 533.0)]),
-        Spec(n: 5, title: "String Quartet No. 2 in D major", artist: "Alexander Borodin", date: "1881-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-01-AllegroModerato.mp3", seconds: 541.0),
-            Track(title: "II. Scherzo. Allegro", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-02-ScherzoAllegro.mp3", seconds: 336.0),
-            Track(title: "III. Notturno. Andante", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-03-NocturneAndante.mp3", seconds: 547.0),
-            Track(title: "IV. Finale. Vivace", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-04-FinaleAndante-Vivace.mp3", seconds: 434.0)]),
-        Spec(n: 6, title: "Symphony No. 1 in C minor", artist: "Johannes Brahms", date: "1876-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Un poco sostenuto – Allegro", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-01-UnPocoSostenuto-Allegro.mp3", seconds: 909.0),
-            Track(title: "II. Andante sostenuto", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-02-AndanteSostenuto.mp3", seconds: 517.0),
-            Track(title: "III. Un poco allegretto e grazioso", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-03-UnPocoAllegrettoEGrazioso.mp3", seconds: 295.0),
-            Track(title: "IV. Adagio – Allegro non troppo ma con brio", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-04-Adagio-PiAndante-AllegroNonTroppoMaConBrio.mp3", seconds: 1016.0)]),
-        Spec(n: 7, title: "Symphony No. 2 in D major", artist: "Johannes Brahms", date: "1877-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro non troppo", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-01-AllegroNonTroppo.mp3", seconds: 1000.0),
-            Track(title: "II. Adagio non troppo", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-02-AdagioNonToppo.mp3", seconds: 556.0),
-            Track(title: "III. Allegretto grazioso", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-03-AllegrettoGraziosotake1.mp3", seconds: 302.0),
-            Track(title: "IV. Allegro con spirito", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-04-AllegroConSpirito.mp3", seconds: 585.0)]),
-        Spec(n: 8, title: "Symphony No. 3 in F major", artist: "Johannes Brahms", date: "1883-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-01-AllegroConBrio.mp3", seconds: 605.0),
-            Track(title: "II. Andante", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-02-Andante.mp3", seconds: 529.0),
-            Track(title: "III. Poco allegretto", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-03-PocoAllegretto.mp3", seconds: 370.0),
-            Track(title: "IV. Allegro", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-04-Allegro.mp3", seconds: 586.0)]),
-        Spec(n: 9, title: "Symphony No. 4 in E minor", artist: "Johannes Brahms", date: "1885-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro non troppo", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-01-AllegroNonTroppo.mp3", seconds: 760.0),
-            Track(title: "II. Andante moderato", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-02-AndanteModerato.mp3", seconds: 674.0),
-            Track(title: "III. Allegro giocoso", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-03-AllegroGiocoso.mp3", seconds: 379.0),
-            Track(title: "IV. Allegro energico e passionato", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-04-AllegroEnergicoEPassionato.mp3", seconds: 667.0)]),
-        Spec(n: 10, title: "String Quartet No. 10, Op. 51", artist: "Antonín Dvořák", date: "1879-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro ma non troppo", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-01-AllegroMaNonTroppo.mp3", seconds: 675.0),
-            Track(title: "II. Dumka", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-02-Dumka.mp3", seconds: 465.0),
-            Track(title: "III. Romanza", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-03-Romanza.mp3", seconds: 367.0),
-            Track(title: "IV. Finale. Allegro assai", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-04-FinaleAllegroAssai.mp3", seconds: 434.0)]),
-        Spec(n: 11, title: "String Quartet \"American\"", artist: "Antonín Dvořák", date: "1893-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro ma non troppo", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-01-AllegroMaNonTroppo.mp3", seconds: 475.0),
-            Track(title: "II. Lento", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-02-Lento.mp3", seconds: 471.0),
-            Track(title: "III. Molto vivace", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-03-MoltoVivace.mp3", seconds: 250.0),
-            Track(title: "IV. Finale. Vivace ma non troppo", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-04-Finale-VivaceMaNonTroppo.mp3", seconds: 351.0)]),
-        Spec(n: 12, title: "Peer Gynt Suite", artist: "Edvard Grieg", date: "1875-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Morning Mood", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-01-Morning.mp3", seconds: 229.0),
-            Track(title: "Åse's Death", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-02-AasesDeath.mp3", seconds: 273.0),
-            Track(title: "Anitra's Dance", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-03-AnitrasDream.mp3", seconds: 239.0),
-            Track(title: "In the Hall of the Mountain King", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-04-InTheHallOfTheMountainKing.mp3", seconds: 154.0)]),
-        Spec(n: 13, title: "String Quartet \"The Lark\"", artist: "Joseph Haydn", date: "1790-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-01-AllegroModerato.mp3", seconds: 371.0),
-            Track(title: "II. Adagio cantabile", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-02-AdagioCantabile.mp3", seconds: 291.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-03-MenuettoAllegretto.mp3", seconds: 226.0),
-            Track(title: "IV. Finale. Vivace", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-04-FinaleVivace.mp3", seconds: 91.0)]),
-        Spec(n: 14, title: "Symphony No. 4 \"Italian\"", artist: "Felix Mendelssohn", date: "1833-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-01-AllegroVivace.mp3", seconds: 463.0),
-            Track(title: "II. Andante con moto", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-02-AndanteConMoto.mp3", seconds: 347.0),
-            Track(title: "III. Con moto moderato", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-03-ConMotoModerato.mp3", seconds: 425.0),
-            Track(title: "IV. Saltarello. Presto", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-04-Saltarellopresto.mp3", seconds: 367.0)]),
-        Spec(n: 15, title: "Symphony No. 3 \"Scottish\"", artist: "Felix Mendelssohn", date: "1842-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Andante con moto – Allegro", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-01-AndanteConMoto.mp3", seconds: 845.0),
-            Track(title: "II. Vivace non troppo", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-02-VivaceNonTroppo.mp3", seconds: 264.0),
-            Track(title: "III. Adagio", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-03-Adagio.mp3", seconds: 571.0),
-            Track(title: "IV. Allegro vivacissimo", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-04-AllegroVivacissimo.mp3", seconds: 682.0)]),
-        Spec(n: 16, title: "String Quartet No. 6 in F minor", artist: "Felix Mendelssohn", date: "1847-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace assai", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-01-AllegroVivaceAssai.mp3", seconds: 461.0),
-            Track(title: "II. Allegro assai", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-02-AllegroAssai.mp3", seconds: 298.0),
-            Track(title: "III. Adagio", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-03-Adagio.mp3", seconds: 486.0),
-            Track(title: "IV. Finale. Allegro molto", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-04-Fuga.mp3", seconds: 374.0)]),
-        Spec(n: 17, title: "String Quartet in D minor, K. 421", artist: "Wolfgang Amadeus Mozart", date: "1783-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-01-AllegroModerato.mp3", seconds: 460.0),
-            Track(title: "II. Andante", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-02-Andante.mp3", seconds: 315.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-03-Minuetto.mp3", seconds: 252.0),
-            Track(title: "IV. Allegretto ma non troppo", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-04-AllegroMaNonTroppo.mp3", seconds: 397.0)]),
-        Spec(n: 18, title: "String Quartet \"Dissonance\"", artist: "Wolfgang Amadeus Mozart", date: "1785-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Adagio – Allegro", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-01-AdagioAllegro.mp3", seconds: 513.0),
-            Track(title: "II. Andante cantabile", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-02-AndanteCantabile.mp3", seconds: 461.0),
-            Track(title: "III. Menuetto. Allegro", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-03-MinuettoAllegretto.mp3", seconds: 323.0),
-            Track(title: "IV. Allegro molto", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-04-AllegroVolto.mp3", seconds: 351.0)]),
-        Spec(n: 19, title: "Symphony No. 40 in G minor", artist: "Wolfgang Amadeus Mozart", date: "1788-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Molto allegro", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-01-MoltoAllegro.mp3", seconds: 358.0),
-            Track(title: "II. Andante", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-02-Andante.mp3", seconds: 456.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-03-MenuettoAllegretto.mp3", seconds: 272.0),
-            Track(title: "IV. Allegro assai", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-04-AllegroAssai.mp3", seconds: 284.0)]),
-        Spec(n: 20, title: "Piano Sonata in A major, D. 664", artist: "Franz Schubert", date: "1819-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-01-AllegroModerato.mp3", seconds: 466.0),
-            Track(title: "II. Andante", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-02-Andante.mp3", seconds: 290.0),
-            Track(title: "III. Allegro", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-03-Allegro.mp3", seconds: 347.0)]),
-        Spec(n: 21, title: "Piano Sonata in A minor, D. 784", artist: "Franz Schubert", date: "1823-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro giusto", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-01-AllegroGiusto.mp3", seconds: 529.0),
-            Track(title: "II. Andante", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-02-Andante.mp3", seconds: 229.0),
-            Track(title: "III. Allegro vivace", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-03-AllegroVivace.mp3", seconds: 371.0)]),
-        Spec(n: 22, title: "Piano Sonata in A minor, D. 845", artist: "Franz Schubert", date: "1825-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Moderato", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-01-Moderato.mp3", seconds: 696.0),
-            Track(title: "II. Andante poco mosso", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-02-AndantePocoMosso.mp3", seconds: 784.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-03-Scherzo.AllegroVivace-Trio.UnPocoPiuLento.mp3", seconds: 475.0),
-            Track(title: "IV. Rondo. Allegro vivace", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-04-Rondo.AllegroVivace.mp3", seconds: 362.0)]),
-        Spec(n: 23, title: "Piano Sonata in A major, D. 959", artist: "Franz Schubert", date: "1828-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-01-Allegro.mp3", seconds: 690.0),
-            Track(title: "II. Andantino", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-02-Andantino.mp3", seconds: 546.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-03-Scherzo.AllegroVivace.mp3", seconds: 325.0),
-            Track(title: "IV. Rondo. Allegretto", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-04-Rondo.Allegretto.mp3", seconds: 714.0)]),
-        Spec(n: 24, title: "Piano Sonata in C minor, D. 958", artist: "Franz Schubert", date: "1828-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-01-Allegro.mp3", seconds: 710.0),
-            Track(title: "II. Adagio", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-02-Adagio.mp3", seconds: 468.0),
-            Track(title: "III. Menuetto. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-03-MenuettoAllegro.mp3", seconds: 194.0),
-            Track(title: "IV. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-04-Allegro.mp3", seconds: 655.0)]),
-        Spec(n: 25, title: "Piano Sonata in D major, D. 850", artist: "Franz Schubert", date: "1825-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-01-AllegroVivace.mp3", seconds: 578.0),
-            Track(title: "II. Con moto", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-02-ConMoto.mp3", seconds: 726.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-03-Scherzo.AllegroVivace.mp3", seconds: 629.0),
-            Track(title: "IV. Rondo. Allegro moderato", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-04-Rondo.AllegroModerato.mp3", seconds: 556.0)]),
-        Spec(n: 26, title: "Piano Sonata in E-flat major, D. 568", artist: "Franz Schubert", date: "1826-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-01-AllegroModerato.mp3", seconds: 647.0),
-            Track(title: "II. Andante molto", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-02-AndanteMolto.mp3", seconds: 417.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-03-MenuettoAllegretto.mp3", seconds: 307.0),
-            Track(title: "IV. Allegro moderato", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-04-AllegroModerato.mp3", seconds: 499.0)]),
-        Spec(n: 27, title: "Symphony No. 6 \"Pathétique\"", artist: "Pyotr Ilyich Tchaikovsky", date: "1893-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Adagio – Allegro non troppo", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-01-AdagioAllegroNonTroppo.mp3", seconds: 1051.0),
-            Track(title: "II. Allegro con grazia", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-02-AllegroConGracia.mp3", seconds: 496.0),
-            Track(title: "III. Allegro molto vivace", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-03-AllegroMoltoVivace.mp3", seconds: 593.0),
-            Track(title: "IV. Finale. Adagio lamentoso", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-04-FinaleAdagioLamentoso.mp3", seconds: 619.0)]),
-        Spec(n: 28, title: "Overtures", artist: "Beethoven · Mozart · Mendelssohn", date: "1810-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Beethoven: Coriolan Overture", path: "Beethoven_CoriolanOverture/LudwigVanBeethoven-CoriolanOverture.mp3", seconds: 498.0),
-            Track(title: "Beethoven: Egmont Overture", path: "Beethoven_EgmontOvertureOp.84/LudwigVanBeethoven-EgmontOvertureOp.84.mp3", seconds: 540.0),
-            Track(title: "Mozart: The Magic Flute Overture", path: "Mozart_MagicFluteOverture/WolfgangAmadeusMozart-MagicFluteOverture.mp3", seconds: 400.0),
-            Track(title: "Mozart: The Marriage of Figaro Overture", path: "Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.mp3", seconds: 241.0),
-            Track(title: "Mendelssohn: The Hebrides", path: "Mendelssohn_Hebrides/FelixMendelssohn-HebridesOvertureFingalsCave.mp3", seconds: 682.0)]),
-        Spec(n: 29, title: "Tone Poems", artist: "Smetana · Borodin · Brahms · Suk", date: "1880-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Smetana: Vltava (The Moldau)", path: "Smetana_Vltava/BedichSmetana-MVlast-Vltava.mp3", seconds: 770.0),
-            Track(title: "Borodin: In the Steppes of Central Asia", path: "Borodin_InTheSteppesOfCentralAsia/AlexanderBorodin-InTheSteppesOfCentralAsia.mp3", seconds: 458.0),
-            Track(title: "Brahms: Tragic Overture", path: "Brahms_TragicOverture/JohannesBrahms-TragicOverture.mp3", seconds: 829.0),
-            Track(title: "Rimsky-Korsakov: Russian Easter Festival Overture", path: "Rimsky-Korsakov_RussianOverture/NikolaiRimsky-korsakov-RussianEasterFestivalOvertureOp.36.mp3", seconds: 936.0),
-            Track(title: "Suk: Meditation on an Old Czech Hymn", path: "Suk_Meditation/JosefSuk-Meditation.mp3", seconds: 405.0)]),
-        Spec(n: 30, title: "Nocturnes", artist: "Frédéric Chopin", date: "1832-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Nocturne in E-flat major, Op. 9 No. 2", path: "Nocturne%20Op.%209%20no.%202%20in%20E%20flat%20major.mp3", seconds: 276.0),
-            Track(title: "Nocturne in B-flat minor, Op. 9 No. 1", path: "NocturneOp.9No.1InBFlatMinor.mp3", seconds: 337.0),
-            Track(title: "Nocturne in F major, Op. 15 No. 1", path: "Nocturne%20Op.%2015%20no.%201%20In%20F%20major.mp3", seconds: 305.0),
-            Track(title: "Nocturne in C-sharp minor, Op. 27 No. 1", path: "Nocturne%20Op.%2027%20no.%201%20in%20C%20sharp%20minor.mp3", seconds: 352.0),
-            Track(title: "Nocturne in D-flat major, Op. 27 No. 2", path: "NocturneOp27No2.mp3", seconds: 377.0),
-            Track(title: "Nocturne in B major, Op. 32 No. 1", path: "Nocturne%20Op.%2032%20no.%201%20in%20B%20major.mp3", seconds: 301.0)]),
-        Spec(n: 31, title: "Late Nocturnes", artist: "Frédéric Chopin", date: "1844-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Nocturne in C minor, Op. 48 No. 1", path: "Nocturne%20Op.%2048%20no.%201%20in%20C%20minor.mp3", seconds: 379.0),
-            Track(title: "Nocturne in F-sharp minor, Op. 48 No. 2", path: "Nocturne%20Op.%2048%20no.%202%20in%20F%20sharp%20minor.mp3", seconds: 496.0),
-            Track(title: "Nocturne in F minor, Op. 55 No. 1", path: "Nocturne%20Op.%2055%20no.%201%20in%20F%20minor.mp3", seconds: 316.0),
-            Track(title: "Nocturne in E-flat major, Op. 55 No. 2", path: "Nocturne%20Op.%2055%20no.%202%20in%20E%20flat%20major.mp3", seconds: 309.0),
-            Track(title: "Nocturne in E major, Op. 62 No. 2", path: "Nocturne%20Op.%2062%20no.%202%20in%20E%20major.mp3", seconds: 339.0),
-            Track(title: "Nocturne in C-sharp minor, B. 49", path: "Nocturne%20B.%2049%20in%20C%20sharp%20minor%20%27Lento%20con%20gran%20espressione%27%20%281%29.mp3", seconds: 238.0)]),
-        Spec(n: 32, title: "Préludes, Op. 28", artist: "Frédéric Chopin", date: "1839-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Prélude No. 1", path: "Prelude%20Op.%2028%20no.%201.mp3", seconds: 39.9),
-            Track(title: "Prélude No. 3", path: "Prelude%20Op.%2028%20no.3.mp3", seconds: 57.8),
-            Track(title: "Prélude No. 5", path: "Prelude%20Op.%2028%20no.%205.mp3", seconds: 38.9),
-            Track(title: "Prélude No. 6", path: "Prelude%20Op.%2028%20no.%206.mp3", seconds: 108.2),
-            Track(title: "Prélude No. 7", path: "Prelude%20Op.%2028%20no.%207.mp3", seconds: 155.3),
-            Track(title: "Prélude No. 9", path: "Prelude%20Op.%2028%20no.%209.mp3", seconds: 79.0),
-            Track(title: "Prélude No. 10", path: "Prelude%20Op.%2028%20no.%2010.mp3", seconds: 32.5),
-            Track(title: "Prélude No. 11", path: "Prelude%20Op.%2028%20no.%2011.mp3", seconds: 46.6),
-            Track(title: "Prélude No. 12", path: "Prelude%20Op.%2028%20no.%2012.mp3", seconds: 76.3),
-            Track(title: "Prélude No. 13", path: "Prelude%20Op.%2028%20no.%2013.mp3", seconds: 166.8),
-            Track(title: "Prélude No. 14", path: "Prelude%20Op.%2028%20no.%2014.mp3", seconds: 32.4),
-            Track(title: "Prélude No. 15", path: "Prelude%20Op.%2028%20no.%2015.mp3", seconds: 295.3),
-            Track(title: "Prélude No. 16", path: "Prelude%20Op.%2028%20no.%2016.mp3", seconds: 75.3),
-            Track(title: "Prélude No. 17", path: "Prelude%20Op.%2028%20no.%2017.mp3", seconds: 179.7),
-            Track(title: "Prélude No. 18", path: "Prelude%20Op.%2028%20no.%2018.mp3", seconds: 77.0),
-            Track(title: "Prélude No. 19", path: "Prelude%20Op.%2028%20no.%2019.mp3", seconds: 256.7),
-            Track(title: "Prélude No. 21", path: "Prelude%20Op.%2028%20no.%2021.mp3", seconds: 114.6),
-            Track(title: "Prélude No. 22", path: "Prelude%20Op.%2028%20no.%2022.mp3", seconds: 56.9),
-            Track(title: "Prélude No. 23", path: "Prelude%20Op.%2028%20no.%2023.mp3", seconds: 60.6),
-            Track(title: "Prélude No. 24", path: "Prelude%20Op.%2028%20no.%2024.mp3", seconds: 157.1)]),
-        Spec(n: 33, title: "Waltzes", artist: "Frédéric Chopin", date: "1835-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Grande valse brillante, Op. 18", path: "Grande%20Valse%20Brilliante%20Op.18%20In%20E%20flat%20major.mp3", seconds: 319.0),
-            Track(title: "Waltz in D-flat major, Op. 64 No. 1 \"Minute\"", path: "Waltz%20Op.%2064%20no.%201%20in%20D%20flat%20major.mp3", seconds: 107.0),
-            Track(title: "Waltz in C-sharp minor, Op. 64 No. 2", path: "Waltz%20Op.%2064%20no.%202%20in%20C%20sharp%20minor.mp3", seconds: 230.0),
-            Track(title: "Waltz in A-flat major, Op. 64 No. 3", path: "Waltz%20no.8%20-%20Op.64%20no.3_%20Ab-major.mp3", seconds: 184.0),
-            Track(title: "Waltz in A-flat major, Op. 69 No. 1", path: "Waltz%20Op.%2069%20no.%201%20in%20A%20flat%20major.mp3", seconds: 248.0),
-            Track(title: "Waltz in B minor, Op. 69 No. 2", path: "Waltz%20Op.%2069%20no.%202%20in%20B%20minor.mp3", seconds: 215.0),
-            Track(title: "Waltz in G-flat major, Op. 70 No. 1", path: "Waltz%20Op.%2070%20no.%201%20in%20G%20flat%20major.mp3", seconds: 100.0),
-            Track(title: "Waltz in E minor, B. 56", path: "WaltzB.56InEMinor.mp3", seconds: 175.0)]),
-        Spec(n: 34, title: "Mazurkas", artist: "Frédéric Chopin", date: "1846-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Mazurka in A minor, Op. 17 No. 4", path: "Mazurka%20Op.%2017%20no.%204%20in%20A%20minor.mp3", seconds: 299.0),
-            Track(title: "Mazurka in C major, Op. 24 No. 2", path: "Mazurka%20Op.%2024%20no.%202%20in%20C%20major.mp3", seconds: 132.0),
-            Track(title: "Mazurka in B-flat minor, Op. 24 No. 4", path: "Mazurka%20Op.%2024%20no.%204%20in%20B%20flat%20minor.mp3", seconds: 288.0),
-            Track(title: "Mazurka in C-sharp minor, Op. 50 No. 3", path: "Mazurka%20Op.%2050%20no.%203%20in%20C%20sharp%20minor.mp3", seconds: 360.0),
-            Track(title: "Mazurka in B major, Op. 56 No. 1", path: "Mazurka%20Op.%2056%20no.%201%20in%20B%20major.mp3", seconds: 317.0),
-            Track(title: "Mazurka in A minor, Op. 59 No. 1", path: "Mazurka%20Op.%2059%20no.%201%20in%20A%20minor.mp3", seconds: 262.0),
-            Track(title: "Mazurka in F-sharp minor, Op. 59 No. 3", path: "Mazurka%20Op.%2059%20no.%203%20in%20F%20sharp%20minor.mp3", seconds: 219.0)]),
-        Spec(n: 35, title: "Polonaises", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Polonaise in A-flat major, Op. 53 \"Heroic\"", path: "PolonaiseOp.53InAFlatMajorheroic.mp3", seconds: 438.0),
-            Track(title: "Polonaise in C-sharp minor, Op. 26 No. 1", path: "PolonaiseOp.26No.1.mp3", seconds: 508.0),
-            Track(title: "Polonaise in E-flat minor, Op. 26 No. 2", path: "PolonaiseOp.26No.2.mp3", seconds: 480.0),
-            Track(title: "Polonaise in C minor, Op. 40 No. 2", path: "Polonaise%20no.5%20-%20Op.40%20no.2_%20C-minor.mp3", seconds: 290.0),
-            Track(title: "Polonaise in D minor, Op. 71 No. 1", path: "PolonaiseOp.71No.1InDMinor.mp3", seconds: 363.0)]),
-        Spec(n: 36, title: "Ballades", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Ballade No. 1 in G minor, Op. 23", path: "Ballade%20no.%201%20-%20Op.%2023.mp3", seconds: 613.0),
-            Track(title: "Ballade No. 2 in F major, Op. 38", path: "Ballade%20no.%202%20-%20Op.%2038.mp3", seconds: 494.0),
-            Track(title: "Ballade No. 3 in A-flat major, Op. 47", path: "Ballade%20no.%203%20-%20Op.%2047.mp3", seconds: 507.0),
-            Track(title: "Ballade No. 4 in F minor, Op. 52", path: "Ballade%20no.%204%20-%20Op.%2052.mp3", seconds: 762.0)]),
-        Spec(n: 37, title: "Impromptus & Fantasies", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Fantaisie-Impromptu, Op. 66", path: "Fantasie%20Impromptu%20Op.%2066.mp3", seconds: 326.0),
-            Track(title: "Impromptu No. 1, Op. 29", path: "Impromptu%20no.%201%20-%20Op.%2029.mp3", seconds: 280.0),
-            Track(title: "Impromptu No. 2, Op. 36", path: "Impromptu%20no.%202%20-%20Op.%2036.mp3", seconds: 367.0),
-            Track(title: "Impromptu No. 3, Op. 51", path: "Impromptu%20no.%203%20-%20Op.%2051.mp3", seconds: 388.0),
-            Track(title: "Fantaisie in F minor, Op. 49", path: "Fantasy%20Op.%2049%20in%20F%20minor.mp3", seconds: 738.0)]),
-        Spec(n: 38, title: "Cello Sonata in G minor", artist: "Frédéric Chopin", date: "1846-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "I. Allegro moderato", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20I.%20Allegro%20Moderato.mp3", seconds: 662.0),
-            Track(title: "II. Scherzo", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20II.%20Scherzo.mp3", seconds: 281.0),
-            Track(title: "III. Largo", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20III.%20Largo.mp3", seconds: 218.0),
-            Track(title: "IV. Finale. Allegro", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20IV.%20Finale.%20Allegro.mp3", seconds: 379.0)]),
-        Spec(n: 39, title: "Mazurkas II", artist: "Frédéric Chopin", date: "1845-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Mazurka in A-flat major, Op. 17 No. 3", path: "Mazurka%20Op.%2017%20no.%203%20in%20A%20flat%20major.mp3", seconds: 247.0),
-            Track(title: "Mazurka in A-flat major, Op. 24 No. 3", path: "Mazurka%20Op.%2024%20no.%203%20in%20A%20flat%20major.mp3", seconds: 156.0),
-            Track(title: "Mazurka in G major, Op. 50 No. 1", path: "Mazurka%20Op.%2050%20no.%201%20in%20G%20major.mp3", seconds: 171.0),
-            Track(title: "Mazurka in A-flat major, Op. 50 No. 2", path: "Mazurka%20Op.%2050%20no.%202%20in%20A%20flat%20major.mp3", seconds: 198.0),
-            Track(title: "Mazurka in C major, Op. 56 No. 2", path: "Mazurka%20Op.%2056%20no.%202%20in%20C%20major.mp3", seconds: 112.0),
-            Track(title: "Mazurka in C minor, Op. 56 No. 3", path: "Mazurka%20Op.%2056%20no.%203%20in%20C%20minor.mp3", seconds: 375.0),
-            Track(title: "Mazurka in A-flat major, Op. 59 No. 2", path: "Mazurka%20Op.%2059%20no.%202%20in%20A%20flat%20major.mp3", seconds: 167.0),
-            Track(title: "Mazurka in F minor, Op. 7 No. 3", path: "Mazurka%20Op.%207%20no.%203%20in%20F%20minor.mp3", seconds: 148.0),
-            Track(title: "Mazurka in A-flat major, Op. 7 No. 4", path: "Mazurka%20Op.%207%20no.%204%20in%20A%20flat%20major.mp3", seconds: 74.0)]),
-        Spec(n: 40, title: "Early Polonaises", artist: "Frédéric Chopin", date: "1834-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Polonaise in B-flat minor, B. 13", path: "PolonaiseB.13InBFlatMinor.mp3", seconds: 349.0),
-            Track(title: "Polonaise in G minor, B. 1", path: "PolonaiseB.1InGMinor.mp3", seconds: 236.0),
-            Track(title: "Polonaise in G-flat major, B. 36", path: "PolonaiseB.36InG-flatMajor.mp3", seconds: 483.0),
-            Track(title: "Polonaise in A-flat major, B. 5", path: "PolonaiseB.5InAFlatMajor.mp3", seconds: 294.0),
-            Track(title: "Polonaise in G-sharp minor, B. 6", path: "PolonaiseB.6InG-sharpMinor.mp3", seconds: 421.0),
-            Track(title: "Polonaise in B-flat major, Op. 71 No. 2", path: "PolonaiseOp.71No.2InBFlatMajor.mp3", seconds: 503.0)]),
-        Spec(n: 41, title: "Posthumous Waltzes", artist: "Frédéric Chopin", date: "1849-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Waltz in F minor, Op. 70 No. 2", path: "Waltz%20Op.%2070%20no.%202%20in%20F%20minor.mp3", seconds: 185.0),
-            Track(title: "Waltz in D-flat major, Op. 70 No. 3", path: "Waltz%20Op.%2070%20no.%203%20in%20D%20flat%20major.mp3", seconds: 171.0),
-            Track(title: "Waltz in E-flat major, B. 133", path: "Waltz%20B.%20133%20in%20E%20flat%20major.mp3", seconds: 105.0),
-            Track(title: "Waltz in A minor, B. 150", path: "Waltz%20no.%2019%20-%20op.%20posth%3A%20A%20minor.mp3", seconds: 131.0),
-            Track(title: "Waltz in A-flat major, B. 21", path: "WaltzB.21InAFlatMajor.mp3", seconds: 119.0),
-            Track(title: "Waltz in E-flat major, B. 46", path: "WaltzB.46InEFlatMajor.mp3", seconds: 144.0),
-            Track(title: "Waltz in A minor, Op. 34 No. 2", path: "WaltzOp.34No.2InAMinor.mp3", seconds: 303.0),
-            Track(title: "Waltz in F major, Op. 34 No. 3", path: "WaltzOp.34No.3InFMajor.mp3", seconds: 126.0)]),
-    ]
+
+    private struct CatalogFile: Decodable {
+        struct Album: Decodable {
+            let n: Int
+            let title: String
+            let artist: String
+            let date: String
+            let genre: String
+            let tracks: [Song]
+        }
+        struct Song: Decodable {
+            let title: String
+            let preview: String
+            let seconds: Double
+            let artist: String?
+        }
+        let albums: [Album]
+    }
+
     static let folder = "DemoAlbums"
+
+    private static func loadSpecs() -> [Spec] {
+        guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: folder),
+              let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(CatalogFile.self, from: data) else { return [] }
+        return file.albums.map { album in
+            Spec(n: album.n, title: album.title, artist: album.artist, date: album.date,
+                 genre: album.genre, item: "preview",
+                 tracks: album.tracks.map { Track(title: $0.title, path: $0.preview, seconds: $0.seconds, artist: $0.artist) })
+        }
+    }
+    static let specs: [Spec] = loadSpecs()
 
     private static let launchPolicyPrepared: Void = {
         DemoPresentationPolicy.prepareLaunch(
@@ -4513,8 +4332,8 @@ enum DemoLibrary {
         let json: [String: Any] = ["id": "demo-\(sp.n)", "type": "albums", "attributes": [
             "name": sp.title, "artistName": sp.artist, "artwork": artwork(sp.n), "trackCount": sp.tracks.count,
             "isSingle": false, "isComplete": true, "releaseDate": sp.date, "genreNames": [sp.genre],
-            "recordLabel": "Musopen (public domain)",
-            "copyright": sp.item == "musopen-chopin" ? "CC0 1.0 · Musopen · Internet Archive" : "Public Domain Mark 1.0 · Musopen · Internet Archive"]]
+            "recordLabel": "",
+            "copyright": ""]]
         guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
         return try? JSONDecoder().decode(Album.self, from: data)
     }
@@ -4525,7 +4344,7 @@ enum DemoLibrary {
         for sp in specs {
             out["album-demo-\(sp.n)"] = sp.tracks.enumerated().compactMap { i, t in
                 let json: [String: Any] = ["id": "demo-\(sp.n)-\(i + 1)", "type": "songs", "attributes": [
-                    "name": t.title, "artistName": sp.artist, "albumName": sp.title, "durationInMillis": Int(t.seconds * 1000),
+                    "name": t.title, "artistName": t.artist ?? sp.artist, "albumName": sp.title, "durationInMillis": Int(t.seconds * 1000),
                     "trackNumber": i + 1, "discNumber": 1, "artwork": artwork(sp.n), "genreNames": [sp.genre],
                     "releaseDate": sp.date, "playParams": ["id": "demo-\(sp.n)-\(i + 1)", "kind": "song"]]]
                 guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
@@ -4536,12 +4355,14 @@ enum DemoLibrary {
     }()
     static func songs(for c: MusicCollection) -> [Song]? { isDemo(c) ? songsByAlbum[c.id] : nil }
 
-    /// 347: the stream URL for a demo song id `demo-<album>-<track>` (archive.org, HTTPS, range requests)
+    /// 演示曲目编号 `demo-<album>-<track>`：预埋目录里的试听地址。
     static func streamURL(for song: Song) -> URL? {
         let parts = song.id.rawValue.split(separator: "-")
         guard parts.count == 3, let a = Int(parts[1]), let t = Int(parts[2]),
               let sp = specs.first(where: { $0.n == a }), sp.tracks.indices.contains(t - 1) else { return nil }
-        return archiveURL(item: sp.item, path: sp.tracks[t - 1].path)
+        let path = sp.tracks[t - 1].path
+        if path.hasPrefix("http") { return URL(string: path) }
+        return archiveURL(item: sp.item, path: path)
     }
 
     /// Track metadata contains both raw names and pre-escaped archive filenames.
