@@ -120,7 +120,7 @@ final class LyricsCoreTests: XCTestCase {
         XCTAssertEqual(first.recordID, "7")
         await fulfillment(of: [upgraded], timeout: 2)
         let better = try await repository.load(query)
-        XCTAssertTrue(LyricsRepository.isYRC(better))
+        XCTAssertTrue(LyricsRepository.hasWordTiming(better))
         let disk = try await LyricsRepository(directory: directory, client: client).load(query)
         XCTAssertEqual(disk, better, "The eventual upgrade must reach both caches")
     }
@@ -195,6 +195,17 @@ final class LyricsCoreTests: XCTestCase {
                                                      album: nil, duration: 209).cacheKey)
     }
 
+    func testSearchStripsMultipleLabelsButKeepsRecordingAndCacheIdentity() {
+        let track = LyricsQuery(title: "  海闊天空（Live） [2011 Remastered]  ", artist: "Beyond & Guest",
+                                album: "Concert", duration: 221.2)
+        XCTAssertEqual(LyricsQuery.clean(track.title), "海闊天空")
+        XCTAssertEqual(LyricsQuery.clean("Live"), "Live")
+        XCTAssertEqual(LyricsQuery.recordingVersions(title: track.title, album: nil), ["live", "remaster", "remaster:2011"])
+        XCTAssertEqual(track.cacheKeys, ["221", "220", "222"].map {
+            ["海阔天空（live） [2011 remastered]", "beyond", "album:concert", $0].joined(separator: "\u{1F}")
+        })
+    }
+
     // Current production boundary: reject a cover, unknown candidate duration, or >2 seconds.
     func testSelectionUsesSingerSimilarityAndTwoSecondBoundary() throws {
         let records = try JSONDecoder().decode([LyricsRecord].self, from: Data("""
@@ -257,6 +268,17 @@ final class LyricsCoreTests: XCTestCase {
         let value = try await LyricsRepository.fetchChineseBackup(
             LyricsQuery(title: "遇见", artist: "孙燕姿", album: nil, duration: 210), client: await stub.client())
         XCTAssertEqual(value?.result, .plain("第一句\n第二句"))
+    }
+
+    func testInstrumentalPlaceholderStopsAtFourthNonblankLine() {
+        let lines = [" ", " ♪ ", "", "  纯音乐，请欣赏", "\n", "Instrumental"]
+        XCTAssertTrue(InstrumentalLyrics.isPlaceholder(lines))
+        XCTAssertFalse(InstrumentalLyrics.isPlaceholder(["", "\t"]))
+        XCTAssertFalse(InstrumentalLyrics.isPlaceholder(["♪", "words"]))
+        var reads = 0
+        let long = (lines + ["♪", "extra"]).lazy.map { reads += 1; return $0 }
+        XCTAssertFalse(InstrumentalLyrics.isPlaceholder(long))
+        XCTAssertEqual(reads, lines.count + 1)
     }
 
     func testBackupAbsenceAndMetadataOnlyAreNotPlainLyricHits() async throws {
@@ -490,10 +512,10 @@ extension LyricsCoreTests {
         let plainLines = LyricsParser.parseLRC((0..<8).map { "[00:\($0 + 10)]words" }.joined(separator: "\n"))
         let lineOnly = LyricsFetch(result: .synced(plainLines), source: LyricsRepository.yrcSource,
                                    recordID: "1", matchedDuration: 100)
-        XCTAssertFalse(LyricsRepository.isYRC(lineOnly), "Corrupt word data cannot win the word-timed upgrade race")
+        XCTAssertFalse(LyricsRepository.hasWordTiming(lineOnly), "Corrupt word data cannot win the word-timed upgrade race")
         let valid = (0..<8).map { "[\($0 * 4000),1000](\($0 * 4000),500,0)words" }.joined(separator: "\n")
         let wordLines = LyricsParser.parseLRC(LyricsParser.yrcToLRC(valid) ?? "")
-        XCTAssertTrue(LyricsRepository.isYRC(LyricsFetch(result: .synced(wordLines), source: LyricsRepository.yrcSource,
+        XCTAssertTrue(LyricsRepository.hasWordTiming(LyricsFetch(result: .synced(wordLines), source: LyricsRepository.yrcSource,
                                                        recordID: "1", matchedDuration: 100)))
     }
 

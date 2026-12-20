@@ -10,7 +10,8 @@ source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
 library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
 markers = [
-    "enum MusicAccessPromptPolicy", "private func applySubscription",
+    "enum MusicAccessPromptPolicy", "var accessPrompt: MusicAccessPromptPolicy.Kind?",
+    "private func applySubscription",
     "private func resetSubscriptionState", "func refreshSubscription()",
     "func observeSubscription()",
 ]
@@ -20,11 +21,16 @@ spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 policy = blocks.block(source, markers[0])
+preview = blocks.block(source, "enum DemoPresentationPolicy")
+foreground = blocks.block(app, "struct ForegroundAccessCheck")
 methods = "\n".join(blocks.block(source, marker).replace("private ", "") for marker in markers[1:])
 kind = blocks.block(library, "private var kind: Kind?")
-assert "MusicAccessPromptPolicy.kind" in kind
-assert "music.isCheckingSubscription" in kind and "music.canBecomeSubscriber" in kind
+assert "music.accessPrompt" in kind
 assert "await music.observeSubscription()" in app, "Observe updates at the active app root, not inside the prompt"
+assert "await music.refreshAccess()" in blocks.block(app, ".task(id: accessVisit)"), \
+    "Only a new foreground visit should start a lifecycle access check"
+assert "refreshAccess" not in blocks.block(app, ".task(id: scenePhase)"), \
+    "A temporary inactive scene cannot refresh the visible library"
 assert "await refreshSubscription()" in blocks.block(source, "func refreshAccess()"), \
     "Foreground/account refresh must share subscription state"
 assert "try await refreshSubscription()" in blocks.block(source, "func play(_ song:"), \
@@ -32,6 +38,7 @@ assert "try await refreshSubscription()" in blocks.block(source, "func play(_ so
 
 swift = r"""
 import Foundation
+enum ScenePhase { case active, inactive, background }
 enum MusicAuthorization {
     enum Status { case notDetermined, authorized, denied, restricted }
     @MainActor static var currentStatus = Status.authorized
@@ -71,9 +78,11 @@ struct MusicSubscription: Equatable {
     }
     static func release() { pending.removeFirst().resume() }
 }
-""" + policy + r"""
+""" + preview + "\n" + policy + "\n" + foreground + r"""
 @MainActor final class Store {
     var authorized = true
+    var authorization: MusicAuthorization.Status { MusicAuthorization.currentStatus }
+    var showingDemo = false
     var connectionRequested = true
     var accessGeneration = 0
     var subscriptionRevision = 0
@@ -81,16 +90,10 @@ struct MusicSubscription: Equatable {
     var canPlayCatalog = false
     var canBecomeSubscriber = false
     var subscriptionKnown = false
-    var isCheckingSubscription = false
+    func reconcileDemoForCatalogPlayability() {}
     func canApply(_ generation: Int) -> Bool {
         generation == accessGeneration && authorized
             && MusicAuthorization.currentStatus == .authorized && !Task.isCancelled
-    }
-    var prompt: MusicAccessPromptPolicy.Kind? {
-        MusicAccessPromptPolicy.kind(authorization: MusicAuthorization.currentStatus,
-            showingDemo: false, subscriptionKnown: subscriptionKnown,
-            isChecking: isCheckingSubscription, canPlayCatalog: canPlayCatalog,
-            canBecomeSubscriber: canBecomeSubscriber)
     }
 """ + methods + r"""
 }
@@ -105,28 +108,43 @@ struct MusicSubscription: Equatable {
     fatalError("Controlled asynchronous fixture never reached its checkpoint")
 }
 @MainActor func run() async throws {
+    var gate = ForegroundAccessCheck()
+    gate.update(.inactive)
+    check(gate.visit == 0, "A cold inactive scene must wait for its first visible frame")
+    gate.update(.active)
+    check(gate.visit == 1, "The first foreground visit checks access")
+    gate.update(.inactive)
+    gate.update(.active)
+    check(gate.visit == 1, "Control Center or a modal must not refresh the library")
+    gate.update(.background)
+    gate.update(.inactive)
+    check(gate.visit == 1, "Backgrounding must preserve the current presentation")
+    gate.update(.active)
+    gate.update(.active)
+    check(gate.visit == 2, "Returning from Settings checks access once")
+
     Backend.reset()
     let store = Store()
-    check(store.prompt == nil, "Unknown subscription is not proof of no subscription")
+    check(store.accessPrompt == nil, "Unknown subscription is not proof of no subscription")
     try await store.refreshSubscription()
-    check(store.prompt == .noSubscription, "Confirmed eligible non-subscriber retains the subscribe action")
+    check(store.accessPrompt == .noSubscription, "Confirmed eligible non-subscriber retains the subscribe action")
     let observer = Task { await store.observeSubscription() }
     Backend.continuation.yield(Backend.active)
     await waitFor { store.canPlayCatalog }
-    check(store.prompt == nil, "An active subscriber must lose the stale subscribe prompt immediately")
+    check(store.accessPrompt == nil, "An active subscriber must lose the stale subscribe prompt immediately")
     Backend.continuation.yield(Backend.missing)
     await waitFor { !store.canPlayCatalog }
-    check(store.prompt == .noSubscription, "A genuine entitlement change is reflected")
+    check(store.accessPrompt == .noSubscription, "A genuine entitlement change is reflected")
 
     Backend.blocked = true
     let stale = Task { try await store.refreshSubscription() }
     await waitFor { !Backend.pending.isEmpty }
-    check(store.prompt == nil, "A stale negative result is hidden while connection is being checked")
+    check(store.accessPrompt == .noSubscription, "A pending check must keep the footer at its current height")
     Backend.continuation.yield(Backend.active)
     await waitFor { store.canPlayCatalog }
     Backend.release()
     try await stale.value
-    check(store.canPlayCatalog && store.prompt == nil,
+    check(store.canPlayCatalog && store.accessPrompt == nil,
           "An older snapshot cannot overwrite a newer positive system subscription update")
 
     Backend.value = Backend.missing
@@ -139,7 +157,7 @@ struct MusicSubscription: Equatable {
     try await newer.value
     Backend.release()
     try await older.value
-    check(store.canPlayCatalog && !store.isCheckingSubscription,
+    check(store.canPlayCatalog && store.accessPrompt == nil,
           "Overlapping refreshes apply only the newest request")
 
     let revoked = Task { try await store.refreshSubscription() }
@@ -162,30 +180,39 @@ struct MusicSubscription: Equatable {
     failing.applySubscription(Backend.missing)
     Backend.fail = true
     do { try await failing.refreshSubscription(); fatalError("Expected network error") }
-    catch { check(!failing.subscriptionKnown && failing.prompt == nil,
-                  "Lookup failure must not masquerade as a confirmed non-subscription") }
+    catch { check(failing.subscriptionKnown && failing.accessPrompt == .noSubscription,
+                  "A failed refresh must keep the last verified entitlement and layout") }
+    let unknown = Store()
+    do { try await unknown.refreshSubscription(); fatalError("Expected network error") }
+    catch { check(!unknown.subscriptionKnown && unknown.accessPrompt == nil,
+                  "A failed initial check cannot create a subscription prompt") }
     Backend.fail = false
+    Backend.value = Backend.active
     Backend.blocked = true
     let cancelled = Task { try await failing.refreshSubscription() }
     await waitFor { !Backend.pending.isEmpty }
     cancelled.cancel()
     Backend.release()
     try await cancelled.value
-    check(!failing.subscriptionKnown && !failing.isCheckingSubscription,
+    check(failing.subscriptionKnown && failing.accessPrompt == .noSubscription,
           "A cancelled foreground refresh cannot apply its old response")
 
     let unavailable = Store()
     unavailable.applySubscription(.init(canPlayCatalogContent: false, canBecomeSubscriber: false))
-    check(unavailable.prompt == nil,
+    check(unavailable.accessPrompt == nil,
           "An account unable to start a subscription must not be repeatedly invited to subscribe")
     check(MusicAccessPromptPolicy.kind(authorization: .authorized, showingDemo: true,
-        subscriptionKnown: true, isChecking: false, canPlayCatalog: false, canBecomeSubscriber: true) == nil,
-        "Bundled preview retains its separate connection banner")
+        subscriptionKnown: true, canPlayCatalog: false, canBecomeSubscriber: true) == .noSubscription,
+        "Confirmed eligible non-subscribers can subscribe while previewing albums")
+    let suite = "vinyl.subscription.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    DemoPresentationPolicy.recordLiveLibrary(available: true, defaults: defaults)
     check(MusicAccessPromptPolicy.kind(authorization: .notDetermined, showingDemo: false,
-        subscriptionKnown: false, isChecking: false, canPlayCatalog: false, canBecomeSubscriber: false) == nil,
-        "Do not show an access card over the initial system authorization")
+        subscriptionKnown: false, canPlayCatalog: false, canBecomeSubscriber: false, defaults: defaults) == nil,
+        "A previously connected library must not flash a connection card")
     check(MusicAccessPromptPolicy.kind(authorization: .denied, showingDemo: false,
-        subscriptionKnown: false, isChecking: false, canPlayCatalog: false, canBecomeSubscriber: false) == .unauthorized,
+        subscriptionKnown: false, canPlayCatalog: false, canBecomeSubscriber: false) == .unauthorized,
         "Denied access retains the Settings connection action")
     print("PASS: live subscription updates, prompt eligibility, checking/error states, stale snapshots, overlapping refresh, cancellation and revocation")
 }

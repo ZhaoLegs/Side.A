@@ -112,7 +112,6 @@ struct TracklistProfileView: View {
                         title: TracklistProfile.collection.title, artist: TracklistProfile.collection.artist,
                         pull: 1, flip: 0, waveProgress: 1, contentAlpha: 1, zoom: 1,
                         isPresented: true, lyricsParked: .constant(false), landed: true,
-                        keepsSpinning: true,
                         motionStart: .now, onClose: {}, onToggleArtwork: {})
             .modifier(DetailPlaybackEnvironment(music: music))
             .background(TracklistScrollProbe(music: music))
@@ -178,7 +177,7 @@ struct TracklistScrollProbe: UIViewRepresentable {
         @objc private func tick(_ link: CADisplayLink) {
             let now = CACurrentMediaTime()
             if start == 0 {
-                start = now; previous = now; initialCPU = mainCPU()
+                start = now; previous = now; initialCPU = DiscProfile.threadCPU(onFailure: .nan)
                 TracklistProfile.counts = [:]; TracklistProfile.measuring = true
                 return
             }
@@ -193,7 +192,7 @@ struct TracklistScrollProbe: UIViewRepresentable {
             scroll.setContentOffset(CGPoint(x: 0, y: top + (phase < distance ? phase : 2 * distance - phase)), animated: false)
         }
         private func finish(_ elapsed: Double) {
-            let cpu = mainCPU() - initialCPU
+            let cpu = DiscProfile.threadCPU(onFailure: .nan) - initialCPU
             TracklistProfile.measuring = false
             os_signpost(.end, log: log, name: "TracklistScroll")
             stop()
@@ -212,18 +211,6 @@ struct TracklistScrollProbe: UIViewRepresentable {
             if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: documents.appendingPathComponent("profile-result.json"), options: .atomic)
             }
-        }
-        private func mainCPU() -> Double {
-            var info = thread_basic_info()
-            var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) {
-                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    thread_info(pthread_mach_thread_np(pthread_self()), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
-                }
-            }
-            guard result == KERN_SUCCESS else { return .nan }
-            return Double(info.user_time.seconds + info.system_time.seconds)
-                + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
         }
         func stop() { link?.invalidate(); link = nil; timer?.invalidate(); timer = nil }
     }

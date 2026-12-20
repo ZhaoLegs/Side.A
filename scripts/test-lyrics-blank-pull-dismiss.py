@@ -13,7 +13,7 @@ blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 assert "struct LyricsBlankPullState" in source, "lyrics have no blank-area pull-to-dismiss owner"
 state = blocks.block(source, "struct DetailPullEligibility") + "\n" + blocks.block(source, "struct LyricsBlankPullState")
-hit = blocks.block(source, "static func isBlank(")
+hit = blocks.block(source, "private struct LyricsBlankHitShape").removeprefix("private ")
 assert ".overlayPreferenceValue(LyricTouchBoundsKey.self)" in source
 assert ".contentShape(LyricsBlankHitShape" in source and "eoFill: true" in source
 assert ".simultaneousGesture(manualDrag(lines))" in source
@@ -22,9 +22,9 @@ assert "closeLyricsDirectly(haptic: true, reason: .gesture)" in library
 
 swift = r"""
 import Foundation
-import CoreGraphics
-""" + state + "\nenum Hit {\n" + hit + r"""
-}
+import SwiftUI
+""" + state + "\n" + hit + r"""
+typealias Hit = LyricsBlankHitShape
 func check(_ ok: @autoclosure () -> Bool, _ message: String) {
     if !ok() { fatalError(message) }
 }
@@ -32,6 +32,18 @@ let viewport = CGRect(x: 0, y: 0, width: 402, height: 700)
 // Measured anchors already include lyric following, manual offset and active scale.
 let text = [CGRect(x: 100, y: 210, width: 202, height: 34),
             CGRect(x: 60, y: 300, width: 282, height: 58)]
+for frames in [[], text, text + [text[0], text[1].offsetBy(dx: 12, dy: 18),
+                CGRect(x: -30, y: -25, width: 130, height: 60),
+                CGRect(x: 330, y: 686, width: 120, height: 48)]] {
+    let mask = Hit(textFrames: frames).path(in: viewport)
+    for y in stride(from: 0.5, to: 700, by: 3) {
+        for x in stride(from: 0.5, to: 402, by: 3) {
+            let p = CGPoint(x: x, y: y)
+            check(mask.contains(p, eoFill: true) == Hit.isBlank(p, bounds: viewport, textFrames: frames),
+                  "overlapping and clipped text must keep the same touch targets")
+        }
+    }
+}
 check(!Hit.isBlank(CGPoint(x: 150, y: 225), bounds: viewport, textFrames: text),
       "a visible lyric must retain its tap/scroll touch")
 check(Hit.isBlank(CGPoint(x: 200, y: 278), bounds: viewport, textFrames: text),

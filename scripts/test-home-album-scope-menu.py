@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Verify the home sort menu uses a native single-selection picker and persisted sorting."""
+"""Check the Home layout picker and its nested album scope and sort pickers."""
 import json
 from pathlib import Path
+import re
 import sys
 
 root = Path(__file__).resolve().parents[1]
@@ -24,12 +25,22 @@ def block(source, marker):
     return source[start:end]
 
 
-menu = block(library, "private var homeAlbumSortMenu")
+home_menu = block(library, "private var homeAlbumSortMenu")
+layout_selection = block(library, "private var homeLayoutSelection: Binding<HomeLayout>")
+layout = block(library, "private var homeLayout: HomeLayout")
+duo_detection = block(library, ".onChange(of: bars.usesDisplayBottom, initial: true)")
+# The wall has an additional submenu between the layout picker and filters.
+# Scope and sort must remain available on the shelf as well.
+wall_only = block(home_menu, "if homeLayout == .wall")
+shared = home_menu.replace(wall_only, "")
+menu = block(shared, "Menu {")
+primary = shared.replace(menu, "")
 option = block(library, "private func homeMenuOption")
 scope_items = block(library, "private var homeIncomingItems")
 loading = block(library, "private var homeCrateShowsLoading")
 crate = block(library, "private var crateOrGrid")
 detail_menu = block(detail, "private func detailMenu")
+header = block(library, "private final class NativeSearchHeaderController:")
 
 checks = {
     "stores_sort_choice": '@AppStorage("vinyl.homeAlbumSort")' in library,
@@ -60,21 +71,58 @@ checks = {
     and "homeSearchFollowRefresh.showsSpinner" in loading
     and "homeCrateShowsLoading" in crate
     and "ProgressView()" in crate,
-    "left_menu_uses_system_glass_circle": 'GlassCircleMenu(systemImage: "line.3.horizontal.decrease"' in menu,
-    "menu_has_no_grid_or_list_mode": 'L("网格")' not in menu and 'L("列表")' not in menu,
+    "phone_layout_picker_keeps_vertical_before_wall": "case shelf, vertical, wall" in block(library, "private enum HomeLayout:"),
+    "both_duo_screens_keep_the_filter_across_transient_inset_changes":
+        "var usesDisplayBottom: Bool { sideTools || width != nil }" in library
+        and "if detected { isDuo = true }" in duo_detection
+        and "isDuo = false" not in duo_detection and "savedHomeLayout" not in duo_detection,
+    "duo_layout_uses_the_saved_choice_without_rewriting_it":
+        "@AppStorage(HomeLayout.key) private var savedHomeLayout = HomeLayout.saved" in library
+        and "savedHomeLayout.resolved(onDuo: isDuo)" in layout
+        and "get: { homeLayout }" in layout_selection
+        and "guard layout != homeLayout, layout == layout.resolved(onDuo: isDuo) else { return }" in " ".join(layout_selection.split())
+        and "savedHomeLayout = layout" in layout_selection,
+    "layout_button_matches_selected_mode":
+        "GlassCircleMenu(systemImage: homeLayout.systemImage," in " ".join(home_menu.split()),
+    "layout_choices_use_their_own_icons": "Label(layout.title, systemImage: layout.systemImage)" in primary,
+    "layout_and_filter_accessibility": 'accessibilityText: L("布局与筛选")' in primary
+    and ".accessibilityValue(homeLayout.title)" in primary,
+    "layout_is_the_only_primary_picker": primary.count("Picker(selection:") == 1
+    and "Picker(selection: homeLayoutSelection)" in primary
+    and r"ForEach(HomeLayout.available(onDuo: isDuo), id: \.self)" in primary
+    and "ForEach(HomeLayout.allCases" not in primary and ".tag(layout)" in primary
+    and ".pickerStyle(.inline)" in primary
+    and "HomeAlbumScope." not in primary and "HomeAlbumSort." not in primary,
+    "density_is_wall_only": 'Label(L("每行数量"), systemImage: "rectangle.split.3x1")' in wall_only
+    and "Picker(selection: wallDensitySelection)" in block(wall_only, "Menu {")
+    and "wallDensitySelection" not in shared
+    and home_menu.find(".tag(layout)") < home_menu.find("wallDensitySelection") < home_menu.find('L("筛选")'),
+    "density_choices_and_default": '@AppStorage("vinyl.wallDensity") private var savedWallDensity = CoverWallDensity.random' in library
+    and re.findall(r"\.tag\(CoverWallDensity\.(\w+)\)", wall_only) == ["random", "one"]
+    and "CoverWallDensity.fixed(upTo: wallLimit).dropFirst()" in wall_only
+    and 'L("每行 %lld 张")' in wall_only and '.tag(level)' in wall_only
+    and '@State private var expandedHome = false' in library
+    and '.onChange(of: bars.width != nil, initial: true)' in library and 'expandedHome = expanded' in library
+    and 'var wallLimit: CoverWallDensity { expandedHome ? .seven : .five }' in library
+    and 'savedWallDensity.limited(to: wallLimit)' in library
+    and ".pickerStyle(.inline)" in wall_only and "density: wallDensity" in crate,
+    "filter_is_a_submenu_after_layout": 'Label(L("筛选"), systemImage: "line.3.horizontal.decrease")' in primary
+    and shared.find(".tag(layout)") < shared.find("Menu {")
+    and menu.count("Picker(selection: Binding(") == 2 and menu.count(".pickerStyle(.inline)") == 2,
+    "menu_has_no_grid_or_list_mode": 'L("网格")' not in home_menu and 'L("列表")' not in home_menu,
     "scope_choices_precede_sort_choices": 'L("全部专辑")' in menu
     and 'L("已关注")' in menu
     and "selectHomeAlbumScope" in menu
     and "Divider()" in menu
-    and menu.index(".tag(HomeAlbumScope.followed)") < menu.index(".tag(HomeAlbumSort.year)")
+    and 0 <= menu.find(".tag(HomeAlbumScope.all)") < menu.find(".tag(HomeAlbumScope.followed)") < menu.find(".tag(HomeAlbumSort.year)")
     and 'L("名称")' in menu
     and 'L("添加日期")' in menu
     and 'L("艺人")' in menu
     and 'L("年份")' in menu,
-    "year_is_the_first_sort_choice": menu.index(".tag(HomeAlbumSort.year)")
-    < menu.index(".tag(HomeAlbumSort.addedDate)")
-    < menu.index(".tag(HomeAlbumSort.title)")
-    < menu.index(".tag(HomeAlbumSort.artist)"),
+    "year_is_the_first_sort_choice": 0 <= menu.find(".tag(HomeAlbumSort.year)")
+    < menu.find(".tag(HomeAlbumSort.addedDate)")
+    < menu.find(".tag(HomeAlbumSort.title)")
+    < menu.find(".tag(HomeAlbumSort.artist)"),
     "system_owns_the_single_selection_indicator": "Picker(selection: Binding(" in menu
     and "get: { homeAlbumSort }" in menu
     and "set: { selectHomeAlbumSort($0) }" in menu
@@ -96,15 +144,17 @@ checks = {
     "sort_subtitle_is_localized": set(
         catalog["strings"].get("最新的排最前", {}).get("localizations", {})
     ) == {"de", "en", "es", "fr", "ja", "ko", "zh-Hans", "zh-Hant"},
-    "sort_menu_accessibility_is_localized": set(
-        catalog["strings"].get("排序", {}).get("localizations", {})
-    ) == {"de", "en", "es", "fr", "ja", "ko", "zh-Hans", "zh-Hant"},
+    "layout_and_filter_titles_are_localized": all(
+        set(catalog["strings"].get(key, {}).get("localizations", {}))
+        == {"de", "en", "es", "fr", "ja", "ko", "zh-Hans", "zh-Hant"}
+        for key in ("布局与筛选", "CD 架", "封面墙", "每行数量", "随机", "每屏 1 张", "每行 %lld 张", "筛选")
+    ),
     "home_notice_has_no_hidden_favorites_scope": "if homeAlbumScope == .loved" not in library,
     "crate_uses_scoped_items": "let crateItems = homeCrateFadingOut ? homeCrateFadingItems : homeItems" in library
     and "HomeCrateStackView(items: crateItems" in library,
     "detail_pages_within_scope": "zm.extPageList = homeItems" in library,
-    "top_tabs_say_home": 'NativeTopTabBar(titles: [L("首页"), L("收藏")]' in library
-    and 'tabs.bar.items = [L("首页"), L("收藏")]' in library,
+    "top_tabs_say_home": 'TopTabHost(naturalWidth: TopTabHost.naturalWidth(for: [L("首页"), L("收藏")])' in header
+    and 'tabs.bar.items = [L("首页"), L("收藏")]' in header,
     "detail_more_uses_favorite_copy": 'favoriteTitle: L("收藏"), unfavoriteTitle: L("取消收藏")' in detail_menu,
 }
 
@@ -113,4 +163,4 @@ if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
 
-print("PASS: home sorting uses a native single-selection picker; detail more uses 收藏.")
+print("PASS: Home layout icons, wall-only row count, shared scope and sort pickers under 筛选.")

@@ -8,7 +8,7 @@ store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
 library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
 
-settings_start = library.index("SettingsRow(icon: \"square.stack\", title: L(\"专辑播完后接着播放下一张\"))")
+settings_start = library.index("SettingsRow(icon: \"square.stack\", title: L(\"专辑播完后接着播放下一张\")")
 settings_end = library.index("\n\n                    // t741u", settings_start)
 settings = library[settings_start:settings_end]
 page_start = library.index("private func pageAlbum(_ dir: Int)")

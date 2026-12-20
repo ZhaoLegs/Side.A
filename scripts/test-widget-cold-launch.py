@@ -21,7 +21,8 @@ def readiness_callback(property_name, method):
     return f"    func {method}(_ {parameter}: Bool) {{\n{body}\n    }}"
 
 callbacks = "\n".join([
-    readiness_callback("secondaryReady", "shellReadyChanged"),
+    content[content.index("    private var launchContentReady:"):].split("\n    }", 1)[0].replace("private ", "") + "\n    }",
+    readiness_callback("launchContentReady", "launchReadyChanged"),
     readiness_callback("zoomModel.homeStartupReady", "readyChanged"),
 ])
 
@@ -55,7 +56,9 @@ struct HomeRequest {
 }
 @MainActor final class LibraryZoomModel {
     enum Tab { case library, favorites }
-    var tab = Tab.favorites
+    var tab = Tab.library
+    var showSettings = false
+    var presented = false
     var inlineSearch = true
     var homeStartupReady = false
     var opens = 0
@@ -72,7 +75,10 @@ struct HomeRequest {
 struct Animation {
     static func easeOut(duration: Double) -> Animation { Animation() }
 }
-func withAnimation(_ animation: Animation?, _ action: () -> Void) { action() }
+func withAnimation(_ animation: Animation?, _ action: () -> Void, completion: () -> Void) {
+    action()
+    completion()
+}
 @MainActor enum AppLaunchPresentation { static var completed = false }
 @MainActor enum ArtistPileWidgetBridge {
     static let pendingKey = "vinyl.pendingWidgetAlbumID"
@@ -84,7 +90,9 @@ func withAnimation(_ animation: Animation?, _ action: () -> Void) { action() }
     let music: AppleMusicStore
     let zoomModel: LibraryZoomModel
     var reduceMotion = true
+    var secondaryReady = false
     var launchScreenVisible = true
+    var launchScreenCleared = false
     init(_ music: AppleMusicStore, _ zoom: LibraryZoomModel) {
         self.music = music
         self.zoomModel = zoom
@@ -108,13 +116,25 @@ func withAnimation(_ animation: Animation?, _ action: () -> Void) { action() }
           "cold widget click must persist its pending album")
     ArtistPileWidgetBridge.consumePendingOpen(music: music, zoom: zoom)
     check(zoom.opens == 0, "home data arriving before artwork/layout readiness must not open detail")
-    root.shellReadyChanged(false)
-    check(root.launchScreenVisible, "the launch logo must cover the initial layout")
-    root.shellReadyChanged(true)
-    check(!root.launchScreenVisible && AppLaunchPresentation.completed,
-          "laying out the home shell must dismiss the launch logo while the CDs are loading")
-    check(zoom.opens == 0, "dismissing the launch logo alone must not open the pending Widget album")
+    root.launchReadyChanged(root.launchContentReady)
+    check(root.launchScreenVisible && !root.launchScreenCleared, "the launch logo must cover the initial layout")
+    root.secondaryReady = true
+    root.launchReadyChanged(root.launchContentReady)
+    check(root.launchScreenVisible && !AppLaunchPresentation.completed && !root.launchScreenCleared,
+          "the empty home shell must stay behind the launch screen")
+    check(zoom.opens == 0, "mounting the shell must not open the pending Widget album")
     zoom.homeStartupReady = true
+    root.launchReadyChanged(root.launchContentReady)
+    check(!root.launchScreenVisible && root.launchScreenCleared && AppLaunchPresentation.completed,
+          "the first usable album snapshot must dismiss the launch screen")
+    let fast = Root(music, LibraryZoomModel())
+    fast.zoomModel.homeStartupReady = true
+    check(!fast.launchContentReady, "the cached library cannot bypass initial layout")
+    fast.secondaryReady = true
+    check(fast.launchContentReady, "either completion order must work")
+    fast.zoomModel.homeStartupReady = false
+    fast.zoomModel.tab = .favorites
+    check(fast.launchContentReady, "direct Favorites starts cannot wait on a paused shelf")
     root.readyChanged(true)
     check(zoom.opens == 1, "readiness callback must resume the pending widget click once")
     check(ArtistPileWidgetBridge.defaults.string(forKey: ArtistPileWidgetBridge.pendingKey) == nil,
@@ -164,7 +184,7 @@ func withAnimation(_ animation: Animation?, _ action: () -> Void) { action() }
         failures.forEach { FileHandle.standardError.write(Data("FAIL: \($0)\n".utf8)) }
         exit(1)
     }
-    print("PASS: early home shell, deferred cold Widget navigation, late data, single consumption and revoked-access links")
+    print("PASS: ready-home launch handoff, deferred cold Widget navigation, late data, single consumption and revoked-access links")
 }
 MainActor.assumeIsolated { run() }
 '''

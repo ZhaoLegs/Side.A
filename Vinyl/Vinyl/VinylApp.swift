@@ -1,19 +1,43 @@
 import SwiftUI
 
+/// Authorization work follows real foreground visits. A permission sheet or
+/// Control Center can make the scene inactive without moving it to background.
+struct ForegroundAccessCheck {
+    private var pending = true
+    private(set) var visit = 0
+
+    mutating func update(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            pending = true
+        case .active where pending:
+            pending = false
+            visit &+= 1
+        default:
+            break
+        }
+    }
+}
+
 @main
 struct VinylApp: App {
+    @AppStorage(DiscBackStyle.key) private var backStyle = DiscBackStyle.silver
+    @AppStorage(JewelCaseColor.key) private var caseColor = JewelCaseColor.clear
     @StateObject private var music = AppleMusicStore()
+    @State private var accessCheck = ForegroundAccessCheck()
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var language = AppLanguageStore.shared   // 295
     private var recordingDemo: Bool {
         ProcessInfo.processInfo.arguments.contains("--record-demo")
             || ProcessInfo.processInfo.arguments.contains("--debug-mini-cycle")
     }
+    private var usesLiveMusic: Bool {
+        !recordingDemo && !GridScrollProfile.enabled && !TracklistProfile.enabled
+            && !ProcessInfo.processInfo.arguments.contains("--no-connect")
+    }
     init() {
-        SideATelemetry.initialize()
-        if SwipeHint.resetRequested {
+        if ProcessInfo.processInfo.arguments.contains("--reset-swipe-hint") {
             DetailHintHistory.reset()
-            SwipeHint.resetRequested = false
         }
         if ProcessInfo.processInfo.arguments.contains("--debug-mini-cycle") {
             setbuf(stdout, nil)
@@ -32,18 +56,29 @@ struct VinylApp: App {
     }
 
     var body: some Scene {
+        let accessVisit = accessCheck.visit
         WindowGroup {
             Group {
                 if TracklistProfile.enabled { TracklistProfileView() }
-                else { ContentView() }
+                else {
+                    ContentView()
+                        .modifier(MusicServiceOnboarding(eligible: usesLiveMusic && !DemoMode.enabled
+                            && !music.authorized))
+                }
             }
                 // 295: live language switch — locale for formatters / Text keys, root re-identified so every
                 // L() lookup re-runs (the music store above survives; playback keeps going)
+                .preferredColorScheme(.dark)
+                // t1991u: the default disc is the earlier silver laser style with light, not the transparent clear-ring disc.
+                // .environment(\.discBackStyle, backStyle == .clearRing ? .clearRing : .silver)
+                .environment(\.discBackStyle, .silver)
+                .environment(\.jewelCaseColor, JewelCaseColor.clear)
                 .environment(\.locale, AppLanguage.locale)
                 .id(language.appliedID)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     music.setSleepTimerForeground(phase == .active)
                     music.setForegroundWorkActive(phase == .active)
+                    accessCheck.update(phase)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                     // Reconcile before the scene becomes visible, not in the later active-scene task.
@@ -52,10 +87,13 @@ struct VinylApp: App {
                     withTransaction(quiet) { music.refreshPlaybackState() }
                 }
                 .task(id: music.authorized && scenePhase == .active) {
-                    guard music.authorized, scenePhase == .active, !recordingDemo,
-                          !GridScrollProfile.enabled, !TracklistProfile.enabled,
-                          !ProcessInfo.processInfo.arguments.contains("--no-connect") else { return }
+                    guard usesLiveMusic, music.authorized, scenePhase == .active else { return }
                     await music.observeSubscription()
+                }
+                .task(id: accessVisit) {
+                    guard usesLiveMusic, accessVisit > 0, !Task.isCancelled,
+                          music.connectionRequested, !music.isConnecting else { return }
+                    await music.refreshAccess()
                 }
                 .task(id: scenePhase) {
                     if scenePhase == .active, GridScrollProfile.enabled,
@@ -63,20 +101,11 @@ struct VinylApp: App {
                         await GridScrollProfile.verify(music)
                         return
                     }
-                    guard scenePhase == .active, !recordingDemo, !GridScrollProfile.enabled, !TracklistProfile.enabled,
-                          !ProcessInfo.processInfo.arguments.contains("--no-connect") else { return }   // debug: simulator screenshots without the auth prompt
-                    // The first connection guide requests authorization on tap; foreground returns recheck it.
-                    // 342 (user t1201u: lyrics sometimes don't play): the 4 Hz playback clock (observePlayback) used to start
-                    // only AFTER refreshAccess() — subscription check + a home refresh (recently played / loved / rebuild,
-                    // network) on EVERY return to the foreground. Until that finished nothing sampled the player: the
-                    // lyrics' clock froze (extrapolation stops at 0.5s), track changes made while away weren't seen (old
-                    // song's lyrics), the progress bar stood still. Now the clock runs from the first moment, in parallel.
-                    async let clock: Void = music.observePlayback()
-                    if music.connectionRequested, !music.isConnecting { await music.refreshAccess() }
-                    await clock
+                    guard scenePhase == .active, usesLiveMusic else { return }
+                    // Progress and lyrics resume independently of any library request.
+                    await music.observePlayback()
                 }
                 .background { MusicErrorAlertHost() }
-                .overlay { ConfettiOverlay(token: music.confettiToken) }   // 295
                 .environmentObject(music)
                 .environmentObject(music.timeline)
                 .environmentObject(music.sleep)

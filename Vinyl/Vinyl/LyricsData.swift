@@ -81,6 +81,85 @@ public struct LyricLine: Codable, Equatable, Identifiable, Sendable {
     public let text: String
     var marks: [Mark]? = nil
     struct Mark: Codable, Equatable, Sendable { let char: Int; let time: Double }
+
+    // The next line may be outside a preview. Keep the original wipe speed in that case.
+    var previewEnd: Double? = nil
+
+    /// A single point, an empty span, or two timestamps for a whole sentence
+    /// cannot tell us when individual words were sung.
+    var hasWordTiming: Bool {
+        guard let marks, marks.count >= 2 else { return false }
+        if marks.count == 2, marks[0].char == 0, marks[1].char == text.count,
+           text.contains(where: \.isWhitespace) || (text.count > 1 && LyricsRecord.hasCJK(text)) { return false }
+        return zip(marks, marks.dropFirst()).contains { a, b in
+            b.char > a.char && b.time > a.time
+        }
+    }
+
+    fileprivate var timedHighlight: LyricHighlight? {
+        guard let marks, hasWordTiming else { return nil }
+        return .timed(marks, count: text.count)
+    }
+
+    func sungCharacters(at time: Double) -> Double? {
+        timedHighlight?.progress(at: time)
+    }
+
+    func endTime(next: Double?) -> Double {
+        if let previewEnd { return previewEnd }
+        if let end = marks?.last, end.char == text.count, end.time > time {
+            return end.time
+        }
+        let duration = next.map { $0 - time } ?? 8
+        // The 8 s estimate limits untimed instrumental gaps. A real final
+        // syllable may run longer, including across the start of a preview.
+        let estimate = time + max(0, min(8, duration))
+        return max(estimate, marks?.last?.time ?? time)
+    }
+}
+
+/// Display only. Estimated progress never becomes a timestamp in the cache,
+/// so a better timed source can still upgrade the line during playback.
+enum LyricHighlight {
+    case timed([LyricLine.Mark], count: Int)
+    case estimated(start: Double, end: Double, letters: [Int], count: Int)
+
+    init(line: LyricLine, end: Double) {
+        if let timed = line.timedHighlight {
+            self = timed
+            return
+        }
+        // Compute the visible glyph positions once, outside TimelineView.
+        let letters = line.text.enumerated().compactMap { i, c in
+            c.isLetter || c.isNumber ? i : nil
+        }
+        let count = line.text.count
+        let start = line.marks?.first.flatMap { $0.char == 0 ? $0.time : nil } ?? line.time
+        let markedEnd = line.marks?.last.flatMap { $0.char == count && $0.time > start ? $0.time : nil }
+        // Respect a known sentence ending. Otherwise don't stretch a short
+        // phrase through a long instrumental break or the last line's tail.
+        let limit = markedEnd ?? (start + max(1, 0.6 * Double(letters.count)))
+        self = .estimated(start: start, end: min(end, limit), letters: letters, count: count)
+    }
+
+    func progress(at time: Double) -> Double {
+        switch self {
+        case let .timed(marks, count):
+            // Validate once per line. Equal character indices hold the lyric
+            // through a rest, equal timestamps jump at the next onset.
+            guard let first = marks.first, time >= first.time else { return 0 }
+            guard let i = marks.firstIndex(where: { time < $0.time }) else { return Double(count) }
+            let a = marks[i - 1], b = marks[i]
+            let fraction = (time - a.time) / (b.time - a.time)
+            return Double(a.char) + fraction * Double(b.char - a.char)
+        case let .estimated(start, end, letters, count):
+            guard time >= start else { return 0 }
+            guard time < end, !letters.isEmpty else { return Double(count) }
+            let position = (time - start) / (end - start) * Double(letters.count)
+            let index = min(Int(position), letters.count - 1)
+            return Double(letters[index]) + (position - Double(index))
+        }
+    }
 }
 
 public enum LyricsResult: Codable, Equatable, Sendable {
@@ -102,43 +181,52 @@ public struct LyricsQuery: Sendable {
         self.duration = Self.durationSecond(duration) == nil ? nil : duration
     }
 
+    private static let brackets = try! NSRegularExpression(pattern: #"\s*[\(\[（【]([^\)\]）】]*)[\)\]）】]"#)
+    private static let edition = try! NSRegularExpression(pattern:
+        #"(?i)\s+[-–—]\s*(?:(?:single|live|remaster(?:ed)?|deluxe|radio edit|version|acoustic|remix|ep)\b.*|.+(?:\b(?:re)?mix\b|混音版?))$"#)
+    private static let feature = try! NSRegularExpression(pattern: #"(?i)\s+(?:feat\.?|ft\.?|featuring)\s+.*$"#)
+    private static let bareVersion = try! NSRegularExpression(pattern:
+        #"(?i)\s*(?:[-–—]\s*)?(?:现场版?|演唱会版?|live版|\blive\b(?:\s+version)?|\bremaster(?:ed)?\b(?:\s*\d{4})?|\d{4}\s+remaster(?:ed)?)\s*$"#)
+    private static let whitespace = try! NSRegularExpression(pattern: #"\s+"#)
+
     static func clean(_ value: String) -> String {
         var text = value
-        for _ in 0..<3 {
-            text = text.replacingOccurrences(of: #"\s*[\(\[（【][^\)\]）】]*[\)\]）】]"#,
-                                             with: "", options: .regularExpression)
+        func replace(_ pattern: NSRegularExpression, with replacement: String = "") -> String {
+            pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
         }
-        text = text.replacingOccurrences(
-            of: #"(?i)\s+[-–—]\s*(?:single|live|remaster(?:ed)?|deluxe|radio edit|version|acoustic|remix|ep)\b.*$"#,
-            with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"(?i)\s+(?:feat\.?|ft\.?|featuring)\s+.*$"#,
-                                         with: "", options: .regularExpression)
-        // t309u: bare suffixes ("… Live", "… 现场版", "… Remastered 2011") — only if something is left
+        text = replace(brackets)
+        text = replace(edition)
+        text = replace(feature)
         if !LyricsTrace.legacy {
-            let stripped = text.replacingOccurrences(
-                of: #"(?i)\s*(?:[-–—]\s*)?(?:现场版?|演唱会版?|live版|\blive\b(?:\s+version)?|\bremaster(?:ed)?\b(?:\s*\d{4})?|\d{4}\s+remaster(?:ed)?)\s*$"#,
-                with: "", options: .regularExpression)
+            // Keep a bare title such as "Live" when removing the suffix would erase it.
+            let stripped = replace(bareVersion)
             if stripped.contains(where: { $0.isLetter || $0.isNumber }) { text = stripped }
         }
-        return text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return replace(whitespace, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private static let suffix = try! NSRegularExpression(pattern: #"(?i)(?:(?:^|\s|[-–—])(?:(?:live|acoustic|unplugged|remix|radio edit|instrumental|clean|explicit|remaster(?:ed)?)(?:\s+(?:version|mix|\d{4}))?|\d{4}\s+remaster(?:ed)?)|现场版?|演唱会版?|不插电版?|混音版?|伴奏版?|重制版?|live版)\s*$"#)
 
     /// Search may strip annotations, but accepting a recording must not erase them.
     /// Only explicit brackets/separated or bare suffix labels count, not words inside a song title.
     static func recordingVersions(title: String, album: String?) -> Set<String> {
         var labels: [String] = []
-        let brackets = try! NSRegularExpression(pattern: #"[\(\[（【]([^\)\]）】]*)[\)\]）】]"#)
-        let suffix = try! NSRegularExpression(pattern: #"(?i)(?:^|\s|[-–—])((?:live|acoustic|unplugged|remix|radio edit|instrumental|clean|explicit|remaster(?:ed)?)(?:\s+(?:version|mix|\d{4}))?|\d{4}\s+remaster(?:ed)?|现场版?|演唱会版?|不插电版?|混音版?|伴奏版?|重制版?)\s*$"#)
-        for raw in [title, album ?? ""] {
-            let text = simplified(raw), ns = text as NSString
-            labels += brackets.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
+        let album = album.map(simplified)
+        for case let text? in [simplified(title), album] {
+            let ns = text as NSString, fullRange = NSRange(text.startIndex..., in: text)
+            labels += brackets.matches(in: text, range: fullRange).map { ns.substring(with: $0.range(at: 1)) }
             if let range = text.range(of: #"\s+[-–—]\s+"#, options: .regularExpression) { labels.append(String(text[range.upperBound...])) }
-            if let match = suffix.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) { labels.append(ns.substring(with: match.range(at: 1))) }
+            if let match = suffix.firstMatch(in: text, range: fullRange) {
+                labels.append(ns.substring(with: match.range))
+            }
         }
-        let patterns = [("live", #"(?i)\blive\b|现场|演唱会"#),
+        if let name = album {
+            if name.range(of: #"(?i)^live (?:at|in|from)\s"#, options: .regularExpression) != nil { labels.append(name) }
+            if name.contains("演唱会") { labels.append("演唱会") }
+        }
+        let patterns = [("live", #"(?i)\blive\b|live版|现场|演唱会"#),
                         ("acoustic", #"(?i)\bacoustic\b|\bunplugged\b|不插电"#),
-                        ("remix", #"(?i)\bremix\b|混音"#),
+                        ("remix", #"(?i)\b(?:re)?mix\b|混音"#),
                         ("radio-edit", #"(?i)\bradio\s+edit\b|电台剪辑"#),
                         ("instrumental", #"(?i)\binstrumental\b|伴奏|纯音乐"#),
                         ("clean", #"(?i)\bclean\b|洁净版|净化版"#),
@@ -146,7 +234,16 @@ public struct LyricsQuery: Sendable {
                         ("remaster", #"(?i)\bremaster(?:ed)?\b|重制"#)]
         var result = Set<String>()
         for label in labels {
-            for (tag, pattern) in patterns where label.range(of: pattern, options: .regularExpression) != nil { result.insert(tag) }
+            for (tag, pattern) in patterns where label.range(of: pattern, options: .regularExpression) != nil {
+                result.insert(tag)
+                // Two remixes or performances of identical length can have different vocals.
+                guard tag == "live" || tag == "remix" else { continue }
+                let detail = label.replacingOccurrences(
+                    of: #"(?i)\blive\b(?:\s+(?:at|in|from)\b)?|live版|现场版?|演唱会版?|\b(?:re)?mix\b|混音版?|\b(?:version|single|ep)\b"#,
+                    with: "", options: .regularExpression)
+                let key = albumIdentity(detail)
+                if !key.isEmpty { result.insert(tag + ":" + key) }
+            }
             if label.range(of: #"(?i)remaster|重制"#, options: .regularExpression) != nil,
                let year = label.range(of: #"\b(?:19|20)\d{2}\b"#, options: .regularExpression) { result.insert("remaster:" + label[year]) }
         }
@@ -160,12 +257,12 @@ public struct LyricsQuery: Sendable {
         return clean(separated.components(separatedBy: "\u{1F}").first ?? value)
     }
 
-    static func simplified(_ value: String) -> String {
-        value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value
+    private static func convertScript(_ value: String, _ transform: String) -> String {
+        if value.utf8.allSatisfy({ $0 < 128 }) { return value }
+        return value.applyingTransform(StringTransform(transform), reverse: false) ?? value
     }
-    static func traditional(_ value: String) -> String {
-        value.applyingTransform(StringTransform("Simplified-Traditional"), reverse: false) ?? value
-    }
+    static func simplified(_ value: String) -> String { convertScript(value, "Traditional-Simplified") }
+    static func traditional(_ value: String) -> String { convertScript(value, "Simplified-Traditional") }
     static func canonical(_ value: String) -> String {
         String(simplified(clean(value)).folding(options: [.caseInsensitive, .diacriticInsensitive],
                                                locale: Locale(identifier: "en_US_POSIX"))
@@ -175,34 +272,38 @@ public struct LyricsQuery: Sendable {
     /// Normalized edit similarity, with a conservative threshold at the selection boundary.
     static func artistSimilarity(_ a: String, _ b: String) -> Double {
         // t295u: word order ("Yanzi Sun" / "Sun Yanzi" / "Sun, Stefanie") — compare sorted words too
-        if LyricsTrace.legacy { return editSimilarity(a, b) }
+        if !LyricsTrace.legacy, a == b, a.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) { return 1 }
+        let ca = canonical(primaryArtist(a)), cb = canonical(primaryArtist(b))
+        if !ca.isEmpty, ca == cb { return 1 }
+        if LyricsTrace.legacy { return editDistanceScore(ca, cb) }
         func words(_ s: String) -> String {
             simplified(s).lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
                 .filter { !$0.isEmpty }.sorted().joined()
         }
-        let ws = { (x: String, y: String) -> Double in
-            let l = words(x), r = words(y)
-            return !l.isEmpty && l == r ? 1 : 0
+        let target = words(b)
+        if !target.isEmpty, words(a) == target ||
+            (a.contains(",") && words(a.components(separatedBy: ",").reversed().joined(separator: " ")) == target) {
+            return 1
         }
         // t309u: one name containing the other ("Step.Jad" / "step.jad依加"), ≥5 chars
-        let ca = canonical(primaryArtist(a)), cb = canonical(primaryArtist(b))
-        let contains = min(ca.count, cb.count) >= 5 && (ca.contains(cb) || cb.contains(ca)) ? 0.9 : 0
-        return max(editSimilarity(a, b), ws(a, b), ws(a.components(separatedBy: ",").reversed().joined(separator: " "), b), contains)
+        let contains = min(ca.count, cb.count) >= 5 && (ca.contains(cb) || cb.contains(ca))
+        return max(editDistanceScore(ca, cb), contains ? 0.9 : 0)
     }
-    static func editSimilarity(_ a: String, _ b: String) -> Double {
-        let lhs = Array(canonical(primaryArtist(a))), rhs = Array(canonical(primaryArtist(b)))
+    private static func editDistanceScore(_ a: String, _ b: String) -> Double {
+        let lhs = Array(a), rhs = Array(b)
         guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
         if lhs == rhs { return 1 }
-        var previous = Array(0...rhs.count)
+        var row = Array(0...rhs.count)
         for (i, character) in lhs.enumerated() {
-            var current = [i + 1]
+            var diagonal = row[0]
+            row[0] = i + 1
             for (j, other) in rhs.enumerated() {
-                current.append(min(current[j] + 1, previous[j + 1] + 1,
-                                   previous[j] + (character == other ? 0 : 1)))
+                let above = row[j + 1]
+                row[j + 1] = min(row[j] + 1, above + 1, diagonal + (character == other ? 0 : 1))
+                diagonal = above
             }
-            previous = current
         }
-        return 1 - Double(previous[rhs.count]) / Double(max(lhs.count, rhs.count))
+        return 1 - Double(row[rhs.count]) / Double(max(lhs.count, rhs.count))
     }
 
     var isChinese: Bool {
@@ -211,15 +312,19 @@ public struct LyricsQuery: Sendable {
     struct Variant: Equatable, Sendable { let title: String; let artist: String }
     var variants: [Variant] {
         let t = Self.clean(title), a = Self.primaryArtist(artist)
-        return ([Variant(title: t, artist: a),
+        let keepVersion = title != t && !Self.recordingVersions(title: title, album: nil).isDisjoint(with: ["live", "remix"])
+        let original = keepVersion ? [Variant(title: title, artist: a)] : []
+        return (original + [Variant(title: t, artist: a),
                 Variant(title: Self.simplified(t), artist: Self.simplified(a)),
                 Variant(title: Self.traditional(t), artist: Self.traditional(a))]
             + (LyricsTrace.legacy ? [] : Self.segments(t).prefix(1).map { Variant(title: $0, artist: a) }))
             .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
     /// t309u: "Hey Hey You + Angel vs Devil" → ["Hey Hey You", "Angel vs Devil"] (only when there is a separator)
+    private static let separators = CharacterSet(charactersIn: "+＋/／|｜&＆")
     static func segments(_ title: String) -> [String] {
-        let parts = clean(title).components(separatedBy: CharacterSet(charactersIn: "+＋/／|｜&＆"))
+        guard title.rangeOfCharacter(from: separators) != nil else { return [] }
+        let parts = clean(title).components(separatedBy: separators)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { canonical($0).count >= 4 }
         return parts.count >= 2 ? parts : []
@@ -248,8 +353,8 @@ public struct LyricsQuery: Sendable {
         let albumKey = Self.albumIdentity(Self.simplified(album ?? ""))
         let head = [Self.simplified(title).lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
                     Self.canonical(Self.primaryArtist(artist)),
-                    albumKey.isEmpty ? "album:unknown" : "album:" + albumKey]
-        return Self.durationBuckets(duration).map { (head + [$0]).joined(separator: "\u{1F}") }
+                    "album:" + (albumKey.isEmpty ? "unknown" : albumKey)].joined(separator: "\u{1F}")
+        return Self.durationBuckets(duration).map { "\(head)\u{1F}\($0)" }
     }
 }
 
@@ -291,9 +396,14 @@ public enum LyricsCredits {
         var out: [T] = []
         var lastWasCredit = false
         var sawCredit = items.prefix(scanLines).contains { isCredit(text($0)) }
+        if !sawCredit, let first = items.first, !isTitleArtist(text(first)) { return items }
+        out.reserveCapacity(items.count)
         for (i, item) in items.enumerated() {
+            guard i < scanLines || lastWasCredit else {
+                out.append(contentsOf: items[i...])
+                break
+            }
             let s = text(item)
-            guard i < scanLines || lastWasCredit else { out.append(item); continue }
             if isCredit(s) { log.add(s); lastWasCredit = true; sawCredit = true; continue }
             // leading "Title - Artist": the first kept line, at ~0s or heading a credit block
             if out.isEmpty, isTitleArtist(s), (time(item).map { $0 < 1 } ?? false) || sawCredit {
@@ -339,6 +449,11 @@ enum LyricsParser {
                 let word = String(rest[after..<next])
                 rest = rest[next...]
                 words += word
+                // AMLL can represent a separator as an untimed (0,0,0) space.
+                if nums.count >= 2, nums[0] == "0", nums[1] == "0", word.allSatisfy(\.isWhitespace) {
+                    body += word
+                    continue
+                }
                 guard nums.count >= 2, let ws = Double(nums[0].trimmingCharacters(in: .whitespaces)),
                       let wd = Double(nums[1].trimmingCharacters(in: .whitespaces)), !word.isEmpty,
                        ws.isFinite, wd.isFinite, ws >= last, wd >= 0,
@@ -355,12 +470,14 @@ enum LyricsParser {
         return out.joined(separator: "\n")
     }
 
-    /// Existing LRC parsing and character timestamps, moved without changing timing behavior.
+    private static let stamp = try! NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{1,2}(?:[\.:]\d{1,3})?)\]"#)
+    private static let word = try! NSRegularExpression(pattern: #"<(\d{1,3}):(\d{1,2}(?:[\.:]\d{1,3})?)>"#)
+
+    /// Parse LRC line timestamps and optional word-level timing.
     static func parseLRC(_ text: String, duration: Double? = nil) -> [LyricLine] {
-        let stamp = try! NSRegularExpression(pattern: #"\[(\d{1,3}):(\d{1,2}(?:[\.:]\d{1,3})?)\]"#)
-        let word = try! NSRegularExpression(pattern: #"<(\d{1,3}):(\d{1,2}(?:[\.:]\d{1,3})?)>"#)
         func time(_ minutes: String, _ seconds: String) -> Double? {
-            guard let mm = Double(minutes), let ss = Double(seconds.replacingOccurrences(of: ":", with: ".")),
+            let normalized = seconds.contains(":") ? seconds.replacingOccurrences(of: ":", with: ".") : seconds
+            guard let mm = Double(minutes), let ss = Double(normalized),
                   mm.isFinite, ss.isFinite, (0..<60).contains(ss) else { return nil }
             return mm * 60 + ss
         }
@@ -380,7 +497,8 @@ enum LyricsParser {
             var validMarks = true
             let wns = rawBody as NSString
             var cursor = 0
-            for w in word.matches(in: rawBody, range: NSRange(location: 0, length: wns.length)) {
+            let wordStamps = rawBody.contains("<") ? word.matches(in: rawBody, range: NSRange(location: 0, length: wns.length)) : []
+            for w in wordStamps {
                 body += wns.substring(with: NSRange(location: cursor, length: w.range.location - cursor))
                 if let timestamp = time(wns.substring(with: w.range(at: 1)), wns.substring(with: w.range(at: 2))),
                    timestamp >= (marks.last?.time ?? 0) {
@@ -391,14 +509,17 @@ enum LyricsParser {
             body += wns.substring(from: cursor)
             let lead = body.prefix(while: { $0 == " " }).count
             body = body.trimmingCharacters(in: .whitespaces)
-            marks = marks.map { .init(char: max(0, min(body.count, $0.char - lead)), time: $0.time) }
             guard !body.isEmpty else { continue }
             let anchors = matches.compactMap { time(ns.substring(with: $0.range(at: 1)), ns.substring(with: $0.range(at: 2))) }
             guard let first = anchors.first else { continue }
-            validMarks = validMarks && marks.allSatisfy { $0.time >= first }
+            validMarks = validMarks && !marks.isEmpty && marks.allSatisfy { $0.time >= first }
+            let length = validMarks ? body.count : 0
             for anchor in anchors {
-                let repeatedMarks = validMarks && !marks.isEmpty
-                    ? marks.map { LyricLine.Mark(char: $0.char, time: $0.time + anchor - first) } : nil
+                let repeatedMarks = validMarks ? marks.map {
+                    // Compute the shift first. Adding and then subtracting the same
+                    // timestamp can move a touching endpoint past the next line.
+                    LyricLine.Mark(char: max(0, min(length, $0.char - lead)), time: $0.time + (anchor - first))
+                } : nil
                 out.append((anchor, body, repeatedMarks))
             }
         }
@@ -407,10 +528,12 @@ enum LyricsParser {
         if shift != 0 {
             out = out.map { (max(0, $0.0 + shift), $0.1, $0.2?.map { .init(char: $0.char, time: max(0, $0.time + shift)) }) }
         }
-        let sorted = out.sorted { $0.0 < $1.0 }
+        // Removing credits and applying the same clamped offset preserve the sorted order.
         let recordingEnd = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? .infinity
-        return sorted.enumerated().map { index, line in
-            let next = sorted.dropFirst(index + 1).first { $0.0 > line.0 }?.0 ?? .infinity
+        var nextIndex = 0
+        return out.enumerated().map { index, line in
+            while nextIndex < out.count, out[nextIndex].0 <= line.0 { nextIndex += 1 }
+            let next = nextIndex < out.count ? out[nextIndex].0 : .infinity
             let valid = line.2?.allSatisfy { $0.time >= line.0 && $0.time <= min(next, recordingEnd) } ?? false
             return LyricLine(id: index, time: line.0, text: line.1, marks: valid ? line.2 : nil)
         }
@@ -421,10 +544,11 @@ enum LyricsParser {
 /// "no lyrics" (NetEase: "纯音乐，请欣赏" / "此歌曲为没有填词的纯音乐，请您欣赏"; others: "Instrumental", "♪").
 /// Treated exactly like no lyrics, so the panel shows the same empty state.
 enum InstrumentalLyrics {
-    static func isPlaceholder(_ lines: [String]) -> Bool {
-        let body = lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard !body.isEmpty, body.count <= 3 else { return false }
-        return body.allSatisfy(isPlaceholderLine)
+    static func isPlaceholder(_ lines: some Sequence<String>) -> Bool {
+        // The fourth nonblank line rules out a placeholder, including in cached lyrics.
+        let body = Array(lines.lazy.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(4))
+        return (1...3).contains(body.count) && body.allSatisfy(isPlaceholderLine)
     }
     static func isPlaceholderLine(_ raw: String) -> Bool {
         let t = raw.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation && !$0.isSymbol }
@@ -448,7 +572,7 @@ struct LyricsRecord: Decodable, Sendable {
     /// NetEase / LRCLIB use the Chinese name, so the edit-distance check is 0. When the two names are in different
     /// scripts, an exact title plus a duration within `aliasTolerance` stands in for the artist check.
     static var durationTolerance: Double { LyricsTrace.legacy ? 3 : 2 }
-    static var aliasTolerance: Double { LyricsTrace.legacy ? 2 : 2 }
+    static let aliasTolerance: Double = 2
     static func hasCJK(_ s: String) -> Bool { s.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) } }
     static func hasLatin(_ s: String) -> Bool { s.unicodeScalars.contains { ("a"..."z").contains($0) || ("A"..."Z").contains($0) } }
     static func differentScripts(_ a: String, _ b: String) -> Bool {
@@ -456,33 +580,54 @@ struct LyricsRecord: Decodable, Sendable {
     }
 
     func matches(_ query: LyricsQuery, tolerance: Double = LyricsRecord.durationTolerance) -> Bool {
-        guard let trackName, let artistName, !LyricsQuery.canonical(query.title).isEmpty else { return false }
-        guard LyricsQuery.recordingVersions(title: query.title, album: query.album) ==
-              LyricsQuery.recordingVersions(title: trackName, album: albumName) else { return false }
-        let qt = LyricsQuery.canonical(query.title), rt = LyricsQuery.canonical(trackName)
+        matchingArtistScore(query, tolerance: tolerance) != nil
+    }
+
+    fileprivate func matchingArtistScore(_ query: LyricsQuery, tolerance: Double) -> Double? {
+        guard let trackName, let artistName else { return nil }
+        var delta = 0.0
+        if let expected = query.duration {
+            guard let duration, duration.isFinite, duration > 0 else { return nil }
+            delta = abs(duration - expected)
+            // Reject clearly different recordings before any script conversion or regular expressions.
+            guard delta <= max(tolerance, Self.aliasTolerance) else { return nil }
+        }
+        let qt = LyricsQuery.canonical(query.title)
+        guard !qt.isEmpty else { return nil }
+        if trackName != query.title || albumName != query.album {
+            let versions = LyricsQuery.recordingVersions(title: query.title, album: query.album)
+            guard versions == LyricsQuery.recordingVersions(title: trackName, album: albumName) else { return nil }
+            // Generic "(Live)" tags can refer to different tours. Keep aliases with an artist prefix.
+            if versions.contains("live"), let requested = query.album, let candidate = albumName,
+               requested != candidate, !Self.differentScripts(requested, candidate) {
+                let a = LyricsQuery.canonical(requested), b = LyricsQuery.canonical(candidate)
+                if !a.isEmpty, !b.isEmpty, !a.contains(b), !b.contains(a) { return nil }
+            }
+        }
+        let rt = trackName == query.title ? qt : LyricsQuery.canonical(trackName)
         // t295u: bilingual titles ("美好的舊時光 In My Heart" for "In My Heart"): containment is accepted only with a
         // matching artist and a duration within 3s
         let contained = !LyricsTrace.legacy && qt != rt && min(qt.count, rt.count) >= 4 && (rt.contains(qt) || qt.contains(rt))
-        if contained && query.duration == nil { return false }
-        func within(_ limit: Double) -> Bool {
-            guard let expected = query.duration else { return true }
-            guard let duration, duration.isFinite, duration > 0 else { return false }
-            return abs(duration - expected) <= limit
+        if contained && query.duration == nil { return nil }
+        let medley = qt != rt && !contained
+        if medley {
+            // Medleys can share one segment while the remainder is translated.
+            guard !LyricsTrace.legacy, query.duration != nil, delta <= 1.5 else { return nil }
+            func parts(_ title: String, canonical: String) -> Set<String> {
+                let segments = LyricsQuery.segments(title)
+                return segments.isEmpty ? [canonical] : Set(segments.map(LyricsQuery.canonical))
+            }
+            let qs = parts(query.title, canonical: qt), rs = parts(trackName, canonical: rt)
+            guard qs.count + rs.count > 2, !qs.isDisjoint(with: rs) else { return nil }
         }
-        guard qt == rt || contained else {
-            // t309u: medleys / half-translated titles ("Hey Hey You + Angel vs Devil (Live)" vs
-            // "Hey Hey You + 天使与魔鬼的对话 (Live)"): a shared ≥4-char segment, a real duration within 1.5s,
-            // and the artist (or a different-script alias)
-            guard !LyricsTrace.legacy, query.duration != nil, within(1.5) else { return false }
-            let qs = Set((LyricsQuery.segments(query.title).isEmpty ? [query.title] : LyricsQuery.segments(query.title)).map(LyricsQuery.canonical))
-            let rs = Set((LyricsQuery.segments(trackName).isEmpty ? [trackName] : LyricsQuery.segments(trackName)).map(LyricsQuery.canonical))
-            guard qs.count + rs.count > 2, !qs.isDisjoint(with: rs) else { return false }
-            return LyricsQuery.artistSimilarity(artistName, query.artist) >= 0.85 || Self.differentScripts(artistName, query.artist)
+        let similarity = LyricsQuery.artistSimilarity(artistName, query.artist)
+        if similarity >= 0.85 {
+            let limit = contained ? min(3, tolerance) : tolerance
+            return query.duration == nil || medley || delta <= limit ? similarity : nil
         }
-        if LyricsQuery.artistSimilarity(artistName, query.artist) >= 0.85 { return within(contained ? min(3, tolerance) : tolerance) }
-        // alias path needs a real duration on both sides
-        guard !contained, !LyricsTrace.legacy, query.duration != nil, Self.differentScripts(artistName, query.artist) else { return false }
-        return within(Self.aliasTolerance)
+        guard !contained, !LyricsTrace.legacy, query.duration != nil, delta <= Self.aliasTolerance,
+              Self.differentScripts(artistName, query.artist) else { return nil }
+        return similarity
     }
 
     /// t295u diagnostic: why `matches` said no
@@ -502,23 +647,21 @@ struct LyricsRecord: Decodable, Sendable {
 
     var result: LyricsResult? {
         if instrumental == true { return LyricsResult.none }   // 342: LRCLIB's flag wins over any placeholder text
-        var untimedFallback: String?
         if let syncedLyrics {
             let lines = LyricsParser.parseLRC(syncedLyrics, duration: duration)
             // 342: NetEase answers instrumentals with a placeholder line ("纯音乐，请欣赏") → same as no lyrics
-            if InstrumentalLyrics.isPlaceholder(lines.map(\.text)) { return LyricsResult.none }
+            if lines.count <= 3, InstrumentalLyrics.isPlaceholder(lines.lazy.map(\.text)) { return LyricsResult.none }
             if !lines.isEmpty {
-                if let duration, duration.isFinite, duration > 0, lines.contains(where: { $0.time > duration }) {
-                    untimedFallback = lines.map(\.text).joined(separator: "\n")
-                } else { return .synced(lines) }
+                if let duration, duration.isFinite, duration > 0, let last = lines.last, last.time > duration {
+                    return .plain(lines.map(\.text).joined(separator: "\n"))
+                }
+                return .synced(lines)
             }
         }
-        if let untimedFallback { return .plain(untimedFallback) }
         if let text = plainLyrics.map(LyricsCredits.stripPlain)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
             if InstrumentalLyrics.isPlaceholder(text.components(separatedBy: .newlines)) { return LyricsResult.none }
             return .plain(text)
         }
-        if instrumental == true { return LyricsResult.none }
         return nil
     }
 }
@@ -529,6 +672,89 @@ public struct LyricsFetch: Codable, Equatable, Sendable {
     public let recordID: String?
     public let matchedDuration: Double?
     public var isFound: Bool { result != .none }
+
+    /// Compare the displayed windows, not the full tracks. A late word source
+    /// must improve this excerpt without replacing it with silence or a fragment.
+    func improvesTiming(over current: LyricsFetch) -> Bool {
+        guard case .synced(let incoming) = result else { return false }
+        func timedCount(_ lines: [LyricLine]) -> Int {
+            lines.reduce(0) { $0 + ($1.hasWordTiming ? 1 : 0) }
+        }
+        let timed = timedCount(incoming)
+        guard timed > 0 else { return false }
+        guard case .synced(let existing) = current.result else { return true }
+        guard timed > timedCount(existing) else { return false }
+        // Providers may split phrases differently. Keep the current version
+        // when the candidate omits most of the lyrics already on screen.
+        let existingLength = existing.reduce(0) { $0 + $1.text.count }
+        return incoming.reduce(0) { $0 + $1.text.count } * 2 >= existingLength
+    }
+
+    /// Make a display-only slice. Repository and prefetch caches always hold the full recording.
+    func preview(start: Double?, duration: Double) -> LyricsFetch {
+        var excerpt: [LyricLine] = []
+        if case .synced(let lines) = result, let start, start.isFinite, start >= 0,
+           duration.isFinite, duration > 0 {
+            for (index, line) in lines.enumerated() {
+                guard line.time < start + duration else { break }
+                let next = index + 1 < lines.count ? lines[index + 1].time : nil
+                if let next, next <= start, line.time < start { continue }
+                let end = line.endTime(next: next)
+                guard end > start else { continue }
+                // A negative onset retains the sung portion of a line already underway.
+                // The player clamps a tap on that line to the start of the clip.
+                let marks = line.marks?.map { LyricLine.Mark(char: $0.char, time: $0.time - start) }
+                excerpt.append(LyricLine(id: excerpt.count, time: line.time - start, text: line.text,
+                                         marks: marks, previewEnd: end - start))
+            }
+        }
+        return LyricsFetch(result: excerpt.isEmpty ? .none : .synced(excerpt),
+                           source: source, recordID: recordID, matchedDuration: matchedDuration)
+    }
+}
+
+/// Optional, exact Apple Music track-ID lookup for the visible lyrics panel.
+/// AMLL publishes a YRC export of its TTML, so we can keep one native parser.
+/// https://github.com/amll-dev/amll-ttml-db
+enum AMLLTiming {
+    static let source = "AMLL TTML DB"
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 8
+        config.urlCache = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0)
+        return URLSession(configuration: config)
+    }()
+
+    static func isCatalogID(_ id: String) -> Bool {
+        (1...19).contains(id.utf8.count) && id.utf8.allSatisfy { (48...57).contains($0) } && id.first != "0"
+    }
+
+    static func load(catalogID: String, duration: Double?) async throws -> LyricsFetch? {
+        guard isCatalogID(catalogID),
+              let url = URL(string: "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/am-lyrics/\(catalogID).yrc")
+        else { return nil }
+        let (data, response) = try await session.data(from: url)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.url == url else { throw URLError(.badServerResponse) }
+        if http.statusCode == 404 { return nil }
+        guard http.statusCode == 200 else { throw LyricsHTTPClient.Failure.status(http.statusCode) }
+        return parse(data, catalogID: catalogID, duration: duration)
+    }
+
+    static func parse(_ data: Data, catalogID: String, duration: Double?) -> LyricsFetch? {
+        guard isCatalogID(catalogID), data.count <= 512 * 1024,
+              let yrc = String(data: data, encoding: .utf8),
+              let lrc = LyricsParser.yrcToLRC(yrc) else { return nil }
+        let lines = LyricsParser.parseLRC(lrc, duration: duration)
+        guard lines.count >= LyricsRepository.minSyncedLines,
+              lines.filter(\.hasWordTiming).count * 2 >= lines.count else { return nil }
+        if let duration {
+            guard duration.isFinite, duration > 0, let last = lines.last, last.time < duration else { return nil }
+        }
+        return LyricsFetch(result: .synced(lines), source: source, recordID: catalogID, matchedDuration: duration)
+    }
 }
 
 /// t287u: foreground requests (the lyrics panel is waiting) never queue: short first timeout, a hedged second copy
@@ -690,7 +916,7 @@ public actor LyricsHTTPClient {
 
 struct LyricsCacheEntry: Codable, Sendable {
     /// Recording-version acceptance and timing validation changed; do not reuse old guesses/timestamps.
-    static let current = 7
+    static let current = 8
     let version: Int
     let savedAt: Date
     let value: LyricsFetch
@@ -754,12 +980,11 @@ public actor LyricsRepository {
     }
 
     /// All writes and upgrade notifications share actor isolation with clearing and request replacement.
-    private func store(_ entry: LyricsCacheEntry, query: LyricsQuery, generation: UInt64, token: UUID,
-                       upgraded: Bool = false) throws -> LyricsCacheEntry {
-        let key = query.cacheKey
+    private func store(_ entry: LyricsCacheEntry, key: String, query: LyricsQuery, generation: UInt64,
+                       token: UUID, upgraded: Bool = false) throws -> LyricsCacheEntry {
         guard generation == self.generation, writers[key] == token else { throw CancellationError() }
         // A late foreground completion must not downgrade a word-timed upgrade from its own flight.
-        if let current = memory[key], Self.isYRC(current.value), !Self.isYRC(entry.value) { return current }
+        if let current = memory[key], current.value.improvesTiming(over: entry.value) { return current }
         memory[key] = entry
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -804,11 +1029,10 @@ public actor LyricsRepository {
             }
             LyricsTrace.log("repo fetch start \(foreground ? "FG" : "bg") \(query.title)")
             let t = CFAbsoluteTimeGetCurrent()
-            // t309u: when line-level lyrics win the race, a later NetEase YRC answer upgrades the cache
-            // (memory + disk + LyricsStore via notification); it is used the next time the panel loads
+            // A later word-timed answer can also upgrade a visible, matching panel.
             let value = try await Self.fetch(query, client: client, foreground: foreground, upgrade: { better in
                 let entry = LyricsCacheEntry(version: LyricsCacheEntry.current, savedAt: now(), value: better)
-                _ = try? await self.store(entry, query: query, generation: generation, token: token, upgraded: true)
+                _ = try? await self.store(entry, key: key, query: query, generation: generation, token: token, upgraded: true)
             })
             LyricsTrace.log("repo fetch done \(query.title) via \(value.source) in \(LyricsTrace.ms(since: t))ms")
             try Task.checkCancellation()
@@ -819,7 +1043,7 @@ public actor LyricsRepository {
         defer { if inflight[key]?.task == task { inflight[key] = nil } }
         let entry = try await task.value
         try Task.checkCancellation()
-        return try store(entry, query: query, generation: generation, token: token)
+        return try store(entry, key: key, query: query, generation: generation, token: token)
     }
 
     private static func request(_ host: String, _ path: String, _ items: [URLQueryItem],
@@ -856,26 +1080,50 @@ public actor LyricsRepository {
     }
 
     static func selected(_ records: [LyricsRecord], _ query: LyricsQuery, tolerance: Double = 3) -> LyricsRecord? {
-        func score(_ record: LyricsRecord) -> Double {
-            var score = LyricsQuery.artistSimilarity(record.artistName ?? "", query.artist) * 1000
-            if case .synced = record.result { score += 20 }
-            if record.result == LyricsResult.none { score -= 100 }
-            if let album = query.album, LyricsQuery.canonical(record.albumName ?? "") == LyricsQuery.canonical(album) {
-                score += 5
-            }
-            if let expected = query.duration, let actual = record.duration { score -= abs(actual - expected) }
-            return score
-        }
-        let candidates = records.filter { $0.matches(query, tolerance: tolerance) && $0.result != nil }
-        let album = query.album.map(LyricsQuery.canonical) ?? ""
-        let exactAlbum = candidates.filter {
-            !album.isEmpty && LyricsQuery.canonical($0.albumName ?? "") == album
-        }
-        return (exactAlbum.isEmpty ? candidates : exactAlbum).sorted { score($0) > score($1) }.first
+        selection(records, query, tolerance: tolerance)?.record
     }
 
-    private static func hit(_ record: LyricsRecord, source: String) -> LyricsFetch? {
-        guard let result = record.result else { return nil }
+    /// Keep the first highest-scoring result, preferring the requested album whenever it has usable lyrics.
+    private static func selection(_ records: [LyricsRecord], _ query: LyricsQuery, tolerance: Double)
+        -> (record: LyricsRecord, result: LyricsResult)? {
+        let album = query.album.map(LyricsQuery.canonical)
+        let artistWeight = 1000.0, syncedBonus = 20.0, albumBonus = 5.0
+        let maximum = artistWeight + syncedBonus + (album == nil ? 0 : albumBonus)
+        var best: (record: LyricsRecord, result: LyricsResult)?
+        var bestScore = -Double.infinity
+        var foundExactAlbum = false
+        for record in records {
+            guard let similarity = record.matchingArtistScore(query, tolerance: tolerance) else { continue }
+            let albumMatches = album != nil &&
+                (record.albumName == query.album || LyricsQuery.canonical(record.albumName ?? "") == album)
+            let exact = albumMatches && album != ""
+            if foundExactAlbum && !exact { continue }
+            let promote = exact && !foundExactAlbum
+            func score(_ adjustment: Double) -> Double {
+                var score = similarity * artistWeight + adjustment
+                if albumMatches { score += albumBonus }
+                if let expected = query.duration, let actual = record.duration { score -= abs(actual - expected) }
+                return score
+            }
+            // Ties keep the earlier record. Skip parsing when even perfectly synced lyrics cannot win.
+            guard promote || score(syncedBonus) > bestScore, let result = record.result else { continue }
+            let value: Double
+            switch result {
+            case .synced: value = score(syncedBonus)
+            case .plain: value = score(0)
+            case .none: value = score(-100)
+            }
+            guard promote || value > bestScore else { continue }
+            best = (record, result)
+            bestScore = value
+            foundExactAlbum = exact
+            if value == maximum { break }
+        }
+        return best
+    }
+
+    private static func hit(_ record: LyricsRecord, source: String, result: LyricsResult? = nil) -> LyricsFetch? {
+        guard let result = result ?? record.result else { return nil }
         return LyricsFetch(result: result, source: source, recordID: record.id.map(String.init),
                            matchedDuration: record.duration)
     }
@@ -887,9 +1135,9 @@ public actor LyricsRepository {
     /// t295u: a synced answer with only a few lines (seen: NetEase 4 lines vs LRCLIB 38) is a fragment, not lyrics
     static let minSyncedLines = 8
     static let yrcSource = "NetEase YRC"
-    static func isYRC(_ f: LyricsFetch) -> Bool {
-        guard f.source == yrcSource, isFullSynced(f), case .synced(let lines) = f.result else { return false }
-        return lines.contains { ($0.marks?.count ?? 0) >= 2 }
+    static func hasWordTiming(_ f: LyricsFetch) -> Bool {
+        guard isFullSynced(f), case .synced(let lines) = f.result else { return false }
+        return lines.contains(where: \.hasWordTiming)
     }
     private static func isFullSynced(_ f: LyricsFetch) -> Bool {
         if case .synced(let l) = f.result { return l.count >= minSyncedLines }; return false
@@ -927,7 +1175,8 @@ public actor LyricsRepository {
     static var searchTolerance: Double { LyricsTrace.legacy ? 3 : 2 }
     /// LRCLIB: all script variants' /get in parallel (earlier variant preferred), then all searches in parallel.
     static func fetchLRCLIB(_ query: LyricsQuery, client: LyricsHTTPClient, foreground: Bool) async throws -> LyricsFetch? {
-        let gets: [Job] = query.variants.map { variant in
+        let variants = query.variants
+        let gets: [Job] = variants.map { variant in
             var items = [URLQueryItem(name: "track_name", value: variant.title),
                          URLQueryItem(name: "artist_name", value: variant.artist)]
             if let album = query.album, !album.isEmpty { items.append(.init(name: "album_name", value: album)) }
@@ -938,26 +1187,32 @@ public actor LyricsRepository {
             return {
                 guard let data = try await lrclib("get", q, client: client, foreground: foreground) else { return nil }
                 let record = try JSONDecoder().decode(LyricsRecord.self, from: data)
-                if !record.matches(query) { LyricsTrace.why("\(query.title): LRCLIB/get rejected — \(record.rejection(query))") }
-                else if record.result == nil { LyricsTrace.why("\(query.title): LRCLIB/get record has no lyrics") }
-                return record.matches(query) ? hit(record, source: "LRCLIB/get") : nil
+                guard record.matches(query) else {
+                    LyricsTrace.why("\(query.title): LRCLIB/get rejected — \(record.rejection(query))")
+                    return nil
+                }
+                let value = hit(record, source: "LRCLIB/get")
+                if value == nil { LyricsTrace.why("\(query.title): LRCLIB/get record has no lyrics") }
+                return value
             }
         }
         let (got, getFailure) = try await firstHit(gets)
         if let got { return got }
         // A failing /get (offline, 5xx, bad JSON) means LRCLIB is unusable right now: skip the searches, as before.
         if let getFailure { throw getFailure }
-        var searches = query.variants.map {
+        var searches = variants.map {
             [URLQueryItem(name: "track_name", value: $0.title), .init(name: "artist_name", value: $0.artist)]
         }
-        searches += query.variants.map(\.title).reduce(into: [String]()) {
+        searches += variants.map(\.title).reduce(into: [String]()) {
             if !$0.contains($1) { $0.append($1) }
         }.map { [URLQueryItem(name: "track_name", value: $0)] }
         let jobs: [Job] = searches.map { items in {
             guard let data = try await lrclib("search", items, client: client, foreground: foreground) else { return nil }
             let records = try JSONDecoder().decode([LyricsRecord].self, from: data)
-            let pick = selected(records, query, tolerance: searchTolerance).flatMap { hit($0, source: "LRCLIB/search") }
-            if pick == nil {
+            let pick = selection(records, query, tolerance: searchTolerance).flatMap {
+                hit($0.record, source: "LRCLIB/search", result: $0.result)
+            }
+            if pick == nil, LyricsTrace.on || LyricsTrace.hitrate {
                 let reasons = records.prefix(3).map { "\($0.trackName ?? "?")/\($0.artistName ?? "?"): \($0.rejection(query))" }
                 LyricsTrace.why("\(query.title): LRCLIB/search \(items.map { $0.value ?? "" }) → \(records.count) records, none usable \(reasons)")
             }
@@ -969,8 +1224,7 @@ public actor LyricsRepository {
         return nil
     }
 
-    /// t287u: LRCLIB and (for Chinese titles) NetEase race in parallel. A synced LRCLIB answer wins at once; a synced
-    /// NetEase answer waits `preferenceGrace` for LRCLIB to keep the old preference order; otherwise synced beats plain.
+    /// Show usable lyrics after a short grace period. Word timings may arrive later.
     static let preferenceGrace: Double = 0.3
     private enum Leg: Sendable { case lrclib, netease }
     private static func fetch(_ query: LyricsQuery, client: LyricsHTTPClient, foreground: Bool,
@@ -986,9 +1240,9 @@ public actor LyricsRepository {
             netease?.cancel()
             throw error
         }
-        if let netease, let upgrade, !isYRC(result) {
+        if let netease, let upgrade, result.source != yrcSource {
             Task.detached(priority: .utility) {
-                if let n = try? await netease.value, isYRC(n) { await upgrade(n) }
+                if let n = try? await netease.value, hasWordTiming(n), n.improvesTiming(over: result) { await upgrade(n) }
             }
         }
         return result
@@ -1027,6 +1281,7 @@ public actor LyricsRepository {
             }
             var best: [Leg: LyricsFetch] = [:], failure: Error?, graceArmed = false
             func pick() -> LyricsFetch? {
+                if let l = best[.lrclib], hasWordTiming(l) { return l }
                 if let n = best[.netease], isFullSynced(n) { return n }
                 if let l = best[.lrclib] { return l }
                 return best[.netease]
@@ -1047,7 +1302,7 @@ public actor LyricsRepository {
                     print("[lyrics] \(leg == .lrclib ? "LRCLIB" : "NetEase") failed: \(query.title) — \(e.localizedDescription)")
                 }
                 // t309u: word-timed NetEase (YRC) wins outright; LRCLIB synced now waits ≤ preferenceGrace for it
-                if let n = best[.netease], isYRC(n) { group.cancelAll(); return n }
+                if let n = best[.netease], hasWordTiming(n) { group.cancelAll(); return n }
                 if LyricsTrace.legacy, let l = best[.lrclib], isSynced(l) { group.cancelAll(); return l }
                 if pending == 0 { group.cancelAll(); break }
                 let lrclibSynced = best[.lrclib].map(isSynced) ?? false
@@ -1111,25 +1366,20 @@ public actor LyricsRepository {
                 throw LyricsHTTPClient.Failure.invalidResponse
             }
             let all = search.result?.songs ?? []
-            if !all.contains(where: { $0.record.matches(query, tolerance: searchTolerance) }) {
+            let album = query.album.map(LyricsQuery.canonical) ?? ""
+            let candidates = all.compactMap { song -> (song: NetEaseSearch.Song, similarity: Double, exact: Bool)? in
+                guard let similarity = song.record.matchingArtistScore(query, tolerance: searchTolerance) else { return nil }
+                return (song, similarity, !album.isEmpty && LyricsQuery.canonical(song.album?.name ?? "") == album)
+            }
+            if candidates.isEmpty {
                 LyricsTrace.why("\(query.title): NetEase '\(variant.title) \(variant.artist)' → \(all.count) songs, none match \(all.prefix(3).map { "\($0.name)/\($0.record.artistName ?? ""): \($0.record.rejection(query))" })")
             }
-            let album = query.album.map(LyricsQuery.canonical) ?? ""
-            let candidates = all.filter { $0.record.matches(query, tolerance: searchTolerance) }
-            let exactAlbum = candidates.filter {
-                !album.isEmpty && LyricsQuery.canonical($0.album?.name ?? "") == album
-            }
+            let exactAlbum = candidates.filter(\.exact)
             let songs = (exactAlbum.isEmpty ? candidates : exactAlbum).sorted {
-                let a = LyricsQuery.artistSimilarity($0.record.artistName ?? "", query.artist)
-                let b = LyricsQuery.artistSimilarity($1.record.artistName ?? "", query.artist)
-                if a != b { return a > b }
-                // t295u: same album breaks ties (studio vs live / compilation copies)
-                let aa = !album.isEmpty && LyricsQuery.canonical($0.album?.name ?? "") == album
-                let ba = !album.isEmpty && LyricsQuery.canonical($1.album?.name ?? "") == album
-                if aa != ba { return aa }
-                return abs($0.duration / 1000 - (query.duration ?? $0.duration / 1000)) <
-                       abs($1.duration / 1000 - (query.duration ?? $1.duration / 1000))
-            }
+                if $0.similarity != $1.similarity { return $0.similarity > $1.similarity }
+                guard let duration = query.duration else { return false }
+                return abs($0.song.duration / 1000 - duration) < abs($1.song.duration / 1000 - duration)
+            }.map(\.song)
             for song in songs.prefix(4) where checked.insert(song.id).inserted {
                 do {
                     // t309u: the v1 endpoint also carries YRC (word-level timings) when NetEase has it
@@ -1142,7 +1392,6 @@ public actor LyricsRepository {
                     let yrc = LyricsTrace.legacy ? nil : response.yrc?.lyric.flatMap(LyricsParser.yrcToLRC)
                     let text = yrc ?? enhanced ?? response.lrc?.lyric
                     let plain = text.flatMap { raw -> String? in
-                        guard LyricsParser.parseLRC(raw).isEmpty else { return nil }
                         let body = raw.replacingOccurrences(
                             of: #"(?im)^\s*\[(?:ar|ti|al|by|offset|re|ve):[^\]]*\]\s*$"#,
                             with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)

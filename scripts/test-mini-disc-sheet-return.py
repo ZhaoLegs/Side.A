@@ -11,10 +11,12 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-scroller = source.split("private var libraryScroller: some View {", 1)[1]
+scroller = source.split("private func libraryScroller(", 1)[1]
 scroller = scroller.split("@ViewBuilder private var crateOrGrid", 1)[0]
 expressions = re.findall(r"hideDisc:\s*([^,\n]+)", scroller)
-assert len(expressions) == 2, "Check both native and legacy mini-player call sites"
+assert len(expressions) == 1, "Both paths should share a single mini-player"
+assert len(re.findall(r"(?m)^\s*homeMiniPlayer\s*$", scroller)) == 2
+assert "zm.miniDiscFrame = frame" in scroller and "zm.miniLabelFrame = frame" in scroller
 
 swift = r"""
 import Foundation

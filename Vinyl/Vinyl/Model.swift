@@ -94,6 +94,99 @@ enum HomeFeed {
         return markers.contains { value.contains($0) }
     }
 
+    struct SingleVersion {
+        let title: String
+        let artist: String
+        let trackCount: Int
+        var isSingle: Bool? = nil
+        var artistID: String? = nil
+    }
+
+    private struct SingleKey: Hashable {
+        let title: String
+        let leadArtist: String
+    }
+
+    private static let singleSuffix = try? NSRegularExpression(
+        pattern: #"\s*[-–—]\s*(?:single|单曲|單曲|シングル|싱글|sencillo)$"#, options: .caseInsensitive)
+    private static let versionSuffix = try? NSRegularExpression(
+        pattern: #"\s*(?:\([^()]+\)|\[[^\[\]]+\]|【[^【】]+】|\s[-–—]\s+[^()【】\[\]–—-]+)$"#)
+    private static let liveEdition = try? NSRegularExpression(
+        pattern: #"[(\[【][^)\]】]*\blive\b|\blive\s+(?:at|from|in)\b|[-–—]\s*live\b|演唱会|演唱會|现场|現場"#,
+        options: .caseInsensitive)
+    private static let creditSeparator = try? NSRegularExpression(
+        pattern: #"\s+(?:&|x|feat(?:uring)?\.?|ft\.?)\s+|\s*(?:,\s+|[，、;；])"#, options: .caseInsensitive)
+
+    static func singleVersionLabel(_ title: String) -> String? {
+        singleParts(title, requiresSuffix: false)?.label
+    }
+
+    /// Remove only edition and guest labels. Keep subtitles and part numbers in the song name.
+    private static func singleParts(_ title: String, requiresSuffix: Bool) -> (title: String, label: String?)? {
+        var base = title.folding(options: .widthInsensitive, locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let suffix = singleSuffix?.firstMatch(in: base, range: NSRange(base.startIndex..., in: base)),
+           let range = Range(suffix.range, in: base) {
+            base.removeSubrange(range)
+        } else if requiresSuffix { return nil }
+        if liveEdition?.firstMatch(in: base, range: NSRange(base.startIndex..., in: base)) != nil { return nil }
+
+        var version: String?
+        while let suffix = versionSuffix?.firstMatch(in: base, range: NSRange(base.startIndex..., in: base)),
+              let range = Range(suffix.range, in: base) {
+            let label = String(base[range]).trimmingCharacters(in: CharacterSet(charactersIn: " ()[]【】–—-"))
+            let lower = label.lowercased()
+            let guest = ["feat.", "feat ", "ft.", "ft ", "featuring "].contains { lower.hasPrefix($0) }
+            if !guest {
+                guard isAlternateSingleRelease(label) ||
+                    ["混音版", "加长版", "加長版", "伴奏版", "不插电版", "不插電版"].contains(label) else { break }
+                version = version.map { "\(label) \($0)" } ?? label
+            }
+            base.removeSubrange(range)
+        }
+        guard !base.isEmpty else { return nil }
+        return (base.lowercased(), version)
+    }
+
+    private static func singleKey(_ record: SingleVersion) -> (SingleKey, Bool)? {
+        guard record.trackCount == 1, record.isSingle != false,
+              let parts = singleParts(record.title, requiresSuffix: record.isSingle != true) else { return nil }
+        var artist = record.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let split = creditSeparator?.firstMatch(in: artist, range: NSRange(artist.startIndex..., in: artist)),
+           let range = Range(split.range, in: artist) {
+            artist.removeSubrange(range.lowerBound...)
+        }
+        guard !artist.isEmpty else { return nil }
+        return (SingleKey(title: parts.title, leadArtist: artist.lowercased()), parts.label != nil)
+    }
+
+    /// Presentation only. Keep the original and every playable release index, in source order
+    /// within each tier. Avoid guessing when different artists or originals share a title.
+    static func singleVersionGroups(_ records: [SingleVersion]) -> [[Int]] {
+        struct Group {
+            var originals: [Int] = []
+            var alternates: [Int] = []
+        }
+        var positions = [SingleKey: Int]()
+        var groups = [Group]()
+        for (index, record) in records.enumerated() {
+            guard let (key, alternate) = singleKey(record) else { continue }
+            let position = positions[key, default: groups.count]
+            if position == groups.count {
+                positions[key] = position
+                groups.append(Group())
+            }
+            if alternate { groups[position].alternates.append(index) }
+            else { groups[position].originals.append(index) }
+        }
+        return groups.compactMap { group in
+            guard group.originals.count <= 1, !group.alternates.isEmpty else { return nil }
+            let indices = group.originals + group.alternates
+            guard indices.count > 1, Set(indices.compactMap { records[$0].artistID }).count <= 1 else { return nil }
+            return indices
+        }
+    }
+
     /// Preserve the input order while keeping one representative for any
     /// one-track family that includes an alternate version.
     static func collapseRelatedSingles<Item>(
@@ -172,18 +265,6 @@ enum HomeFeed {
             }
         }
         return result
-    }
-
-    /// 不把缺少日期的内容当作最近添加；相同日期保留接口顺序。
-    static func latest<Item>(_ items: [Item], date: (Item) -> Date?, limit: Int) -> [Item] {
-        guard limit > 0 else { return [] }
-        let dated = items.enumerated().compactMap { index, item -> (Int, Item, Date)? in
-            guard let value = date(item) else { return nil }
-            return (index, item, value)
-        }
-        return dated.sorted {
-            $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 > $1.2
-        }.prefix(limit).map { $0.1 }
     }
 }
 

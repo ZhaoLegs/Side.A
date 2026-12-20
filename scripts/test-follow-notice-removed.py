@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Ensure following an artist updates home without presenting a notification bubble."""
+"""Keep the legacy follow bubble removed and exercise the shared transient capsule."""
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
+from runpy import run_path
 
 root = Path(__file__).resolve().parents[1]
 store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
@@ -23,4 +26,56 @@ failed = [name for name, passed in checks.items() if not passed]
 if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
-print("PASS: artist follows refresh home without showing a notification bubble.")
+block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
+ui = root / "Vinyl/Vinyl/Views"
+guide = (ui / "AlbumGestureHint.swift").read_text()
+assert (ui / "LibraryView.swift").read_text().count(".collectionFeedback(music.actionFeedback") == 2
+assert ".collectionFeedback(music.actionFeedback" in (ui / "AlbumDetailView.swift").read_text()
+feedback = block(guide, "final class CollectionActionFeedback:")
+capsule = block(guide, "private struct CollectionFeedbackModifier:")
+assert ".sideATextStyle(.subheadline)" in capsule and ".nativeGlassCapsule(" in capsule
+assert ".allowsHitTesting(false)" in capsule and "DetailHintHistory.complete(" not in capsule
+assert ".id(presentationID)" in capsule and "value: presentationID" in capsule
+assert "reduceMotion ? .opacity" in capsule and "Motion.pull" in capsule
+assert "insertion: .scale(scale:" in capsule and "removal: .opacity" in capsule
+favorite = block(store, "func toggleLove(_ c:")
+assert favorite.count("actionFeedback.favoriteChanged(on)") == 2
+assert favorite.index("HomeCache.saveLoved(") < favorite.rindex("actionFeedback.favoriteChanged(on)") < favorite.index("MusicDataRequest(")
+swift = r"""
+import Foundation
+import Combine
+func L(_ key: String) -> String { key }
+enum UIAccessibility {
+    static let isVoiceOverRunning = true
+    enum Notification { case announcement }
+    static var spoken: [String] = []
+    static func post(notification: Notification, argument: String) { spoken.append(argument) }
+}
+@MainActor
+""" + feedback + r"""
+Task { @MainActor in
+    let f = CollectionActionFeedback()
+    precondition(f.message == nil)
+    f.favoriteChanged(true)
+    precondition(f.message == "收藏成功")
+    let first = f.presentationID
+    try? await Task.sleep(for: .milliseconds(700))
+    f.favoriteChanged(true)
+    precondition(f.presentationID != first, "Identical messages must replay the entrance")
+    try? await Task.sleep(for: .milliseconds(950))
+    precondition(f.message == "收藏成功", "The first timeout must not dismiss a repeated message")
+    f.favoriteChanged(false)
+    try? await Task.sleep(for: .milliseconds(950))
+    precondition(f.message == "已取消收藏")
+    try? await Task.sleep(for: .milliseconds(800))
+    precondition(f.message == nil && UIAccessibility.spoken == ["收藏成功", "收藏成功", "已取消收藏"])
+    exit(0)
+}
+dispatchMain()
+"""
+with tempfile.TemporaryDirectory() as temp:
+    file = Path(temp) / "main.swift"
+    file.write_text(swift)
+    subprocess.run(["xcrun", "swiftc", str(file), "-o", str(file.parent / "check")], check=True)
+    subprocess.run([str(file.parent / "check")], check=True, timeout=10)
+print("PASS: user feedback replaces stale notices, expires and preserves the existing follow flow.")

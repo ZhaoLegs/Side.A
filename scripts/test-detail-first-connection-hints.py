@@ -1,209 +1,170 @@
 #!/usr/bin/env python3
-"""Run first-detail guide eligibility and persistent preview/connection history."""
-import importlib.util
+"""Exercise the actual passive gesture guide and persist only deliberate navigation."""
 from pathlib import Path
+from runpy import run_path
+import json
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
-assert "enum DetailHintHistory" in detail, "Preview usage must not consume the first connected-detail guide"
-spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
-motion = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(motion)
-history = motion.block(detail, "enum DetailHintHistory")
-readiness = motion.block(detail, "struct DetailHintReadiness")
-run = motion.block(detail, "private func firstOpenHints()")
+app = root / "Vinyl/Vinyl"
+detail = (app / "Views/AlbumDetailView.swift").read_text()
+home = (app / "Views/LibraryView.swift").read_text()
+guide = (app / "Views/AlbumGestureHint.swift").read_text()
+block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
 
-assert ".onChange(of: hintReadinessKey, initial: true)" in detail, \
-    "An already-landed sheet must also start the guide when its tracks are ready"
-assert run.index("Task.sleep(for: .seconds(SwipeHint.delay))") < run.index("DetailHintHistory.begin"), \
-    "Closing before the first visible animation must not consume an attempt"
-assert 'live("start")' in run and "!hintRunning" in run, "A presentation starts at most one live guide"
-assert run.index('live("playback")') < run.index('live("lyrics")') < run.index('live("return")'), \
-    "Guide must demonstrate playback, lyrics and cover return in order"
-assert ".onChange(of: lyricsSideUp, initial: true)" in detail and "hintLyricsUp = value" in detail, \
-    "The async guide must observe the live lyric side, not a captured View value"
-assert ".onChange(of: flipBusy, initial: true)" in detail, "Wait for the actual flip to finish"
-assert "DetailHintHistory.reset()" in app, "The review reset must persist before a detail is opened"
-interaction = motion.block(detail, "private func userInteracted(")
-assert "DetailHintHistory.finish" not in interaction, \
-    "One manual gesture must not mark the whole playback/lyrics guide as learned"
+assert "DetailHintHistory.reset()" in (app / "VinylApp.swift").read_text()
+assert "coverTapped(user: false)" not in detail and "simulatedPress" not in detail
+assert "music.play" not in guide and "onToggleArtwork" not in guide
+assert ".allowsHitTesting(false)" in guide and ".task(id: target)" in guide
+overlay = block(guide, "struct AlbumGestureHint: View")
+assert overlay.count("Task.sleep(") == 1 and ".milliseconds(550)" in overlay
+# The shelf tip is shown once. Detail tips still require actual navigation.
+assert "DetailHintHistory.completed(" in overlay
+assert overlay.count("DetailHintHistory.complete(") == 1
+assert "DetailHintHistory.complete(.shelf, scope: target.scope)" in block(overlay, "if target.step == .shelf")
+assert "parkedLeft: duoOuterDetail" in detail
+assert "AlbumHintCard(step: visible, parkedLeft: parkedLeft)" in overlay
+assert "Text(step.text(parkedLeft: parkedLeft))" in guide
+assert "argument: target.step.text(parkedLeft: parkedLeft)" in overlay
+assert "scene == .active" in guide and "accessibilityReduceMotion" in guide
+assert "AlbumGestureHint(step: homeHint(scope)" in home
+assert "motionActive" not in block(home, "private func homeHint(")
+assert "userInteracted" not in detail and "dismissed" not in guide and "shown.insert" not in guide
+assert "lyricsMode == lyricsParked" in detail
+assert "hintSession.arrived(.openCase" in block(detail, ".onChange(of: lidOpenSettled)")
+assert "DetailHintHistory.complete(" not in block(home, "private func openFromCrate(")
+sheet = block(home, "private func openAsSheet(")
+assert "DetailHintHistory.complete(" in block(sheet, "if homeCoverTap {")
+timeline = block(home, "private var homeSortTimeline: some View")
+assert "DetailHintHistory.complete(.timeline" in block(timeline, "onSelect: {")
+assert "DetailHintHistory.complete" not in block(timeline, "onActiveChange: {")
+assert "homeTimelineNodes.count > 1" in block(home, "private func homeHint(")
+home_hint = block(home, "private func homeHint(")
+assert "if homeLayout == .wall" in home_hint and "DetailHintHistory.wallStep(" in home_hint
+vertical = block(home_hint, "if homeLayout == .vertical")
+assert "DetailHintHistory.verticalStep(showingBack: showingVerticalBack, scope: scope)" in vertical
+flip = block(home, "onBackChange: {")
+assert "showingVerticalBack = showing" in flip
+assert "DetailHintHistory.complete(.flipCase, scope: scope)" in block(flip, "if showing {")
+assert home.count("DetailHintHistory.complete(.flipCase") == 1
+assert "step == .flipCase && !reduceMotion" in guide and "dot.phaseAnimator([false, true])" in guide
+assert "isPresented, landed, !closing" in block(detail, "private var hintScope:")
+for term in ["!swipeBusy", "coverControlsReady", "trackRowsReady", "rowsShown", "lyricsParked",
+             "!lyricsClosePending", "!flipBusy", "lidOpenSettled", "canPage(1) || canPage(-1)"]:
+    assert term in block(detail, "private var currentHint:"), term
+assert detail.count("hintSession.swipeOrigin =") == 1
+assert "hintSession.swipeOrigin = collection?.id" in block(detail, "if canPage(dir) && (abs(dx) > 70 || flick)")
+assert "hintSession.settled(on: collection?.id)" in block(detail, ".onChange(of: swipeBusy)")
+strings = json.loads((app / "Localizable.xcstrings").read_text())["strings"]
+for key in guide.split('L("')[1:]:
+    localized = strings[key.split('"')[0]]["localizations"]
+    for lang in ("en", "zh-Hans", "zh-Hant", "ja", "ko", "es", "de", "fr"):
+        assert localized[lang]["stringUnit"]["value"].strip()
 
-support = r"""
+wall = (app / "Views/HomeCrateStackView.swift").read_text()
+assert "completeWallPinch(from: source, to: pinch.density)" in block(home, "let resize: (CoverWallPinch)")
+assert home.count("completeWallPinch(") == 2
+assert "target.columns < source.columns ? .spread : .pinch" in block(home, "private func completeWallPinch(")
+swift = """
 import Foundation
-func check(_ ok: @autoclosure () -> Bool, _ message: String) {
-    if !ok() { print("FAIL: \(message)"); exit(1) }
+func L(_ s: String) -> String { s }
+""" + block(wall, "enum CoverWallDensity:") + "\n" + guide[guide.index("enum AlbumHint:"):guide.index("struct AlbumGestureHint:")] + r"""
+let id = "vinyl.guide.test." + UUID().uuidString
+let store = UserDefaults(suiteName: id)!
+defer { store.removePersistentDomain(forName: id) }
+typealias History = DetailHintHistory
+precondition(AlbumHint.tracks.text(parkedLeft: true) == "轻点左上角 CD 盒，返回曲目")
+precondition(AlbumHint.tracks.text(parkedLeft: false) == "轻点右上角 CD 盒，返回曲目")
+for step in AlbumHint.allCases where step != .tracks {
+    precondition(step.text(parkedLeft: true) == step.text)
 }
-"""
-checks = r"""
-let suite = "vinyl.detail-hints.test.\(UUID().uuidString)"
-let defaults = UserDefaults(suiteName: suite)!
-defer { defaults.removePersistentDomain(forName: suite) }
-check(DetailHintHistory.scope(authorized: false, isDemo: false) == .preview, "unauthorized is preview")
-check(DetailHintHistory.scope(authorized: true, isDemo: true) == .preview, "authorized sample albums are preview")
-check(DetailHintHistory.scope(authorized: true, isDemo: false) == .connected, "real connected music gets its own guide")
-check(DetailHintHistory.canBegin(.connected, defaults: defaults), "a new connection is eligible")
-check(DetailHintHistory.begin(.preview, defaults: defaults), "preview guide can begin")
-DetailHintHistory.finish(.preview, defaults: defaults)
-check(!DetailHintHistory.canBegin(.preview, defaults: defaults), "finished preview guide does not repeat")
-check(DetailHintHistory.canBegin(.connected, defaults: defaults), "preview completion cannot suppress connected guide")
-defaults.set(3, forKey: "detailHintOpens.v2")
-defaults.set(true, forKey: "detailHintLearned.v2")
-check(DetailHintHistory.canBegin(.connected, defaults: defaults), "legacy shared history cannot suppress corrected guide")
-for _ in 0..<DetailHintHistory.maxAttempts {
-    check(DetailHintHistory.begin(.connected, defaults: defaults), "interrupted guides can retry")
-}
-check(!DetailHintHistory.begin(.connected, defaults: defaults), "unfinished guide has a bounded retry count")
-DetailHintHistory.reset(defaults: defaults)
-check(DetailHintHistory.canBegin(.preview, defaults: defaults)
-      && DetailHintHistory.canBegin(.connected, defaults: defaults), "review reset clears both scopes")
-check(DetailHintHistory.begin(.connected, defaults: defaults), "connected guide starts after reset")
-DetailHintHistory.finish(.connected, defaults: defaults)
-let relaunched = UserDefaults(suiteName: suite)!
-check(!DetailHintHistory.canBegin(.connected, defaults: relaunched), "completed guide stays completed across launch")
-check(DetailHintHistory.canBegin(.preview, defaults: relaunched), "connected completion is isolated from preview")
-print("PASS: preview/connected isolation, legacy shared flags, bounded retries, durable completion and review reset")
-
-var ready = DetailHintReadiness(presented: false, landed: false, closing: false,
-                                tracksReady: false, controlsReady: false)
-check(!ready.canStart, "hidden detail is not eligible")
-ready.presented = true
-check(!ready.canStart, "opening flight must finish")
-ready.landed = true
-check(!ready.canStart, "track loading must finish")
-ready.tracksReady = true
-check(!ready.canStart, "cover controls must be visible")
-ready.controlsReady = true
-check(ready.canStart, "visible landed page with playable tracks can start")
-check(DetailHintReadiness(presented: true, landed: true, closing: false,
-                         tracksReady: true, controlsReady: true).canStart,
-      "a newly created already-landed sheet is eligible without a landed edge")
-ready.closing = true
-check(!ready.canStart, "closing must cancel the guide")
-print("PASS: first mount, already-landed sheet, delayed tracks/controls and closing readiness")
-"""
-with tempfile.TemporaryDirectory(prefix="vinyl-detail-hints-") as temp:
-    folder = Path(temp)
-    swift = folder / "main.swift"
-    swift.write_text("\n".join([support, history, readiness, checks]))
-    subprocess.run(["xcrun", "swift", str(swift)], check=True)
-
-    # Exercise the production async sequence with fast visual transitions and isolated defaults.
-    sequence = "\n".join([
-        motion.block(detail, "private func simulatedPress("),
-        motion.block(detail, "private func waitForHintState("),
-        run,
-    ]).replace("private func ", "func ")
-    for method in ("canBegin", "begin", "finish"):
-        sequence = sequence.replace(
-            f"DetailHintHistory.{method}(scope)", f"DetailHintHistory.{method}(scope, defaults: defaults)"
-        )
-    visual_support = r"""
-struct Animation {
-    static func spring(response: Double, dampingFraction: Double) -> Animation { Animation() }
-    static func easeOut(duration: Double) -> Animation { Animation() }
-}
-func withAnimation(_ animation: Animation, _ action: () -> Void) { action() }
-enum UIScreen {
-    struct Bounds { let width: CGFloat }
-    struct Screen { let bounds: Bounds }
-    static let main = Screen(bounds: Bounds(width: 402))
-}
-enum SwipeHint {
-    static let delay = 0.005, spring = 0.0001, hold = 0.0001, midPause = 0.0001, gap = 0.0001
-    static let coverPressDown = 0.0001, coverPressGap = 0.0001, playbackHold = 0.0001, lyricsHold = 0.0001
-    static let swing: CGFloat = 0.22
-}
-@MainActor final class Guide {
-    let defaults: UserDefaults
-    var hintScope = DetailHintHistory.Scope.connected
-    var hintReadinessKey: String? = "connected|album"
-    var reduceMotion = false
-    var hintRunning = false
-    var hintToken = 0
-    var hintStage = true
-    var swipeBusy = false
-    var hintTask: Task<Void, Never>?
-    var hintLyricsUp = false
-    var hintFlipInFlight = false
-    var hintDiscOpen = false
-    var hintPeek = false
-    var coverPress = false
-    var pageWidth: CGFloat = 402
-    var swipeX: CGFloat = 0
-    var crateCase = true
-    var actions: [String] = []
-    var cancelOnPlayback = false
-    init(_ defaults: UserDefaults) { self.defaults = defaults }
-    func neighbour(_ direction: Int) -> Int? { direction }
-    func hintLog(_ message: String) {}
-    func recentreAfterHint(_ message: String) { swipeX = 0 }
-    func coverTapped(user: Bool) {
-        check(!user, "guide uses the simulated-cover path")
-        if !hintDiscOpen && !hintLyricsUp {
-            actions.append("playback")
-            hintDiscOpen = true
-            if cancelOnPlayback { hintStage = false }
-        } else if hintLyricsUp {
-            actions.append("return")
-            hintLyricsUp = false
-            hintDiscOpen = false
-        } else {
-            actions.append("lyrics")
-            hintLyricsUp = true
-            hintDiscOpen = false
-        }
+precondition(History.scope(authorized: false, isDemo: false) == .preview)
+precondition(History.scope(authorized: true, isDemo: true) == .preview)
+precondition(History.scope(authorized: true, isDemo: false) == .connected)
+// Old connected presentation counters and auto-completed timeline are not actions.
+store.set(true, forKey: "vinyl.albumHints.v4.connected.done.timeline")
+let relaunched = UserDefaults(suiteName: id)!
+precondition(DetailHintSession().next(lyrics: false, closed: false, canPage: true) == nil)
+for scope in History.Scope.allCases {
+    for tip in AlbumHint.allCases {
+        store.set(9, forKey: "vinyl.albumHints.v4.\(scope.rawValue).\(tip.rawValue)")
+        precondition(!History.completed(tip, scope: scope, defaults: relaunched))
     }
-"""
-    sequence_checks = r"""
-@MainActor func exercise() async {
-    let suite = "vinyl.guide-sequence.test.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let first = Guide(defaults)
-    first.firstOpenHints()
-    await first.hintTask?.value
-    check(first.actions == ["playback", "lyrics", "return"], "closed CD demonstrates all three taps in order")
-    check(!first.hintRunning && first.swipeX == 0 && !first.hintPeek,
-          "completed sequence returns its pager and task to rest")
-    check(!DetailHintHistory.canBegin(.connected, defaults: defaults), "full guide records completion")
-    DetailHintHistory.reset(defaults: defaults)
-    let playing = Guide(defaults)
-    playing.hintDiscOpen = true
-    playing.firstOpenHints()
-    await playing.hintTask?.value
-    check(playing.actions == ["lyrics", "return"], "already-playing CD does not restart playback")
-    DetailHintHistory.reset(defaults: defaults)
-    let earlyClose = Guide(defaults)
-    earlyClose.firstOpenHints()
-    earlyClose.hintStage = false
-    await earlyClose.hintTask?.value
-    check(earlyClose.actions.isEmpty, "close before the nudge must not invoke any cover action")
-    check(defaults.integer(forKey: "detailHintOpens.connected.v3") == 0, "early close consumes no attempt")
-    let cancelled = Guide(defaults)
-    cancelled.firstOpenHints()
-    cancelled.hintTask?.cancel()
-    await cancelled.hintTask?.value
-    check(cancelled.actions.isEmpty && !cancelled.hintRunning, "task cancellation leaves no delayed cover action")
-    let interrupted = Guide(defaults)
-    interrupted.cancelOnPlayback = true
-    interrupted.firstOpenHints()
-    await interrupted.hintTask?.value
-    check(interrupted.actions == ["playback"], "closing during playback prevents the later lyric flip")
-    check(DetailHintHistory.canBegin(.connected, defaults: defaults), "interrupted guide remains retryable")
-    let reduced = Guide(defaults)
-    reduced.reduceMotion = true
-    reduced.firstOpenHints()
-    check(reduced.hintTask == nil, "Reduce Motion does not start automated motion")
-    print("PASS: production async guide order, already-playing CD, early close, cancellation and retry")
+    var page = DetailHintSession(scope: scope, defaults: store)
+    for _ in 0..<5 {
+        precondition(page.next(lyrics: false, closed: false, canPage: true) == .swipe)
+        page.settled(on: "jump", defaults: store)
+        page.swipeOrigin = "a"
+        page.settled(on: "a", defaults: store)
+        precondition(!History.completed(.swipe, scope: scope, defaults: relaunched))
+    }
+    precondition(page.next(lyrics: false, closed: true, canPage: true) == .swipe)
+    precondition(page.next(lyrics: false, closed: false, canPage: false) == .lyrics)
+    page.swipeOrigin = "a"
+    page.settled(on: "b", defaults: store)
+    precondition(page.swipeOrigin == nil)
+    precondition(History.completed(.swipe, scope: scope, defaults: relaunched))
+    page = DetailHintSession(scope: scope, defaults: relaunched)
+    for tip in [AlbumHint.openCase, .lyrics, .tracks] {
+        let lyrics = tip == .tracks, closed = tip == .openCase
+        precondition(page.next(lyrics: lyrics, closed: closed, canPage: true) == tip)
+        page.arrived(tip, album: "b", defaults: store)
+        page.tapped(album: "a", lyrics: lyrics, closed: closed)
+        page.arrived(tip, album: "b", defaults: store)
+        precondition(!History.completed(tip, scope: scope, defaults: store))
+        page.tapped(album: "b", lyrics: lyrics, closed: closed)
+        page.arrived(.shelf, album: "b", defaults: store)
+        precondition(!History.completed(tip, scope: scope, defaults: store))
+        page.arrived(tip, album: "b", defaults: store)
+        precondition(History.completed(tip, scope: scope, defaults: relaunched))
+    }
+    func wallStep(_ density: CoverWallDensity) -> AlbumHint {
+        History.wallStep(density, scope: scope, defaults: relaunched)
+    }
+    precondition(wallStep(.random) == .wall)
+    precondition(wallStep(.one) == .pinch && wallStep(.five) == .spread)
+    precondition(wallStep(.three) == .spread)
+    let first: AlbumHint = scope == .preview ? .pinch : .spread
+    History.complete(first, scope: scope, defaults: store)
+    precondition(wallStep(.three) == (first == .pinch ? .spread : .pinch))
+    precondition(wallStep(first == .pinch ? .one : .five) == .wall)
+    if first == .spread {
+        precondition(History.wallStep(.five, scope: scope, maximum: .seven, defaults: relaunched) == .pinch)
+        precondition(History.wallStep(.seven, scope: scope, maximum: .seven, defaults: relaunched) == .wall)
+    }
+    History.complete(first == .pinch ? .spread : .pinch, scope: scope, defaults: store)
+    for level in CoverWallDensity.fixed(upTo: .seven) {
+        precondition(History.wallStep(level, scope: scope, maximum: .seven, defaults: relaunched) == .wall)
+    }
+    func verticalStep(back: Bool = false) -> AlbumHint? {
+        History.verticalStep(showingBack: back, scope: scope, defaults: relaunched)
+    }
+    precondition(verticalStep() == .flipCase)
+    if scope == .preview {
+        History.complete(.flipCase, scope: scope, defaults: store)
+        precondition(verticalStep(back: true) == nil)
+        precondition(verticalStep() == .shelf)
+    }
+    for tip in [AlbumHint.timeline, .shelf, .wall] {
+        precondition(!History.completed(tip, scope: scope, defaults: store))
+        History.complete(tip, scope: scope, defaults: store)
+        precondition(History.completed(tip, scope: scope, defaults: relaunched))
+    }
+    if scope == .connected {
+        // A tap on the diagonal rack must not consume the vertical long press.
+        precondition(verticalStep() == .flipCase)
+        History.complete(.flipCase, scope: scope, defaults: store)
+        precondition(verticalStep(back: true) == nil)
+    }
 }
-Task { await exercise(); exit(0) }
-dispatchMain()
+History.reset(defaults: store)
+for scope in History.Scope.allCases {
+    for tip in AlbumHint.allCases { precondition(!History.completed(tip, scope: scope, defaults: store)) }
+}
+print("PASS: gesture-driven guide, vertical flip, canceled swipes, open/closed lid, lyrics, persistence and reset")
 """
-    async_swift = folder / "sequence.swift"
-    async_swift.write_text("\n".join([
-        support, history, visual_support, sequence, "}", sequence_checks,
-    ]))
-    subprocess.run(["xcrun", "swift", str(async_swift)], check=True)
+with tempfile.TemporaryDirectory(prefix="vinyl-guide-") as tmp:
+    test = Path(tmp) / "guide.swift"
+    test.write_text(swift)
+    subprocess.run(["xcrun", "swift", str(test)], check=True)

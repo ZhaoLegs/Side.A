@@ -29,7 +29,10 @@ assert "landFromBackground" not in panel, "Remove the delayed write of a capture
 assert "DispatchQueue.main.asyncAfter(deadline: .now() + 0.35)" not in panel
 assert ".id(followRecovery.generation)" in panel, "Discard suspended row animation state"
 assert "let renderedFollowY = frozen?.followY ?? (canAnimateFollow ? followY : followOffset(focus, lines: lines))" in panel
-assert ".offset(y: renderedFollowY)" in panel
+assert ".offset(y: cascadeY)" in panel
+assert ".offset(y: renderedFollowY - cascadeY + manualY)" in panel
+assert "if animated && tappedLine == nil && Lyrics.canStagger(" in panel
+assert "cascadeY = 0" in declaration("private func beginFollowRecovery(")
 assert ".animation(frozen == nil && canAnimateFollow ? Lyrics.scroll.delay" in panel
 assert ".animation(frozen == nil && canAnimateFollow ? Lyrics.scaleSpring : nil" in panel
 assert ".animation(frozen == nil && canAnimateFollow ? Lyrics.scroll : nil, value: focus)" in panel
@@ -81,14 +84,19 @@ struct LyricLine { let id: Int }
 enum Lyrics {
     static let topInset: CGFloat = 30
     static let estimatedLineH: CGFloat = 28
-    static let lineGap: CGFloat = 14
+    static let lineGap: CGFloat = 28
     static let anchor = CGPoint(x: 0.5, y: 0.20)
+"""
+harness += declaration("static func canStagger(")
+harness += r"""
 }
 struct LayoutFixture {
     var viewportH: CGFloat = 640
     var topExtend: CGFloat = 24
     var lineHeights: [Int: CGFloat] = [:]
+    var fontSizeOverride: CGFloat?
 """
+harness += declaration("private var lyricEstimatedLineH:") + "\n"
 harness += offset
 harness += r"""
 }
@@ -108,6 +116,11 @@ for i in [0, 2, 25, 26, 59] {
 let before = layout.followOffset(2, lines: lines)
 let after = layout.followOffset(25, lines: lines)
 check(after < before - 900, "a long background gap resolves straight to the new line")
+check(Lyrics.canStagger(from: 2, to: 3, distance: -56), "ordinary progression keeps its stagger")
+check(!Lyrics.canStagger(from: 2, to: 25, distance: after - before), "a long seek moves the stack as a unit")
+check(!Lyrics.canStagger(from: 25, to: 2, distance: before - after), "reverse seeks also move as one")
+check(!Lyrics.canStagger(from: 2, to: 3, distance: -155), "tall wrapped rows cannot overtake each other")
+check(!Lyrics.canStagger(from: -1, to: 0, distance: -56), "initial alignment stays synchronized")
 check(layout.followOffset(-1, lines: lines) == 0, "no current lyric has no follow displacement")
 check(layout.followOffset(60, lines: lines) == 0, "a stale index from the previous song is safe")
 layout.viewportH = 0

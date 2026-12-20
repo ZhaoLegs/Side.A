@@ -21,15 +21,18 @@ def block(marker):
 
 image_load = block("func image(for url:")
 store = block("private func store(")
-prefetch = block("func prefetch(_ items:")
+prefetch = block("func prefetchAfterHomeSettles(")
 warm = block("func warmCached(_ items:")
+trim = block("private func scheduleTrim()")
+compact = block("private func compactOnDisk")
 
 checks = {
     "memory_budget_reduced": "static let memoryLimit = 64 * 1024 * 1024" in source
     and "memory.totalCostLimit = Self.memoryLimit" in source,
     "disk_budget_reduced": "static let diskLimit = 80 * 1024 * 1024" in source,
     "home_cover_size_is_bounded": "static let homeCoverPixelSize = 768" in source
-    and "func prefetch(_ items: [OfficialCoverQuery], pixelSize: Int = ArtworkCache.homeCoverPixelSize)" in source
+    and "pixelSize: Int = ArtworkCache.homeCoverPixelSize" in prefetch
+    and prefetch.index("guard !items.isEmpty") < prefetch.index("Task.sleep")
     and "func warmCached(_ items: [OfficialCoverQuery], pixelSize: Int = ArtworkCache.homeCoverPixelSize)" in source,
     "large_downloads_are_compacted": "private func compactDiskData(_ data: Data)" in source
     and "private func compactOnDisk(_ data: Data, at file: URL)" in source
@@ -37,7 +40,12 @@ checks = {
     and "CGImageDestinationCreateWithData" in source,
     "writes_schedule_disk_trim": "private func scheduleTrim()" in source
     and "if source == 2 { scheduleTrim() }" in store,
-    "compaction_preserves_display_latency": "Task.detached(priority: .utility)" in block("private func compactOnDisk"),
+    "trim_bursts_and_allow_trailing_writes": "guard !trimScheduled" in trim
+    and trim.index("trimScheduled = true") < trim.index("io.asyncAfter")
+    < trim.index("self.trimScheduled = false") < trim.index("self.trim()"),
+    "compaction_preserves_display_latency": "Task.detached(priority: .utility)" in compact,
+    "compaction_skips_evicted_files": compact.index("io.async") < compact.index("fileExists")
+    < compact.index("compacted.write"),
 }
 
 failed = [name for name, passed in checks.items() if not passed]

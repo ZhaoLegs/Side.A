@@ -22,6 +22,11 @@ if "private func appendSearchPages(" in view:
 if "private func appendSongAlbums(" in view:
     methods += "\n" + extract(view, "private func appendSongAlbums(")
 song_helpers = extract(view, "private enum SearchSongAlbums") if "private enum SearchSongAlbums" in view else ""
+# Count the production normalizer in the isolated harness, without adding app instrumentation.
+search_helpers = extract(view, "enum SearchSoloAlbums").replace(
+    "static func normalize(_ raw: String) -> String {",
+    "static func normalize(_ raw: String) -> String {\n        normalizationCalls += 1",
+)
 identity = extract(store, "var searchIdentityKeys:") if "var searchIdentityKeys:" in store else \
     "var searchIdentityKeys: [String] { [id] }"
 if "var searchReleaseIdentityKeys:" in store:
@@ -32,6 +37,7 @@ for marker in ["var searchHasCatalogIdentity:", "var searchHasMultipleArtists:"]
 
 swift = r"""
 import Foundation
+var normalizationCalls = 0
 func L(_ value: String) -> String { value }
 struct MusicItemID: Hashable, Sendable { let rawValue: String }
 struct PlayParameters: Codable, Sendable { let catalogId: String }
@@ -73,17 +79,11 @@ enum MusicCollection {
     var title: String { if case .album(let a, _) = self { return a.title }; return "" }
     var artist: String { if case .album(let a, _) = self { return a.artistName }; return "" }
 """ + identity + "\n}\n" + extract(model, "enum HomeFeed") + "\n" \
-    + extract(view, "private enum SearchSoloAlbums") + "\n" + song_helpers + r"""
+    + search_helpers + "\n" + song_helpers + r"""
 @MainActor enum AppLanguage { static var resolved = "zh-Hans" }
 @MainActor enum ConfirmedEmptyAlbums {
     static var ids: Set<String> = []
     static func contains(_ c: MusicCollection) -> Bool { ids.contains(c.id) }
-}
-@MainActor enum SideATelemetry {
-    enum Signal { case searchCompleted }
-    static var events: [[String: String]] = []
-    static func countBucket(_ count: Int) -> String { String(count) }
-    static func signal(_ signal: Signal, parameters: [String: String]) { events.append(parameters) }
 }
 struct MusicItemCollection<Item>: Sequence, @unchecked Sendable {
     let items: [Item]
@@ -146,7 +146,6 @@ struct SearchResponse {
         songResponses = [:]; owningAlbums = [:]
         topResults = [:]
         AppLanguage.resolved = "zh-Hans"
-        SideATelemetry.events = []
         ConfirmedEmptyAlbums.ids = []
     }
 }
@@ -218,6 +217,22 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     Song(id: MusicItemID(rawValue: id), title: title, artistName: artist, albumTitle: albumTitle)
 }
 @MainActor func run() async {
+    let aliases = Dictionary(uniqueKeysWithValues: (0..<200).map { ("artist \($0)", "音樂家 \($0)") })
+    let candidates = (0..<50).map { song("\($0)", "歌 \($0)", artist: "Artist \($0)") }
+    normalizationCalls = 0
+    let matcher = SearchSongAlbums.Matcher(normalizedQuery: "未知曲目", aliases: aliases)
+    check(normalizationCalls == 0, "No candidate songs should require no alias indexing")
+    check(!candidates.contains(where: matcher.matches) && candidates.filter(matcher.matches).isEmpty,
+          "Neither the alternate query check nor the final filter should match unrelated titles")
+    check(normalizationCalls > 0 && normalizationCalls <= aliases.count + 6 * candidates.count,
+          "Both passes must share one alias index and normalized query")
+    let query = SearchSoloAlbums.normalize("別名的夜曲")
+    let linked = SearchSongAlbums.Matcher(normalizedQuery: query, aliases: ["别名": "音樂家", "artist": "音乐家"])
+    let unlinked = SearchSongAlbums.Matcher(normalizedQuery: query, aliases: ["别名": "其他", "artist": "音乐家"])
+    let track = song("song", "夜曲")
+    check(linked.matches(track) && !unlinked.matches(track),
+          "Equivalent localized credits should match only within their own search request")
+
     Server.reset()
     let search = Search()
     let releases = (0..<63).map { album("\($0)") }
@@ -381,7 +396,7 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     Server.failures.insert("catalog:Artist:2")
     await partial.runSearch()
     check(partial.albums.count == 2 && !partial.searching, "A later page failure must retain all successful earlier pages")
-    check(SideATelemetry.events.last?["result"] == "partial", "Incomplete pagination must be recorded as partial")
+    check(partial.searchFailed, "A later page failure must mark the results as incomplete")
 
     Server.reset()
     let duplicatePage = Search()
@@ -410,7 +425,7 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     Server.release("catalog:new:0")
     await new.value
     check(race.albums.map(\.id) == ["album-new"], "Only the newest query may publish results")
-    check(SideATelemetry.events.count == 1, "Superseded results must not report a completed search")
+    check(race.music.verified == [["album-new"]], "Superseded results must not trigger album verification")
 
     Server.reset()
     let cleared = Search()
@@ -650,7 +665,7 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     await songPartial.runSearch()
     check(songPartial.shownAlbums.map(\.id) == ["album-ok"] && !songPartial.searching,
           "An album relationship failure must preserve other matched songs' albums")
-    check(SideATelemetry.events.last?["result"] == "partial", "Song album failures must report partial results")
+    check(songPartial.searchFailed, "A song album failure must mark the results as incomplete")
     if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; exit(1) }
 
     Server.reset()
@@ -669,7 +684,7 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     await lateSong.value
     check(songRace.shownAlbums.map(\.id) == ["album-new"] && !songRace.searching,
           "A superseded song relationship must not overwrite the newest query")
-    check(SideATelemetry.events.count == 1, "Superseded song albums must not report search completion")
+    check(songRace.music.verified == [["album-new"]], "Superseded song albums must not trigger album verification")
 
     Server.reset()
     let demoSong = Search()

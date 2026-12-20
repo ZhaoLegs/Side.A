@@ -14,10 +14,17 @@ assert 'requestCoverPlayback()' in detail
 assert 'requestRowPlayback(target, in: songs, current: current, expandAfterAcceptance: true)' in cover_request
 assert request.index('coverPlaybackFeedback.begin(') < request.index('startRowPlaybackWorker()')
 assert 'systemImage: displayed ? "pause.fill" : "play.fill"' in button
-assert 'caption: displayed ? L("暂停") : L("播放")' in button
+assert 'iconOnly: splitDetail' in detail
+assert 'caption: iconOnly ? nil : (displayed ? L("暂停") : L("播放"))' in button
+assert '.accessibilityLabel(displayed ? L("暂停") : L("播放"))' in button
 assert '.onChange(of: music.playbackRequestRevision)' in button
 assert 'feedback.finish(accepted: music.playbackRequestAccepted)' in button
-assert 'feedback.expire(generation: generation)' in button
+lifecycle = '.modifier(PlaybackFeedbackLifecycle(feedback: $feedback, isPlaying: isPlaying))'
+assert lifecycle in button and lifecycle in bars
+shared = bars[bars.index('struct PlaybackFeedbackLifecycle:'):bars.index('struct NextTrackButton:')]
+assert 'feedback.expire(generation: generation)' in shared
+assert 'feedback.confirm(actual: observation.actual, generation: observation.generation)' in shared
+assert '.milliseconds(650)' in shared and '.seconds(12)' in shared
 assert 'music.isPlaying =' not in button
 state=bars[bars.index('struct PlaybackButtonFeedback {'):bars.index('\nstruct SystemPlaybackButton:')]
 swift='import Foundation\n'+state+r"""

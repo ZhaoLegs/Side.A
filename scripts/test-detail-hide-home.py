@@ -16,7 +16,7 @@ spec.loader.exec_module(motion)
 
 assert 'presenting: hideCandidate' in detail, "Confirmation must capture the selected album"
 assert 'onHideFromHome(candidate)' in detail, "Only confirmation should execute hide"
-assert 'hide: { userInteracted(); hideCandidate = c }' in detail, "Menu only requests confirmation"
+assert 'hide: { hideCandidate = c }' in detail, "Menu only requests confirmation"
 assert '隐藏后，此专辑将不再出现在首页。' in detail
 assert "HideAlbumAlertScrim(active: hideCandidate != nil)" in detail, \
     "Hide confirmation must dim the detail behind the native alert"

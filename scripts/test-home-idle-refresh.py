@@ -24,7 +24,7 @@ production = "\n".join(block(marker) for marker in [
 members = "\n".join(block(marker) for marker in [
     "private var preparedHomeItems: [MusicCollection]",
     "private var homeItems: [MusicCollection]",
-    "private func canShowHomeCrate",
+    "private func canShowHomeCrate", "private func homeIndex(",
     "private var homeCrateHasVisibleSnapshot",
     "private func receivePreparedHomeCrateSnapshot",
     "private func commitHomeCrateRefresh",
@@ -33,7 +33,8 @@ harness = r"""
 import Foundation
 struct MusicCollection { let id: String }
 enum DemoLibrary {
-    static func isDemo(_ item: MusicCollection) -> Bool { item.id.hasPrefix("demo-") }
+    static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") }
+    static func isDemo(_ item: MusicCollection) -> Bool { isDemoID(item.id) }
 }
 final class Music {
     var authorized = true
@@ -51,6 +52,7 @@ final class Home {
     var homeCrateRefreshGate = HomeCrateRefreshGate()
     var homeSearchFollowRefresh = HomeSearchFollowRefresh()
     var homeCrateSnapshotReady = false
+    var homeCrateFadingOut = false
     var homeCrateLoading = false
     var homeCratePreparedSessionID: UUID?
     var homeCrateCoverSessionID = UUID()
@@ -74,6 +76,23 @@ var failures = [String]()
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { failures.append(message) }
 }
+let focus = Home()
+let duplicate = focus.snapshot(["a", "b", "a", "c"])
+focus.homeCrateDisplayedSnapshot = duplicate
+check(focus.homeIndex(of: "a", in: focus.homeItems) == 0, "preserve the first matching duplicate")
+check(focus.homeIndex(of: nil, in: focus.homeItems) == nil, "empty focus stays empty")
+check(focus.homeIndex(of: "gone", in: focus.homeItems) == nil, "missing focus must fall back")
+focus.homeCrateDisplayedSnapshot = duplicate.filtered { $0.id != "a" }
+check(focus.homeIndex(of: "c", in: focus.homeItems) == 1, "pruning must rebuild positions")
+focus.homeCrateFadingOut = true
+check(focus.homeIndex(of: "c", in: focus.snapshot(["c", "b"]).items) == 0, "crossfade uses the outgoing order")
+focus.homeCrateFadingOut = false
+focus.music.authorized = false
+check(focus.homeItems.isEmpty && focus.homeIndex(of: "c", in: focus.homeItems) == nil, "lost authorization hides the snapshot immediately")
+focus.homeCrateDisplayedSnapshot = focus.snapshot(["demo-a", "album-demo-b", "real"])
+check(focus.homeItems.isEmpty, "one real item must gate the entire snapshot")
+focus.homeCrateDisplayedSnapshot = focus.homeCrateDisplayedSnapshot?.filtered { $0.id != "real" }
+check(focus.homeItems.count == 2, "re-evaluate demo status after removing the only live album")
 let home = Home()
 home.homeIncomingItems = [MusicCollection(id: "a")]
 check(home.homeItems.map(\.id) == ["a"], "first load can use incoming data before its artwork is prepared")

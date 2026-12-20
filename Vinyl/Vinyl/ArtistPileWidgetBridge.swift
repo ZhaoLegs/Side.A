@@ -17,9 +17,18 @@ enum ArtistPileWidgetBridge {
         publishTask?.cancel()
         publishTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+            guard await waitForIdleLid() else { return }
             publish(from: music)
         }
+    }
+
+    // Keep the collection scan and JPEG writes off the lid's animation frames.
+    // A newer track or authorization loss cancels the wait immediately.
+    private static func waitForIdleLid() async -> Bool {
+        while !Task.isCancelled && FrameRamp.isRunning(.lid) {
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        return !Task.isCancelled
     }
 
     static func clearOnAuthorizationLoss() {
@@ -92,7 +101,7 @@ enum ArtistPileWidgetBridge {
         }
         guard snapshotChanged || !missing.isEmpty else { return }
         artworkTask = Task(priority: .utility) { @MainActor in
-            guard !Task.isCancelled else { return }
+            guard await waitForIdleLid() else { return }
             defer {
                 if !Task.isCancelled { artworkTask = nil }
             }
@@ -125,10 +134,10 @@ enum ArtistPileWidgetBridge {
         }
     }
 
-    static func open(_ url: URL, music: AppleMusicStore, zoom: LibraryZoomModel) {
+    static func open(_ url: URL, music: AppleMusicStore, zoom: LibraryZoomModel? = nil) {
         guard let id = ArtistPileDeepLink.albumID(from: url), canOpenAlbum(id) else { return }
         UserDefaults.standard.set(id, forKey: pendingKey)
-        consumePendingOpen(music: music, zoom: zoom)
+        consumePendingOpenIfPossible(music: music, zoom: zoom)
     }
 
     static func consumePendingOpen(music: AppleMusicStore, zoom: LibraryZoomModel) {
@@ -244,7 +253,7 @@ enum ArtistPileWidgetBridge {
         let pixels = ArtworkCache.homeCrateCoverPixelSize
         guard let url = artwork.url(width: pixels, height: pixels),
               let image = await ArtworkCache.shared.homeCrateImage(for: url, pixelSize: coverPixelSize),
-              !Task.isCancelled else { return false }
+              await waitForIdleLid() else { return false }
         return exportCover(image, to: destination)
     }
 

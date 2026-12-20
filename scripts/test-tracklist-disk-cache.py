@@ -13,6 +13,15 @@ import Foundation
 struct Song: Codable, Sendable, Equatable {
     let id: String
     var playParameters: Int? = 1
+    // The harness exercises a single cache actor at a time.
+    static var decodes = 0
+    init(id: String) { self.id = id }
+    init(from decoder: Decoder) throws {
+        Self.decodes += 1
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        playParameters = try values.decodeIfPresent(Int.self, forKey: .playParameters)
+    }
 }
 """ + source + r"""
 func check(_ value: Bool, _ reason: String) { precondition(value, reason) }
@@ -64,7 +73,32 @@ func run() async throws {
     let tinyFiles = (try? FileManager.default.contentsOfDirectory(at: tinyFolder, includingPropertiesForKeys: nil)) ?? []
     let bytes = tinyFiles.reduce(0) { $0 + ((try? Data(contentsOf: $1).count) ?? 0) }
     check(bytes <= 300, "Byte budget must hold even for a single larger entry")
-    print("PASS: restart restoration, full-list validation, TTL/fingerprint, corruption, count/byte budgets and revocation fencing")
+
+    let batchFolder = folder.appendingPathComponent("batch")
+    let batch = TracklistDiskCache(directory: batchFolder)
+    let albums = (0..<64).map { i -> TracklistCacheDescriptor in
+        var d = descriptor; d.albumID = "batch-\(i)"; return d
+    }
+    Song.decodes = 0
+    for (index, album) in albums.enumerated() {
+        await batch.save(songs, for: album, generation: 0, now: now.addingTimeInterval(Double(index)))
+    }
+    check(Song.decodes == 0, "Pruning must not re-decode previously saved songs")
+    func exists(_ d: TracklistCacheDescriptor) -> Bool {
+        FileManager.default.fileExists(atPath: batchFolder.appendingPathComponent(TracklistDiskCache.filename(for: d)).path)
+    }
+    check(albums.allSatisfy(exists), "All 64 records must still be present")
+    check(await batch.load(for: albums[0], generation: 0, now: now.addingTimeInterval(70)) == songs,
+          "Reading the oldest record must refresh its LRU position")
+    await batch.save(songs, for: descriptor, generation: 0, now: now.addingTimeInterval(71))
+    check(exists(albums[0]) && !exists(albums[1]), "Pruning must use the refreshed LRU order")
+    check(Song.decodes == songs.count, "Only the explicit read should have decoded songs")
+    let changedFile = batchFolder.appendingPathComponent(TracklistDiskCache.filename(for: albums[2]))
+    try Data("invalid record".utf8).write(to: changedFile, options: .atomic)
+    await batch.save(songs, for: descriptor, generation: 0, now: now.addingTimeInterval(86_400))
+    check(!exists(albums[2]), "Pruning must invalidate changed, corrupt files")
+    check(!exists(albums[0]) && exists(albums[3]), "An LRU touch must not extend metadata expiry")
+    print("PASS: restart, validation, TTL, corruption, LRU, budgets, revocation and no repeated Song decodes")
 }
 Task { do { try await run(); exit(0) } catch { fatalError("\(error)") } }
 dispatchMain()

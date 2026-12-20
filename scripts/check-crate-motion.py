@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare production crate geometry/physics with build 507; benchmark CPU only.
+"""Check vertical stack and compare the diagonal shelf to build 507 at current spacing.
 
 Requires macOS, Xcode, and the repository's Git history. This compiles the actual
 Swift math, excluding UI/display-link plumbing. It does not measure rendering.
@@ -36,7 +36,7 @@ def extract(source, prefix):
     engine = re.sub(r"^\s*link\?\.isPaused = true\n", "", engine, flags=re.MULTILINE)
     engine = re.sub(r"    private var (link|proxy):.*\n", "", engine)
     engine = engine.replace(": ObservableObject", "").replace("@Published private(set) ", "")
-    pose = block(source, "private func poses(in size: CGSize)")
+    pose = block(source, "private func poses(in size: CGSize")
     layout = ("struct CrateLayout { let camera: VinyleCamera; let engine: VinyleCrateEngine;"
               " let count: Int\n" + pose + "\n}\n")
     result = (math + engine + "\n" + layout).replace("private ", "")
@@ -45,12 +45,28 @@ def extract(source, prefix):
     return result
 
 
+def extract_vertical(source, prefix=""):
+    """Use the production vertical projection alongside extract()."""
+    rack = block(source, "private struct VerticalCrate {").replace("private ", "")
+    return re.sub(r"\b(VS|CratePose)\b", rf"{prefix}\1", rack) + "\n"
+
+
+# Compare both rigs with the current case dimensions, including the slim shell.
+case_source = (ROOT / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+optics = (ROOT / "Vinyl/Vinyl/Components/JewelCaseOptics.swift").read_text()
+dimensions = "\n".join(
+    line for line in block(case_source, "enum JewelCase {").splitlines()
+    if line.strip().startswith(("static let caseWidth:", "static let discDiameter:",
+                                "static let basePlate:", "static var dataDepth:",
+                                "static let trayWidth:"))
+)
 SUPPORT = r"""
 import Foundation
 import QuartzCore
 import simd
+""" + block(optics, "struct JewelCaseOrbit ") + r"""
 enum JewelCase {
-    static let caseWidth: CGFloat = 142, caseHeight: CGFloat = 125, caseDepth: CGFloat = 10.4
+""" + dimensions + r"""
 }
 struct CADisplayLink {
     let duration: Double
@@ -68,6 +84,37 @@ func values(_ t: CATransform3D) -> [CGFloat] {
 """
 
 CHECKS = r"""
+// Keep the 4 mm reduction from the original 47-unit pitch and 6.4 mm shell.
+let mmPerUnit = JewelCase.caseHeight / NewVS.pochetteH
+let gap = NewVS.pitch * mmPerUnit - JewelCase.caseDepth
+check(close(gap, 47 * mmPerUnit - 6.4 - 4), "unexpected change to crate spacing")
+// The transparent walls must enclose the tray, with the near seams meeting at the bend.
+let labelDepth = JewelCase.dataDepth - JewelCase.discThickness
+check(labelDepth > 0 && JewelCase.dataDepth < JewelCase.caseDepth - JewelCase.basePlate,
+      "disc protrudes through the lid or back plate")
+check(JewelCase.discDiameter <= JewelCase.trayHeight &&
+      JewelCase.discDiameter + 2 * abs(JewelCase.discOffsetX) <= JewelCase.trayWidth,
+      "disc is outside the clear tray")
+func checkShell(_ p: NewCratePose) {
+    check(close(p.thickness, p.caseH * JewelCase.caseDepth / JewelCase.caseHeight),
+          "edge projection does not match shell depth")
+    func winding(_ m: CATransform3D) -> CGFloat { m.m11 * m.m22 - m.m12 * m.m21 }
+    check(winding(p.face) > 0 && winding(p.right) > 0 && winding(p.top) < 0,
+          "crate camera exposes a culled wall")
+    let half = p.thickness / 2
+    let dx = (p.top.m41 + p.caseW * p.top.m11 + half * p.top.m21) - (p.right.m41 + half * p.right.m11)
+    let dy = (p.top.m42 + p.caseW * p.top.m12 + half * p.top.m22) - (p.right.m42 + half * p.right.m12)
+    check(hypot(dx, dy) < 0.25, "case seam split at top right corner")
+    for depth in [labelDepth, JewelCase.dataDepth] {
+        let t = p.plane(atDepth: depth, face: p.face, back: p.back)
+        let z = p.thickness * depth / JewelCase.caseDepth
+        let x = t.m41 + p.caseW * t.m11, y = t.m42 + p.caseW * t.m12
+        check(hypot(x - p.right.m41 - z * p.right.m11, y - p.right.m42 - z * p.right.m12) < 0.25,
+              "disc plane detached from right wall")
+        check(hypot(t.m41 - p.top.m41 - z * p.top.m21, t.m42 - p.top.m42 - z * p.top.m22) < 0.25,
+              "disc plane detached from top wall")
+    }
+}
 var snapshots = 0
 var steps = 0
 for count in [0, 1, 2, 5, 30, 240, 5000] {
@@ -83,7 +130,7 @@ for count in [0, 1, 2, 5, 30, 240, 5000] {
             a.recenterOnMiddle(); b.recenterOnMiddle()
             for frame in 0..<600 {
                 if frame % 37 == 0 {
-                    let offset = CGFloat(sin(Double(frame) * 1.37)) * CGFloat(count + 4) * 47
+                    let offset = CGFloat(sin(Double(frame) * 1.37)) * CGFloat(count + 4) * NewVS.pitch
                     a.scrollCible = a.sFocal + offset; b.scrollCible = b.sFocal + offset
                     a.vitesse = CGFloat(cos(Double(frame))) * 120; b.vitesse = a.vitesse
                 }
@@ -102,6 +149,7 @@ for count in [0, 1, 2, 5, 30, 240, 5000] {
                     let pb = NewCrateLayout(camera: cb, engine: b, count: count).poses(in: size)
                     check(pa.map(\.index) == pb.map(\.index), "visible set changed")
                     for (x, y) in zip(pa, pb) {
+                        checkShell(y)
                         let va = [x.face,x.right,x.left,x.back,x.bottom,x.top].flatMap(values)
                         let vb = [y.face,y.right,y.left,y.back,y.bottom,y.top].flatMap(values)
                         check(zip(va, vb).allSatisfy { close($0, $1) }, "face projection changed")
@@ -137,6 +185,24 @@ for callbacks in [30, 60, 120] {
     check(close(expected.scrollValeur, actual.scrollValeur), "Incorrect 60Hz physics at \(callbacks) callbacks/sec")
 }
 print("PASS: identical 60Hz physics with 30/60/120Hz callbacks on a 120Hz display.")
+// A vertical swipe uses the same engine but a separate, bounded projection.
+// Its visible frames and hit targets must not depend on library size.
+let vertical = VerticalCrate(size: CGSize(width: 402, height: 874), leading: 0, trailing: 0)
+let focusPoint = CGPoint(x: vertical.centerX, y: vertical.height / 2)
+for frame in 0...120 {
+    let progress = CGFloat(frame) / 120
+    let a = vertical.poses(count: 30, position: 15 + progress)
+    let b = vertical.poses(count: 5000, position: 2500 + progress)
+    check(a.count == b.count && b.count <= 12, "unbounded vertical stack projection")
+    for (p,q) in zip(a,b) {
+        check(q.index - p.index == 2485 && close(p.bounds.midX, q.bounds.midX) && close(p.bounds.midY, q.bounds.midY) &&
+              close(p.bounds.width, q.bounds.width) && close(p.bounds.height, q.bounds.height),
+              "vertical stack drifted with library size")
+    }
+    check(vertical.hit(at: focusPoint, in: a)!.index + 2485 == vertical.hit(at: focusPoint, in: b)!.index,
+          "vertical stack selection drifted with library size")
+}
+print("PASS: vertical stack keeps a constant-size window and stable hit targets.")
 fflush(stdout)
 var checksum: CGFloat = 0
 for count in [240, 5000] {
@@ -149,7 +215,7 @@ for count in [240, 5000] {
     for _ in 0..<5 {
         let startA = CACurrentMediaTime()
         for frame in 0..<2000 {
-            a.scrollValeur = 1000 - CGFloat(count / 2) * 47 + CGFloat(frame % 90) * 13.7
+            a.scrollValeur = 1000 - CGFloat(count / 2) * RefVS.pitch + CGFloat(frame % 90) * 13.7
             for p in RefCrateLayout(camera: ca, engine: a, count: count).poses(in: size) {
                 checksum += p.face.m41
             }
@@ -157,7 +223,7 @@ for count in [240, 5000] {
         reference.append(CACurrentMediaTime() - startA)
         let startB = CACurrentMediaTime()
         for frame in 0..<2000 {
-            b.scrollValeur = 1000 - CGFloat(count / 2) * 47 + CGFloat(frame % 90) * 13.7
+            b.scrollValeur = 1000 - CGFloat(count / 2) * NewVS.pitch + CGFloat(frame % 90) * 13.7
             for p in NewCrateLayout(camera: cb, engine: b, count: count).poses(in: size) {
                 checksum += p.face.m41
             }
@@ -182,11 +248,14 @@ def main():
     parser.add_argument("--require-speedup", action="store_true")
     args = parser.parse_args()
     reference = subprocess.check_output(["git", "show", f"{args.reference}:{PATH}"], cwd=ROOT, text=True)
+    # Hold spacing constant across both engines to isolate motion and projection.
+    reference = reference.replace("static let pitch: CGFloat = 47", "static let pitch: CGFloat = NewVS.pitch", 1)
     current = (ROOT / PATH).read_text()
     with tempfile.TemporaryDirectory(prefix="vinyl-crate-check-") as temp:
         folder = Path(temp)
         swift = folder / "main.swift"
-        swift.write_text(SUPPORT + extract(reference, "Ref") + extract(current, "New") + CHECKS)
+        swift.write_text(SUPPORT + extract(reference, "Ref") + extract(current, "New")
+                         + extract_vertical(current, "New") + CHECKS)
         sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
         subprocess.run(["xcrun", "swiftc", "-O", "-sdk", sdk, str(swift), "-o", str(folder / "check")], check=True)
         subprocess.run([str(folder / "check")] + (["--require-speedup"] if args.require_speedup else []), check=True)

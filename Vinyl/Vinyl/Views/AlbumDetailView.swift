@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import simd
 import Foundation
 import MusicKit
@@ -24,64 +25,32 @@ private enum TrackListSwipeFrameKey: PreferenceKey {
     }
 }
 
-/// Sample browsing and the first real connection have independent guide histories.
-enum DetailHintHistory {
-    enum Scope: String { case preview, connected }
-    static let maxAttempts = 3
+struct AlbumDetailView: View {
+    /// Reuse the shared song buffer on redraw. A metadata refresh with the
+    /// same ordered song IDs must not cancel an in-flight lyrics request.
+    private struct LyricsPrefetchID: Equatable {
+        let presented: Bool
+        let songs: [Song]
 
-    static func scope(authorized: Bool, isDemo: Bool) -> Scope {
-        authorized && !isDemo ? .connected : .preview
-    }
-
-    private static func countKey(_ scope: Scope) -> String { "detailHintOpens.\(scope.rawValue).v3" }
-    private static func learnedKey(_ scope: Scope) -> String { "detailHintLearned.\(scope.rawValue).v3" }
-
-    static func canBegin(_ scope: Scope, defaults: UserDefaults = .standard) -> Bool {
-        !defaults.bool(forKey: learnedKey(scope))
-            && defaults.integer(forKey: countKey(scope)) < maxAttempts
-    }
-
-    static func begin(_ scope: Scope, defaults: UserDefaults = .standard) -> Bool {
-        guard canBegin(scope, defaults: defaults) else { return false }
-        defaults.set(defaults.integer(forKey: countKey(scope)) + 1, forKey: countKey(scope))
-        return true
-    }
-
-    static func finish(_ scope: Scope, defaults: UserDefaults = .standard) {
-        defaults.set(true, forKey: learnedKey(scope))
-    }
-
-    static func reset(defaults: UserDefaults = .standard) {
-        for scope in [Scope.preview, .connected] {
-            defaults.removeObject(forKey: countKey(scope))
-            defaults.removeObject(forKey: learnedKey(scope))
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.presented == rhs.presented && (lhs.songs == rhs.songs ||
+                lhs.songs.elementsEqual(rhs.songs) { $0.id == $1.id })
         }
     }
-}
 
-struct DetailHintReadiness: Equatable {
-    var presented: Bool
-    var landed: Bool
-    var closing: Bool
-    var tracksReady: Bool
-    var controlsReady: Bool
-    var canStart: Bool { presented && landed && !closing && tracksReady && controlsReady }
-}
-
-struct AlbumDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var music: AppleMusicStore
     @EnvironmentObject private var sleep: SleepTimer
-    @Environment(\.openURL) private var openURL
-    /// t230u：唱片角度 = 已累计角度 + 本段播放以来的角度（暂停时定格，不回 0°）
-    @State private var spinBase: Double = 0
-    @State private var spinFrom: Date? = nil
+    @State private var discSpin = DetailDiscSpin()
     /// t236u：左上角关闭圆钮实测直径（首帧前用 44pt 兜底）
     var coverName: String = "sleeve_cutout"
     /// 真实 Apple Music 集合（nil = 内置演示专辑）
     var collection: MusicCollection? = nil
     /// 该集合的歌曲；nil = 仍在读取
     var songs: [Song]? = nil
+    /// A merged home CD owns one queue, while each recording keeps its source release.
+    var singleVersionAlbums: [MusicItemID: MusicCollection] = [:]
     var title: String = AlbumData.title
     var artist: String = AlbumData.artist
     let pull: CGFloat
@@ -104,10 +73,11 @@ struct AlbumDetailView: View {
     @Binding var lyricsParked: Bool
     /// True while a lyrics flip / unpark is running — cancels a pending corner-park.
     var flipBusy: Bool = false
-    /// 324: jewel case — the disc spins only after the lid-open animation completed
+    /// jewel case lid-open settled (hints / chrome); disc spin is no longer gated on this (t1867u)
     var lidOpenSettled: Bool = true
     /// 326: opened as a sheet from the mini bar (slides; no flight hand-off; pull-down drags the whole page)
     var sheet: Bool = false
+    var locatePlayingTrack = false
     var landed: Bool = false
     var miniOwner: MiniArtworkOwner? = nil
     var miniArtwork: MiniArtworkSnapshot? = nil
@@ -122,8 +92,17 @@ struct AlbumDetailView: View {
     var topInset: CGFloat = 0
     /// 339 (t1143u): mini-bar sheet only — the window's bottom inset as a fixed padding (0 = respect the geometric one)
     var bottomInset: CGFloat = 0
-    /// 正常使用时唱片抽出后一直转（正在播放）；录屏演示按原片在 3.067s 停转。
-    var keepsSpinning: Bool = true
+    var sheetViewport: DetailSheetViewport? = nil
+    var openingViewport: DetailSheetViewport? = nil
+    var bars = PlayerBarPlacement()
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.homeToolsEdge) private var toolsEdge
+    private var sheetSides: EdgeInsets {
+        guard let sheetViewport else { return EdgeInsets() }
+        let rtl = layoutDirection == .rightToLeft
+        return EdgeInsets(top: 0, leading: rtl ? sheetViewport.rightInset : sheetViewport.leftInset,
+                          bottom: 0, trailing: rtl ? sheetViewport.leftInset : sheetViewport.rightInset)
+    }
     let motionStart: Date
     let onClose: () -> Void
     /// The lyrics-side chevron closes the detail directly instead of first flipping the sleeve back to its front.
@@ -134,7 +113,6 @@ struct AlbumDetailView: View {
     var onGestureClose: () -> Void = {}
     /// All pages presented from the bottom use the same controlled pull-down close.
     var allowsSheetPullDismiss = false
-    var onSpinAngle: (Double) -> Void = { _ in }
     let onToggleArtwork: () -> Void
     /// t131u：封面区横滑切专辑。dir = +1 下一张（左滑）/ −1 上一张（右滑）
     var canPage: (Int) -> Bool = { _ in false }
@@ -144,7 +122,7 @@ struct AlbumDetailView: View {
     var onPage: (Int) -> Void = { _ in }
     var onSwipeSettled: () -> Void = {}
     var pagingGeneration: Int = 0
-    var swipePlaybackPending = false
+    var autoplayPending = false
     var onTrackRowsSettled: (String, Int) -> Void = { _, _ in }
     /// t291 (Pool): drag-down close — live distance / released without closing
     var onDismissDrag: (CGFloat) -> Void = { _ in }
@@ -160,7 +138,28 @@ struct AlbumDetailView: View {
     /// t340u: the cover play button started this album (keeps the home's now-playing album in sync)
     var onPlayedAlbum: (MusicCollection) -> Void = { _ in }
 
-    @State private var pageWidth: CGFloat = 402
+    @State private var measuredPageWidth: CGFloat?
+    /// The opener captures the stationary window before the first animated frame.
+    /// Use the same usable width as the padded GeometryReader until it reports.
+    private var pageWidth: CGFloat {
+        if let measuredPageWidth { return measuredPageWidth }
+        guard let viewport = openingViewport else { return 402 }
+        return max(1, viewport.size.width - viewport.leftInset - viewport.rightInset
+                   - bars.insets.leading - bars.insets.trailing)
+    }
+    // The rail can outlive a rotation by one update. Use the stationary window
+    // as well as the player placement, and keep narrow split windows stacked.
+    private var splitDetail: Bool {
+        guard let size = openingViewport?.size, size.width > size.height else { return false }
+        return bars.width != nil && bars.sideTools && pageWidth >= 2 * DS.sleeve
+    }
+    private var coverColumnWidth: CGFloat {
+        guard splitDetail, let viewport = openingViewport else { return pageWidth }
+        return viewport.size.width / 2
+    }
+    private var panelLayout: AnyLayout {
+        splitDetail ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+    }
     /// 封套跟手的横向位移（pt）
     @State private var swipeX: CGFloat = 0
     /// The newly selected sleeve grows from this subtle scale as it settles at centre.
@@ -189,6 +188,14 @@ struct AlbumDetailView: View {
     private var coverControlsReady: Bool { sheetShow || chromeIn > 0.5 }
     /// contentAlpha as the page's own content sees it (1 for the sheet; zoom entries unchanged)
     private var pageAlpha: Double { sheetShow ? 1 : contentAlpha }
+    /// Keep a single, opaque artwork surface behind either orientation. The
+    /// window crops the surplus at the right/bottom, so the top still follows
+    /// a pull-down precisely. Never feed the larger size into the content.
+    private var innerBackdropSide: CGFloat? {
+        guard sheet, bars.width != nil, let size = openingViewport?.size else { return nil }
+        return max(size.width, size.height)
+    }
+
     /// the page backdrop (album colours + material veil); in the page ZStack for zoom entries, behind the content column
     /// for the mini-bar sheet (339)
     @ViewBuilder private var backdropLayers: some View {
@@ -235,6 +242,8 @@ struct AlbumDetailView: View {
     /// t269u: user is scrolling lyrics by hand -> time bar slides out, lines sharpen
     @State private var lyricsManual = false
     @StateObject private var trackRows = TrackRows()
+    @State private var locatedPlayingTrack = false
+    @State private var loadingTracksPage: String?
     /// Observe the live view's models and pager together, including cached-to-cached changes.
     private var trackRowsReady: Bool {
         isPresented && landed && !closing && !swipeBusy
@@ -243,7 +252,8 @@ struct AlbumDetailView: View {
     /// 滑入距离 = 播放条高 42 + 底部间距 10 + 底部安全区（整条完全在屏幕外起步）
     /// （不在 body 里读 UIWindow：那会让整个详情层不渲染；底部安全区由页面 GeometryReader 写入）
     @State private var bottomSafe: CGFloat = 34
-    private var barTravel: CGFloat { 42 + 10 + bottomSafe }
+    private var barPadding: CGFloat { bars.usesDisplayBottom ? bars.bottom : 10 }
+    private var barTravel: CGFloat { 42 + barPadding + (bars.usesDisplayBottom ? 0 : bottomSafe) }
     private var barEntranceOffset: CGFloat { sheet || closing ? 0 : (1 - barIn) * barTravel }
     private var lyricsHidesBar: Bool { lyricsManual && lyricsMode && !closing }
     private var waveformVerticalOffset: CGFloat {
@@ -254,7 +264,17 @@ struct AlbumDetailView: View {
     @State private var swipeBusy = false
     /// Jewel-case controls are offset below the case and do not affect the cover's layout height.
     /// Reserve the extra 24 pt here so they clear the fixed track-list header.
-    private var trackTableTopInset: CGFloat { crateCase ? 64 : 40 }
+    private var trackTableTopInset: CGFloat {
+        if splitDetail { return DS.contentInset }
+        // t2024u/t2026u: Duo outer screen fell into the fixed 64 pt branch. Screenshots (phone 15:11 vs outer 14:51,
+        // both with the play row visible): play-row bottom → 盘面 top = phone 28.3 pt, outer 50.0 pt.
+        // The phone formula keeps at least 64 pt. On the outer screen the smaller case lifts the play row,
+        // so the list moves up by the measured 21.7 pt difference instead (64 − 21.7).
+        if duoOuterDetail { return 42.3 }
+        guard crateCase, bars.width != nil else { return crateCase ? 64 : 40 }
+        let buttonBottom = caseControlsY + DS.barButtonSize
+        return max(64, ceil(buttonBottom + 24 - DS.sleeve))
+    }
     /// t291: drag-down close (cover area): page follows the finger 1:1 in y, scale 1 − dy/1300
     @State private var pullDownY: CGFloat = 0
     /// Keep the player's position within the page until dismissal or cancel settles.
@@ -273,30 +293,24 @@ struct AlbumDetailView: View {
     /// t342u: far return to the playing album = quick cross-fade of the cover instead of paging through
     @State private var jumpFade: Double = 1
     @State private var returnTick = 0
-    /// t347u: play button hidden while the cover merge + flip runs (0.1s out, 0.2s back in afterwards)
-    @State private var playHiddenForFlip = false
-    @State private var flipToken = 0
-    /// The first connected-detail guide is not consumed while browsing bundled samples.
-    @State private var hintToken = 0
-    @State private var hintTask: Task<Void, Never>?
-    @State private var hintRunning = false
-    /// t354u: live mirror of landed && !closing && isPresented — the hint Task reads this @State instead of the
-    /// `let` properties of the view copy it captured (those are frozen at capture time)
-    @State private var hintStage = false
-    @State private var hintLyricsUp = false
-    @State private var hintFlipInFlight = false
-    @State private var hintDiscOpen = false
-    private var hintScope: DetailHintHistory.Scope {
-        DetailHintHistory.scope(authorized: music.authorized,
-                                isDemo: collection.map(DemoLibrary.isDemo) ?? true)
+    @State private var hintSession = DetailHintSession()
+    private var hintScope: DetailHintHistory.Scope? {
+        guard isPresented, landed, !closing, let collection else { return nil }
+        return DetailHintHistory.scope(authorized: music.authorized, isDemo: DemoLibrary.isDemo(collection))
     }
-    private var hintReadinessKey: String? {
-        let readiness = DetailHintReadiness(
-            presented: isPresented, landed: landed, closing: closing,
-            tracksReady: songs?.contains { $0.playParameters != nil } == true,
-            controlsReady: coverControlsReady)
-        guard readiness.canStart else { return nil }
-        return "\(hintScope.rawValue)|\(collection?.id ?? "preview")"
+    private var currentHint: AlbumHint? {
+        guard hintSession.scope != nil, !closeIntent, !lyricsClosePending, hideCandidate == nil else { return nil }
+        if swipeBusy, hintSession.swipeOrigin != nil { return .swipe }
+        guard !swipeBusy, !flipBusy, coverControlsReady, chromeIn > 0.5 else { return nil }
+        if lyricsMode {
+            guard lyricsParked else { return nil }
+        } else if !trackRowsReady || rowsHold || !rowsShown { return nil }
+        let closed = crateCase && (lid?.value ?? pull) < 0.01
+        let step = hintSession.next(lyrics: lyricsMode, closed: closed, canPage: canPage(1) || canPage(-1))
+        // Paging is available throughout lid movement. Only a tap to see
+        // lyrics needs to wait for an opening case to settle.
+        if step == .lyrics && crateCase && !lidOpenSettled { return nil }
+        return step
     }
     /// 325: true while the album-swipe drag is live; SwiftUI resets it on end AND on cancel (onEnded never runs for
     /// a cancelled drag — that left swipeX / dragPeek stuck: the case off-centre and the next album's case at the edge)
@@ -305,15 +319,10 @@ struct AlbumDetailView: View {
     @State private var waveformHitFrame: CGRect = .zero
     /// Song rows keep their own drag and tap handling; never begin album paging from this region.
     @State private var trackListHitFrame: CGRect = .zero
-    /// t354u: neighbour covers render only while the nudge runs
-    @State private var hintPeek = false
     /// t368u: neighbour pages rendered at ±page width while a drag / its settle runs (paging: the next cover tracks the finger)
     @State private var dragPeek = false
     /// t379u: invisible value whose spring completion releases the rows after a paging swap (see commitSwipe)
     @State private var rowGate: Double = 0
-    /// Simulated CD presses use the same playback and lyrics actions as a real cover tap.
-    @State private var lyricsPress = false
-    @State private var coverPress = false
     @State private var coverPlayTick = 0   // 301
     @State private var coverPlaybackFeedback = PlaybackButtonFeedback()
     @State private var followTick = 0      // t598u: haptic trigger
@@ -330,29 +339,88 @@ struct AlbumDetailView: View {
         var expandAfterAcceptance = false
     }
     @State private var pendingRowRequest: RowPlaybackRequest?
+    @State private var acceptedRow: (song: Song, request: Int)?
     @State private var rowWorkerRunning = false
     @State private var justFollowed = false
     @State private var followBusy = false
-    @State private var edgeX: CGFloat = 0  // t599u: left-edge dismiss drag
-    @State private var edgeAxis: Bool? = nil
     @State private var coverAxisV: Bool? = nil   // 334: the cover's own drag only handles the (sheet) pull-down now
     /// t354u: live mirror of the `lyricsMode` parameter for the same reason
     @State private var lyricsSideUp = false
-    /// t355u: play button visibility for the settled album (not updated mid-swipe)
-    @State private var playShown = false
     /// Apple palette first, then the displayed cover; neutral artwork stays white.
     @State private var theme = DetailTheme.onColor   // t640u
     @State private var resolvedThemeCover: (key: String, image: UIImage)?
-    @Environment(\.colorScheme) private var colorScheme   // t467u
     private var themeKey: String { collection?.id ?? "demo:" + coverName }
+    /// t1861u: accent for the opened-case left inlay (album tint, else detail theme ink).
+    private var backInlayAccent: Color { PlayheadColor.tint(for: collection) ?? theme.ink }
+    private var backTracks: CaseTrackPage? {
+        // Real collections can share the fallback cover name with the demo.
+        // Resolve the track against this album on every queue or catalog update.
+        let version = currentVersionID
+        let playing = collection == nil && music.demoCoverName == coverName
+            ? music.demoTrack : songs?.firstIndex(where: { song in version.map { $0 == song.id } ?? music.isCurrent(song) })
+        return CaseTrackPage(songs, playingIndex: playing)
+    }
+    /// t1862u: barcode seed — album/collection id (stable), else the cover name.
+    private var backInlaySeed: String { collection?.id ?? coverName }
+    /// Fine-print footer: long jewel-case legal block from real copyright or title / artist / year.
+    private var backInlayFooter: [String] { [Self.inlayLegalCopy(collection: collection, title: title, artist: artist)] }
+
+    private var discLetteringForPicker: DiscLettering {
+        var year = ""
+        if case .album(let album, _)? = collection, let date = album.releaseDate {
+            year = String(Calendar.current.component(.year, from: date))
+        } else if let date = collection?.releaseDate {
+            year = String(Calendar.current.component(.year, from: date))
+        }
+        return DiscLettering(title: title, artist: artist, year: year, tracks: CaseTrackPage(allSongs: songs) ?? backTracks)
+    }
+    /// Shared with the home-crate closed back (t1870u); keep the opened left face wording identical.
+    static func inlayLegalCopy(collection: MusicCollection?, title: String, artist: String) -> String {
+        var name = title
+        var who = artist
+        var year: Int? = nil
+        var copy: String? = nil
+        if case .album(let album, _)? = collection {
+            name = album.title
+            who = album.artistName
+            if let date = album.releaseDate {
+                year = Calendar.current.component(.year, from: date)
+            }
+            if let raw = album.copyright?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                copy = raw
+            }
+        } else if let date = collection?.releaseDate {
+            year = Calendar.current.component(.year, from: date)
+        }
+        let reserved = "All rights reserved. Unauthorized reproduction, copying, hiring, lending, public performance and broadcast of this recording are prohibited. The copyright in this sound recording and in all artwork and liner notes is reserved."
+        if let copy {
+            var lead = copy
+            if !lead.hasSuffix(".") { lead += "." }
+            if lead.range(of: "All rights reserved", options: .caseInsensitive) == nil {
+                return lead + " " + reserved
+            }
+            if lead.range(of: "Unauthorized", options: .caseInsensitive) == nil {
+                return lead + " Unauthorized reproduction, hiring, lending, public performance, and broadcast prohibited."
+            }
+            return lead
+        }
+        var head = "This album"
+        if !name.isEmpty { head += " “\(name)”" }
+        if !who.isEmpty { head += " by \(who)" }
+        if let year {
+            head += " ℗ & © \(year)."
+        } else {
+            head += "."
+        }
+        return head + " " + reserved
+    }
 
     private struct ThemeRequestID: Equatable {
         let album: String
         let image: ObjectIdentifier?
-        let scheme: ColorScheme
     }
     private var themeRequestID: ThemeRequestID {
-        ThemeRequestID(album: themeKey, image: themeCoverImage.map(ObjectIdentifier.init), scheme: colorScheme)
+        ThemeRequestID(album: themeKey, image: themeCoverImage.map(ObjectIdentifier.init))
     }
     private var themeCoverImage: UIImage? {
         if let resolvedThemeCover, resolvedThemeCover.key == themeKey { return resolvedThemeCover.image }
@@ -372,38 +440,54 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// t160u：歌词对象 = 本专辑里正在播放的那首，否则本专辑第一首
-    /// t304u：本专辑没在播、但别处有歌在播 → 跟随正在播放的那首
+    /// Several remixes can share the exact MusicKit title and artist. Prefer the
+    /// player identifiers before using the normal library/catalog name fallback.
+    private var currentVersionID: MusicItemID? {
+        guard !singleVersionAlbums.isEmpty, music.hasCurrentTrack else { return nil }
+        if let id = music.currentSongID, singleVersionAlbums[id] != nil { return id }
+        if let id = music.currentCatalogID, singleVersionAlbums[id] != nil { return id }
+        if let id = music.currentSongCatalogID, singleVersionAlbums[id] != nil { return id }
+        return songs?.first(where: { music.isCurrent($0) })?.id
+    }
+
+    private var actionCollection: MusicCollection? {
+        guard !singleVersionAlbums.isEmpty, let id = pendingTrackID ?? currentVersionID else { return collection }
+        return singleVersionAlbums[id] ?? collection
+    }
+
     /// t319u: the lyrics belong to the album on screen. Its playing track (ApplicationMusicPlayer's current entry,
     /// matched by song / catalog ID) when this album is playing, otherwise its first playable track — never a
     /// track from another album (Build 181's t304 fallback to `music.currentSong` showed the old song here).
     private var lyricsSong: Song? {
         guard let songs, !songs.isEmpty else { return nil }
+        if let id = currentVersionID, let version = songs.first(where: { $0.id == id }) { return version }
         return LyricsTarget.index(count: songs.count, isCurrent: { music.isCurrent(songs[$0]) },
                                   playable: { songs[$0].playParameters != nil }).map { songs[$0] }
     }
 
-    /// 482: on the lyrics side the top chrome shows the current song + its artist,
-    /// not the album title. Cover / tracklist still use the album name.
-    private var headerTitle: String { lyricsMode ? (lyricsSong?.title ?? title) : title }
-    private var headerArtist: String { lyricsMode ? (lyricsSong?.artistName ?? artist) : artist }
-    private var headerTextKey: String {
-        if lyricsMode, let song = lyricsSong { return themeKey + "|lyrics|\(song.id)" }
-        return themeKey
+    private var headerOpacity: Double {
+        sheetShow ? 1 : isPresented ? (closing ? stage(0) : (landed ? chromeIn : 0)) : 0
     }
-    var body: some View {
+
+    @ViewBuilder private var albumPage: some View {
         let _ = TracklistProfile.count("AlbumDetailView.body")
         let _ = GridScrollProfile.recordUpdate("AlbumDetailView")
+        // Anchor the upright case to the visible title instead of the larger system inset.
+        let columnTop = bars.portraitTools && crateCase ? bars.tabTop : (bars.sideTools ? max(topInset, bars.tabTop) : topInset)
+        let alignHeader = bars.portraitTools || (bars.width != nil && bars.sideTools)
         ZStack(alignment: .top) {
             // t335u: colour = the home grid's covers (static snapshot, heavily blurred + white wash), not a drawn tint
             // t640u: the album's own colours, heavily blurred + darkened for white text (was the blurred home grid)
             if !sheet { backdropLayers }   // 339: the sheet draws them behind its content column instead (below)
             GeometryReader { geo in
                 Color.clear
-                    .onAppear { pageWidth = geo.size.width; bottomSafe = geo.safeAreaInsets.bottom > 0 ? geo.safeAreaInsets.bottom : 34 }
-                    .onChange(of: geo.size.width) { _, w in pageWidth = w }
-                    .onChange(of: geo.safeAreaInsets.bottom) { _, b in bottomSafe = b > 0 ? b : 34 }
+                    .onChange(of: geo.size.width, initial: true) { _, w in
+                        if w > 0 { measuredPageWidth = w }
+                    }
+                    .onChange(of: geo.safeAreaInsets.bottom, initial: true) { _, b in bottomSafe = b > 0 ? b : 34 }
             }
+            .padding(bars.insets)
+            .padding(sheetSides)
             VStack(spacing: 0) {
                 // 297: structural — the chrome is only in the hierarchy while presented AND (landed or closing). Opacity
                 // gating alone kept failing on device (glass buttons can outlive a parent opacity / a late chromeIn
@@ -411,305 +495,214 @@ struct AlbumDetailView: View {
                 Group {
                     if chromeLive { header } else { Color.clear }
                 }
-                    .frame(height: 32)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(height: bars.width == nil ? 32 : nil)
+                    .frame(minHeight: bars.width == nil ? nil : DS.barButtonSize)
                     .modifier(DetailPullGeometryProbe(label: "header"))
-                    .padding(.top, 0)
-                    // 325 (user 「cd 可以往上一点」): the case — and with it the button row and the song list — sits 24 pt
-                    // higher; the header stays put and above it for touches (the flight lands on the measured frame)
-                    .padding(.bottom, crateCase ? -JewelCase.detailLift : 0)
+                    .offset(y: alignHeader ? bars.tabTop - columnTop : 0)
+                    .padding(.bottom, crateCase && !splitDetail && !bars.portraitTools ? -JewelCase.detailLift : 0)
                     // t325u: open → hidden until landed, then 0.2s easeOut; close → the existing contentAlpha fade-out
                     // 294: only once landed (or while closing) — a reopen straight after a close coalesced isPresented
                     // false → true, so chromeIn kept its old 1 and the chevron showed over the home grid at zoom 0
-                    .opacity(sheetShow ? 1 : isPresented ? (closing ? stage(0) : (landed ? chromeIn : 0)) : 0)   // 338 sheet; fade only once shrink starts (not during lid close)
+                    .opacity(headerOpacity)   // 338 sheet; fade only once shrink starts (not during lid close)
                     .zIndex(3)
 
-                // 唱片角速度：0 → smoothstep 缓入 → 45°/s 匀速 → smoothstep 缓出 → 0。
-                // 累计角度由角速度解析积分得到，C¹ 连续，不再「突然开始 / 突然停住」。
-                // t230u：只在真实播放器正在播放「这张专辑」时转（打开但没播 / 暂停 = 停在当前角度），恢复播放时从当前角度缓入继续
-                // t397u: same clock / pause rule / angle hand-off as before, but the TimelineView now lives inside the disc
-                // (around its rotating face only) instead of around the whole SleeveArtwork → per-frame work = one rotation
-                sleeveView
-                .scaleEffect(pagerArrivalScale)
-                // t593u: gyro tilt on the settled artwork only (inside the hand-off; off during the open / close flight)
-                .modifier(GyroTilt(active: isPresented && landed && settled && !closing && !lyricsMode))   // t291: starts ~0.3s after landing; off on the lyrics side so it doesn't fight the corner park
-                .onAppear { TempBackCover.prewarm() }   // 333
-                // 333: motion cover on the booklet — only while settled on the front side
-                .environment(\.motionCover, collection.map { MotionCoverSpec(collection: $0,
-                    active: isPresented && landed && settled && !closing && !closeIntent && !lyricsMode && !swipeBusy && flip < 1 && !reduceMotion
-                        && !holdSleeveScale) })   // 350: off from the tap (retract start), not in the flip's first frame
-                .frame(width: DS.sleeve, height: DS.sleeve)
-                .modifier(ArtworkHandoff(progress: sheet ? 2 : (reduceMotion ? 1 : zoom), closing: closing && !sheet,   // 326
-                                         landed: landed || reduceMotion, miniOwner: miniOwner))
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(key: SleeveFrameKey.self,
-                                               value: geo.frame(in: .global))
-                    }
-                )
-                // Flatten only the CD faces. A native Menu temporarily lifts its
-                // anchor; including that anchor in this layer also lifts the cover.
-                .compositingGroup()
-                // t363u (reverses t355u): attached BEFORE the pager offset / jump fade → each album page carries its own
-                // two buttons; they swipe out with the cover and the incoming album's buttons swipe in with its cover
-                // t340u / t346u / t349u / t352u: native glass buttons at the sleeve/vinyl frame's bottom-left, side by side
-                // (8pt): lyrics (left; same flip as a cover tap, filled glyph on the lyrics side; all albums) and play
-                // (right; only for an album that isn't the one playing). Both fade in with the top bar after the cover
-                // lands and hide during the flip (0.1s out / 0.2s back). The play slot keeps its width when hidden, so
-                // the lyrics button never moves.
-                // t360u / t361u: anchored to the sleeve's actual rect (bottom-left, 10pt inset), not the unscaled 306pt frame
-                .overlay(alignment: .topLeading) {
-                    // t361u: follows the sleeve's own pull (same animated value / transaction) → slides out and merges back with it
-                    // t629u / t630u: only 关注歌手 on the cover, at the left (shuffle / repeat-one and play buttons removed;
-                    // play / pause stays on the time bar below, shuffle in 更多)
-                    // 324 (user 16:28): one fixed row — play (glass) at the left margin; 收藏 + 关注 as plain icons at the
-                    // right margin (关注 outermost; when it is not offered 收藏 takes the outer slot, no gap)
-                    HStack(spacing: 0) {
-                        // 324: play / pause on the LEFT (glass button, unchanged style)
-                        if chromeLive, collection != nil {
-                            let thisPlaying = albumIsPlaying && music.isPlaying
-                            let canPlay = songs?.contains { $0.playParameters != nil } == true
-                            DetailPlaybackGlassButton(feedback: $coverPlaybackFeedback,
-                                                      isPlaying: thisPlaying, ink: theme.ink,
-                                                      rowRequestPending: pendingRowRequest != nil,
-                                                      swipePlaybackPending: swipePlaybackPending) {
-                                requestCoverPlayback()
-                            }
-                            .sensoryFeedback(.impact(weight: .light), trigger: coverPlayTick)
-                            .opacity(lyricsMode || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)) * (canPlay || swipePlaybackPending ? 1 : 0.4))
-                            .animation(.easeOut(duration: 0.15), value: closing)   // 321
-                            .allowsHitTesting(canPlay && !closing && !swipeBusy && !lyricsMode && coverControlsReady)
+                panelLayout {
+                    AnyView(sleeveView
+                    .scaleEffect(pagerArrivalScale)
+                    // t593u: gyro tilt on the settled artwork only (inside the hand-off; off during the open / close flight)
+                    .modifier(GyroTilt(active: isPresented && landed && settled && !closing, lightOnly: lyricsMode))
+                    .onAppear { TempBackCover.prewarm() }   // 333
+                    // 333: motion cover on the booklet — only while settled on the front side
+                    .environment(\.motionCover, collection.map { MotionCoverSpec(collection: $0,
+                        active: isPresented && landed && settled && !closing && !closeIntent && !lyricsMode && !swipeBusy && flip < 1 && !reduceMotion
+                            && !holdSleeveScale) })   // 350: off from the tap (retract start), not in the flip's first frame
+                    .frame(width: DS.sleeve, height: DS.sleeve)
+                    .modifier(ArtworkHandoff(progress: sheet ? 2 : (reduceMotion ? 1 : zoom), closing: closing && !sheet,   // 326
+                                             landed: landed || reduceMotion, miniOwner: miniOwner))
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: SleeveFrameKey.self,
+                                                   value: geo.frame(in: .global))
                         }
-                        Spacer(minLength: 0)
-                        if chromeLive, let fc = followTarget {   // 297: removed with the rest of the chrome
-                            let following = music.isFollowing(fc)
-                            // t660u: only offered while not followed; after a follow tap it shows the checkmark briefly,
-                            // then fades out. Unfollow lives in 更多 (取消关注) and fades the button back in.
-                            let shown = !following || justFollowed
-                            Button {
-                                guard !following, !followBusy else { return }
-                                followBusy = true
-                                userInteracted()
-                                followTick += 1
-                                justFollowed = true
-                                Task {
-                                    await music.toggleFollow(fc)
-                                    followBusy = false
-                                    try? await Task.sleep(for: .seconds(0.9))
-                                    withAnimation(.easeOut(duration: 0.25)) { justFollowed = false }
-                                }
-                            } label: {
-                                Image(systemName: following ? "checkmark" : "plus")   // 327: plain plus (no person glyph)
-                                    .font(.system(size: DS.barButtonGlyph - 2, weight: .medium))   // 326: 17 → 15 pt
-                                    .imageScale(.large)
-                                    .foregroundStyle(chromeIconInk)   // 328: 80% shared with collapse
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .frame(width: DS.barButtonSize, height: DS.barButtonSize)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(format: following ? L("已关注 %@") : L("关注 %@"), fc.artist))
-                            .accessibilityAddTraits(following ? .isSelected : [])
-                            .sensoryFeedback(.impact(weight: .light), trigger: followTick)
-                            .opacity(lyricsMode || !shown || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)))
-                            // 341 (user): album switch (swipe / jump) — 关注 fades out as the switch commits and back in once
-                            // it settles (the artist may change), instead of snapping; swipe curves untouched
-                            .opacity(swipeBusy ? 0 : 1)
-                            .animation(.easeOut(duration: swipeBusy ? 0.12 : 0.2), value: swipeBusy)
-                            // 328: 关注 leftmost of 关注/收藏/更多; hidden (followed) → its slot collapses to 0, no gap
-                            .frame(width: shown ? DS.barButtonSize : 0, alignment: .trailing)
-                            .clipped()
-                            .animation(.easeOut(duration: 0.15), value: closing)   // 321
-                            .animation(.easeOut(duration: 0.25), value: shown)
-                            .allowsHitTesting(shown && !closing && !swipeBusy && !lyricsMode && coverControlsReady)
-                            .accessibilityHidden(!shown)
-                        }
-                        if chromeLive, let collection {
-                            let liked = music.isLoved(collection)
-                            Button { userInteracted(); Task { await music.toggleLove(collection) } } label: {
-                                Image(systemName: liked ? "star.fill" : "star")
-                                    .font(.system(size: DS.barButtonGlyph - 2, weight: .medium))   // 326: 17 → 15 pt
-                                    .imageScale(.large)
-                                    .foregroundStyle(chromeIconInk)   // 328: 80% shared with collapse
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .frame(width: DS.barButtonSize, height: DS.barButtonSize)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(liked ? L("取消收藏") : L("收藏"))
-                            .sensoryFeedback(.impact(weight: .light), trigger: liked)
-                            .opacity(lyricsMode || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)))
-                            .animation(.easeOut(duration: 0.15), value: closing)
-                            .allowsHitTesting(!closing && !swipeBusy && !lyricsMode && coverControlsReady)
-                        }
-                        // 327 (user): 更多 moved from the top bar into this row, outermost — 328 order: 关注, 收藏, 更多
-                        if chromeLive, let collection {
-                            Menu { detailMenu(collection) } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: DS.barButtonGlyph - 2, weight: .medium))
-                                    .imageScale(.large)
-                                    .foregroundStyle(chromeIconInk)   // 328: 80% shared with collapse
-                                    .frame(width: DS.barButtonSize, height: DS.barButtonSize)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            // 333 (user): the ellipsis' visible right edge sits DS.contentInset from the screen edge (as the
-                            // play circle's left edge does on the left) — the 44 pt tap area extends outward past the margin
-                            .padding(.trailing, -MoreGlyph.sideInset)
-                            .accessibilityLabel(L("更多"))
-                            .opacity(lyricsMode || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)))
-                            .animation(.easeOut(duration: 0.15), value: closing)
-                            .allowsHitTesting(!closing && !swipeBusy && !lyricsMode && coverControlsReady)
+                        // Measure the closed landing once, independent of the lid animation.
+                        .scaleEffect(closedCaseAdjustment)
+                    )
+                    // Flatten only the CD faces. A native Menu temporarily lifts its
+                    // anchor; including that anchor in this layer also lifts the cover.
+                    .compositingGroup()
+                    // Include the measured landing frame in the scale, leaving controls at full size.
+                    .scaleEffect(caseRenderScale)
+                    .overlay(alignment: .topLeading) {
+                        if !splitDetail {
+                            albumActions
+                                .modifier(CaseOrSleeveAnchor(caseMode: crateCase, pageWidth: coverColumnWidth, caseControlsY: caseControlsY,
+                                                             lid: crateCase ? nil : lid, pull: pull, hold: holdSleeveScale))
+                                .transaction(value: coverColumnWidth) { $0.animation = nil }
+                                // Cancel the pager offset so the controls stay put while cases swipe.
+                                .offset(x: crateCase ? -swipeX : 0)
                         }
                     }
-                    // 322: stay up through lid open / close taps (no fade, same views); hidden only on the lyrics side
-                    .animation(.easeOut(duration: lyricsMode ? 0.15 : 0.2), value: lyricsMode)
-                    // 320: fixed at the track list's top-left (just above its header), not on the case
-                    .modifier(CaseOrSleeveAnchor(caseMode: crateCase, pageWidth: pageWidth > 0 ? pageWidth : 402,
-                                                 lid: crateCase ? nil : lid, pull: pull, hold: holdSleeveScale))   // 343
-                    // 324: 「横滑不要带新的关注和播放按钮」 — the overlay rides inside the pager's offset; cancel it so the one pair
-                    // stays fixed at the left margin while cases swipe (case mode)
-                    .offset(x: crateCase ? -swipeX : 0)
-                }
-                // t379u: the row-release gate needs one animated reader, else its spring completes at once
-                .background { Color.clear.frame(width: 1, height: 1).opacity(rowGate).allowsHitTesting(false).accessibilityHidden(true) }
-                // t354u: neighbour covers one page away, only while the onboarding nudge runs
-                .background { hintPeeks }
-                // t131u：只在封面区横滑翻专辑（位移在 SleeveFrameKey 测量之后，不影响转场终点）
-                .offset(x: swipeX)
-                .opacity(jumpFade)
-                // After the lyrics flip finishes, the case tucks into the top-right (tilted, partly off-screen) and the
-                // reserved slot shrinks so more lyrics show. Restored on flip-back; disabled instantly on close so the
-                // close flight still starts from the measured rest sleeve (SleeveFrameKey is recorded before this).
-                .modifier(LyricsCoverPark.Effect(active: lyricsParked, pageWidth: pageWidth > 0 ? pageWidth : 402))
-                .simultaneousGesture(coverPull, including: allowsSheetPullDismiss && !closing ? .all : .none)
-                .onChange(of: coverPullLive) { _, live in
-                    guard !live else { return }
-                    if pullingDown { pullingDown = false; cancelDismissDrag() }
-                    coverPullEligibility.reset()
-                    coverAxisV = nil
-                    DetailPullDiagnostics.end()
-                }
-                .onChange(of: swipeLive) { _, live in
-                    // 325: drag gone without onEnded (cancelled) → settle the pager back like an aborted swipe
-                    // 334: only a drag that actually became a horizontal swipe (a vertical list scroll that the scroll
-                    // view took over also ends here without onEnded — that must not run the settle)
-                    guard !live, swipeAxisH != nil, !swipeBusy else { return }
-                    guard swipeAxisH == true else { swipeAxisH = nil; return }
-                    swipeAxisH = nil
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82), completionCriteria: .logicallyComplete) {
-                        swipeX = 0
-                    } completion: { dragPeek = false; onSwipeSettled() }
-                }
-                .sensoryFeedback(.impact(weight: .light), trigger: swipeSettle)
-                .sensoryFeedback(.impact(weight: .light), trigger: returnTick)   // t341u
-                .onAppear {
-                    guard ProcessInfo.processInfo.arguments.contains("--demo-swipe") else { return }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(3.2))
-                        onSwipeBegan()
-                        withAnimation(.linear(duration: 0.25)) { swipeX = -110 }
-                        try? await Task.sleep(for: .seconds(0.3))
-                        commitSwipe(dir: 1)
+                    // t379u: the row-release gate needs one animated reader, else its spring completes at once
+                    .background { Color.clear.frame(width: 1, height: 1).opacity(rowGate).allowsHitTesting(false).accessibilityHidden(true) }
+                    .background { pagerPeeks }
+                    .environment(\.closedCaseAdjustment, closedCaseAdjustment)
+                    // t131u：只在封面区横滑翻专辑（位移在 SleeveFrameKey 测量之后，不影响转场终点）
+                    .offset(x: swipeX)
+                    .opacity(jumpFade)
+                    // After the lyrics flip finishes, the case tucks into the top-right (tilted, partly off-screen) and the
+                    // reserved slot shrinks so more lyrics show. Restored on flip-back; disabled instantly on close so the
+                    // close flight still starts from the measured rest sleeve (SleeveFrameKey is recorded before this).
+                    // In two columns the lyrics already have the full height. Leave the
+                    // turned case in its own column instead of covering the lyrics.
+                    .modifier(LyricsCoverPark.Effect(active: lyricsParked && !splitDetail, pageWidth: coverColumnWidth,
+                                                             mirrorLeft: duoOuterDetail))   // t2036u: Duo outer parks top-left
+                    .simultaneousGesture(coverPull, including: allowsSheetPullDismiss && !closing ? .all : .none)
+                    .onChange(of: coverPullLive) { _, live in
+                        guard !live else { return }
+                        if pullingDown { pullingDown = false; cancelDismissDrag() }
+                        coverPullEligibility.reset()
+                        coverAxisV = nil
+                        DetailPullDiagnostics.end()
                     }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).maxY } action: { sleeveBottomY = $0 }
-                // Breathing room under sleeve → track table (preview dtable gap ≈ 30pt).
-                .padding(.top, 20)
-                // The flattened CD and its controls keep their order above lyrics.
-                .zIndex(lyricsMode || lyricsParked || lyricsClosePending ? 2 : 0)
+                    .onChange(of: swipeLive) { _, live in
+                        // 325: drag gone without onEnded (cancelled) → settle the pager back like an aborted swipe
+                        // 334: only a drag that actually became a horizontal swipe (a vertical list scroll that the scroll
+                        // view took over also ends here without onEnded — that must not run the settle)
+                        guard !live, swipeAxisH != nil, !swipeBusy else { return }
+                        guard swipeAxisH == true else { swipeAxisH = nil; return }
+                        swipeAxisH = nil
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.82), completionCriteria: .logicallyComplete) {
+                            swipeX = 0
+                        } completion: { dragPeek = false; onSwipeSettled() }
+                    }
+                    .sensoryFeedback(.impact(weight: .light), trigger: swipeSettle)
+                    .sensoryFeedback(.impact(weight: .light), trigger: returnTick)   // t341u
+                    .onAppear {
+                        guard ProcessInfo.processInfo.arguments.contains("--demo-swipe") else { return }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(3.2))
+                            onSwipeBegan()
+                            withAnimation(.linear(duration: 0.25)) { swipeX = -110 }
+                            try? await Task.sleep(for: .seconds(0.3))
+                            commitSwipe(dir: 1)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).maxY } action: { sleeveBottomY = $0 }
+                    .modifier(DetailArtworkColumn(width: splitDetail ? coverColumnWidth : nil, topInset: artworkTopInset))
+                    // The flattened CD and its controls keep their order above lyrics.
+                    .zIndex(lyricsMode || lyricsParked || lyricsClosePending ? 2 : 0)
 
-                if collection != nil {
-                    // t160u：曲目表 ⇄ 歌词，同一位置交叉淡变（只动 opacity）
-                    ZStack(alignment: .top) {
-                        realTrackTable
-                            .opacity(lyricsMode ? 0 : 1)
-                            .animation(.easeOut(duration: 0.2), value: lyricsMode)
-                            .allowsHitTesting(!lyricsMode && !swipeBusy)
-                        // 350 (user t1243u 播放中点 CD 合起后翻到背面的那一下丢了): the lyrics panel is built while the CD
-                        // retracts (`holdSleeveScale` = mergeHold, set at the tap), hidden, so the flip's first frame only
-                        // changes its opacity. Before, the whole panel (≈ 90 blurred / karaoke lines + its lyric lookup) was
-                        // created in the SAME frame the flip started → a main-thread stall that ate the first part of the
-                        // 0.5 s turn (simulator 60–80 ms routinely, 267 ms cold, skipping 80° → 171°). Same fade as before.
-                        if lyricsMode || (holdSleeveScale && !closing) {
-                            Group {
-                                if let collection, let songs, let song = lyricsSong {
-                                    // Freeze the outgoing panel, fade it out, then let the new song's independent panel appear.
-                                    // This applies to manual next/previous and MusicKit's automatic track changes.
-                                    ZStack(alignment: .top) {
-                                        LyricsPanel(song: song, songs: songs, collection: collection, albumTitle: title,
-                                                    fromCatalog: collection.isCatalog,
-                                                    onPlayedAlbum: onPlayedAlbum,
-                                                    topExtend: lyricsParked ? 0 : lyricsGap,
-                                                    blankPullEnabled: isPresented && landed && lyricsMode && !closing
-                                                        && !flipBusy && !lyricsClosePending,
-                                                    onBlankPull: beginDismissDrag,
-                                                    onBlankPullCancel: cancelDismissDrag,
-                                                    onBlankPullClose: onGestureClose,
-                                                    onManual: { v in
-                                                        withAnimation(.spring(duration: Lyrics.barSlide, bounce: 0)) { lyricsManual = v }
-                                                    })
-                                            .id(song.id)
-                                            .transition(.asymmetric(
-                                                insertion: .opacity.animation(.easeIn(duration: Lyrics.songChangeFade).delay(Lyrics.songChangeFade)),
-                                                removal: .opacity.animation(.easeOut(duration: Lyrics.songChangeFade))
-                                            ))
+                )   // t1964u: type-erased to keep the detail layout type shallow
+                AnyView(ZStack {
+                    if collection != nil {
+                        // t160u：曲目表 ⇄ 歌词，同一位置交叉淡变（只动 opacity）
+                        ZStack(alignment: .top) {
+                            realTrackTable
+                                .transformEnvironment(\.detailLive) { if lyricsMode && lyricsParked { $0 = false } }
+                                .opacity(lyricsMode ? 0 : 1)
+                                .animation(.easeOut(duration: 0.2), value: lyricsMode)
+                                .allowsHitTesting(!lyricsMode && !swipeBusy)
+                            // 350 (user t1243u 播放中点 CD 合起后翻到背面的那一下丢了): the lyrics panel is built while the CD
+                            // retracts (`holdSleeveScale` = mergeHold, set at the tap), hidden, so the flip's first frame only
+                            // changes its opacity. Before, the whole panel (≈ 90 blurred / karaoke lines + its lyric lookup) was
+                            // created in the SAME frame the flip started → a main-thread stall that ate the first part of the
+                            // 0.5 s turn (simulator 60–80 ms routinely, 267 ms cold, skipping 80° → 171°). Same fade as before.
+                            if lyricsMode || (holdSleeveScale && !closing) {
+                                Group {
+                                    if let collection, let songs, let song = lyricsSong {
+                                        // Freeze the outgoing panel, fade it out, then let the new song's independent panel appear.
+                                        // This applies to manual next/previous and MusicKit's automatic track changes.
+                                        ZStack(alignment: .top) {
+                                            LyricsPanel(song: song, songs: songs, collection: collection,
+                                                        albumTitle: singleVersionAlbums[song.id]?.title ?? title,
+                                                        fromCatalog: collection.isCatalog,
+                                                        onPlayedAlbum: onPlayedAlbum,
+                                                        topExtend: lyricsParked ? 0 : lyricsGap,
+                                                        blankPullEnabled: isPresented && landed && lyricsMode && !closing
+                                                            && !flipBusy && !lyricsClosePending,
+                                                        onBlankPull: beginDismissDrag,
+                                                        onBlankPullCancel: cancelDismissDrag,
+                                                        onBlankPullClose: onGestureClose,
+                                                        onManual: { v in
+                                                            withAnimation(.spring(duration: Lyrics.barSlide, bounce: 0)) { lyricsManual = v }
+                                                        })
+                                                .id(song.id)
+                                                .transition(.asymmetric(
+                                                    insertion: .opacity.animation(.easeIn(duration: Lyrics.songChangeFade).delay(Lyrics.songChangeFade)),
+                                                    removal: .opacity.animation(.easeOut(duration: Lyrics.songChangeFade))
+                                                ))
+                                        }
+                                        // Lyrics continue behind the player and safe area; the page edge is
+                                        // their only lower clipping boundary.
+                                        .padding(.bottom, -barTravel)
+                                    } else if songs != nil {
+                                        LyricsPanel.emptyText
                                     }
-                                    // Lyrics continue behind the player and safe area; the page edge is
-                                    // their only lower clipping boundary.
-                                    .padding(.bottom, -barTravel)
-                                } else if songs != nil {
-                                    LyricsPanel.emptyText
                                 }
+                                // t247u：歌词区向上延伸到封面下缘（滚动区不再在封面下 60pt 处被截断）
+                                // Parked: the case has left the centre, so do not extend / fade as if it still sat there.
+                                .padding(.top, lyricsParked ? 0 : -lyricsGap)
+                                // 507: removed the 503 top-of-lyrics material overlay
+                                // (the dirty horizontal band under the header).
+                                // Bottom fade, under-player blur, and track-list header stay.
+                                .opacity(closing ? pageAlpha : 1)   // fade only once shrink starts (not during lid close / unpark)
+                                // 350: pre-built (hidden) → the same 0.1 s delay + 0.25 s fade-in / 0.2 s fade-out as the
+                                // insertion / removal transition below (which still applies when it is not pre-built)
+                                .opacity(lyricsMode ? 1 : 0)
+                                .animation(lyricsMode ? .easeOut(duration: Lyrics.fadeIn).delay(Lyrics.fadeInDelay)
+                                                      : .easeOut(duration: Lyrics.fadeOut), value: lyricsMode)
+                                .allowsHitTesting(lyricsMode)
+                                .transition(.asymmetric(
+                                    insertion: .opacity.animation(.easeOut(duration: Lyrics.fadeIn).delay(Lyrics.fadeInDelay)),
+                                    removal: .opacity.animation(.easeOut(duration: Lyrics.fadeOut))))
                             }
-                            // t247u：歌词区向上延伸到封面下缘（滚动区不再在封面下 60pt 处被截断）
-                            // Parked: the case has left the centre, so do not extend / fade as if it still sat there.
-                            .padding(.top, lyricsParked ? 0 : -lyricsGap)
-                            // 507: removed the 503 top-of-lyrics material overlay
-                            // (the dirty horizontal band under the header).
-                            // Bottom fade, under-player blur, and track-list header stay.
-                            .opacity(closing ? pageAlpha : 1)   // fade only once shrink starts (not during lid close / unpark)
-                            // 350: pre-built (hidden) → the same 0.1 s delay + 0.25 s fade-in / 0.2 s fade-out as the
-                            // insertion / removal transition below (which still applies when it is not pre-built)
-                            .opacity(lyricsMode ? 1 : 0)
-                            .animation(lyricsMode ? .easeOut(duration: Lyrics.fadeIn).delay(Lyrics.fadeInDelay)
-                                                  : .easeOut(duration: Lyrics.fadeOut), value: lyricsMode)
-                            .allowsHitTesting(lyricsMode)
-                            .transition(.asymmetric(
-                                insertion: .opacity.animation(.easeOut(duration: Lyrics.fadeIn).delay(Lyrics.fadeInDelay)),
-                                removal: .opacity.animation(.easeOut(duration: Lyrics.fadeOut))))
+                        }
+                        .animation(.easeOut(duration: Lyrics.fadeOut), value: lyricsMode)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).minY } action: { lyricsTopY = $0 }
+                        .padding(.top, trackTableTopInset)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).maxY } action: { listBottomY = $0 }
+                        // t251u：整个曲目表 / 歌词容器一次性淡入（不逐行），落定后比标题晚 0.06s
+                        // t286u: on open the rows stagger in themselves; the container only does the 0.15s close fade
+                        .opacity(closing && !sheet ? listIn : 1)   // fade with shrink (setCopy/listIn 0.15s); not during lid close
+                    } else {
+                        VStack(spacing: 0) {
+                            trackTable
+                                .padding(.horizontal, DS.contentInset)
+                                .padding(.top, trackTableTopInset)
+
+                            releaseCard
+                                .padding(.horizontal, DS.contentInset)
+                                .padding(.top, 22)
+                                .modifier(rowReveal(AlbumData.tracks.count + 1))
+
+                            Spacer(minLength: 8)
                         }
                     }
-                    .animation(.easeOut(duration: Lyrics.fadeOut), value: lyricsMode)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).minY } action: { lyricsTopY = $0 }
-                    .padding(.top, trackTableTopInset)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).maxY } action: { listBottomY = $0 }
-                    // t251u：整个曲目表 / 歌词容器一次性淡入（不逐行），落定后比标题晚 0.06s
-                    // t286u: on open the rows stagger in themselves; the container only does the 0.15s close fade
-                    .opacity(closing && !sheet ? listIn : 1)   // fade with shrink (setCopy/listIn 0.15s); not during lid close
-                } else {
-                    trackTable
-                        .padding(.horizontal, DS.contentInset)
-                        .padding(.top, trackTableTopInset)
-
-                    releaseCard
-                        .padding(.horizontal, DS.contentInset)
-                        .padding(.top, 22)
-                        .modifier(rowReveal(AlbumData.tracks.count + 1))
-
-                    Spacer(minLength: 8)
+                })   // t1964u: end erased track/lyrics block
                 }
 
-                waveform
+                // Reclaim the inset mirrored for the centered player. The track
+                // column still begins at the window midpoint.
+                .padding(.leading, splitDetail ? pageWidth / 2 - coverColumnWidth : 0)
+
+                AnyView(waveform
                     // t219u：时间条顶边（布局位置；滑入动画的 offset 在后面，不影响这里测得的值）
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TrackInset.space)).minY } action: { barTopY = $0 }
                     // 与首页 mini player 同宽（与系统 Tab bar 胶囊对齐）
                     .padding(.horizontal, DS.tabBarSideInset)
-                    .padding(.bottom, 10)
+                    .frame(maxWidth: bars.width)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, barPadding)
                     // 底部渐变高斯模糊：从播放条顶部往上 24pt 处的全透明，渐变到屏幕底边最强；
                     // 与首页 mini player 下的系统 scroll-edge 模糊效果对应。
                     // t166u：底部渐变高斯模糊改为独立的更高一层（见 bottomFade），只淡入淡出、不随播放条位移
                     .background(alignment: .bottom) {
                         bottomFade
+                            // Sheets have explicit side insets. Zoom entries also have a system safe area.
+                            .padding(.leading, -sheetSides.leading - bars.insets.leading)
+                            .padding(.trailing, -sheetSides.trailing - bars.insets.trailing)
+                            .ignoresSafeArea(.container, edges: .horizontal)
                             .offset(y: -waveformVerticalOffset)
                     }
                     // t157u：封面放大结束（landed）后，播放条从屏幕底边外向上滑入 + 淡入（spring 0.4s，bounce 0）；
@@ -718,15 +711,49 @@ struct AlbumDetailView: View {
                     .allowsHitTesting(!swipeBusy)
                     // Entrance and lyric scrolling pause while the whole page follows a dismiss gesture.
                     .offset(y: waveformVerticalOffset)
+                )   // t1964u: type-erased to keep the detail layout type shallow
             }
-            .padding(.top, topInset)   // t1122u (337)
-            .padding(.bottom, bottomInset)   // 339 (t1143u): sheet only (0 otherwise)
+            .padding(.top, columnTop)
+            .padding(.bottom, bars.usesDisplayBottom ? 0 : bottomInset)
+            .padding(bars.insets)
+            .padding(sheetSides)   // Keep controls inside the system rail, the backdrop edge-to-edge.
             // 339 (user t1143u): mini-bar sheet — the backdrop is the content column's own background, so backdrop and
             // content are one moving layer (inside the slide SwiftUI re-derives the column's top inset from the on-screen
             // position in the last 62pt, which moved the content but not a separate page-level backdrop → a time / position
             // offset between them). 12pt continuous top corners (t1144u) clip the two together. Other entries: unchanged.
-            .background { if sheet { backdropLayers } }
-            .clipShape(SheetTopClip(radius: sheet ? 12 : 0))
+            .background(alignment: .topLeading) {
+                if sheet {
+                    backdropLayers
+                        .frame(width: innerBackdropSide, height: innerBackdropSide)
+                        .allowsHitTesting(false)
+                }
+            }
+            // Clipping the inner backdrop to the old window exposes the home
+            // covers at both corners and across the rotating edge.
+            .clipShape(SheetTopClip(radius: sheet && innerBackdropSide == nil ? 12 : 0))
+            // Zoom entries still respect the side safe area. The rail lives
+            // outside the content clip, but moves with the same dismiss gesture.
+            .overlay {
+                if (splitDetail || duoOuterDetail) && chromeLive {
+                    sideCollapseButton
+                        .opacity(headerOpacity)
+                        .ignoresSafeArea(.container, edges: .horizontal)
+                    // t2034u: the bottom side rail belongs to the split (inner) layout only; on the Duo outer
+                    // screen the actions stay in the row under the case, so don't repeat 收藏 / 更多 at the bottom.
+                    if splitDetail, collection != nil {
+                        albumActions
+                            .modifier(SideToolPlacement(edge: .trailing))
+                            .opacity(jumpFade)
+                    }
+                }
+            }
+            // Switching columns also moves the actions between two hosts.
+            // Do not dissolve the old controls over the new ones during rotation.
+            .transaction(value: splitDetail) { transaction in
+                guard bars.width != nil else { return }
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
             // t1122u (337): inside the sheet offset SwiftUI still hands the column a partial geometric top inset while the
             // sheet's top is within the island band (0…62pt) → ignore it here too; the fixed topInset above is the inset
             .ignoresSafeArea(.container, edges: sheet ? [] : .top)   // 339: the sheet also ignores the bottom (fixed bottomInset)
@@ -751,8 +778,6 @@ struct AlbumDetailView: View {
                 // corner with no upward move. Leaving lyrics still unparks only in LibraryView.
             }
             .coordinateSpace(.named(TrackInset.space))
-            // t621u: the drag only slides the content column horizontally; the backdrop / material stay full-screen
-            .offset(x: edgeX * 0.3)
             // t291: drag-down close
             // All dismiss motion belongs to the stable parent layer. In particular,
             // an overlay lyric pull must not need a sheet/layout switch to avoid a second offset.
@@ -766,11 +791,20 @@ struct AlbumDetailView: View {
         // Inside the sheet's offset SwiftUI recomputed a partial inset every frame while the sheet's top crossed the
         // island band (last 62pt) → a full page layout per frame right at the end of the slide.
         .ignoresSafeArea(.container, edges: sheet ? [] : .top)
+        .ignoresSafeArea(.container, edges: bars.usesDisplayBottom && !sheet ? .bottom : [])
+    }
+
+    private var interactivePage: some View {
+        albumPage
         // Horizontal paging remains available around the detail page, while song rows reserve
         // their drag path for scrolling and reliable tap-to-play.
         .simultaneousGesture(albumSwipe, including: landed && !closing && !lyricsMode && !lyricsClosePending ? .all : .subviews)
         .onPreferenceChange(WaveformScrubFrameKey.self) { waveformHitFrame = $0 }
         .onPreferenceChange(TrackListSwipeFrameKey.self) { trackListHitFrame = $0 }
+        .overlay {
+            AlbumGestureHint(step: currentHint, scope: hintScope, parkedLeft: duoOuterDetail)
+                .collectionFeedback(music.actionFeedback, visible: isPresented && !closing)
+        }
         .overlay {
             HideAlbumAlertScrim(active: hideCandidate != nil)
         }
@@ -787,7 +821,7 @@ struct AlbumDetailView: View {
             Text(L("隐藏后，此专辑将不再出现在首页。"))
         }
         .onChange(of: songs, initial: true) { _, tracks in
-            trackRows.prepare(tracks ?? [], pageID: collection?.id ?? "none")
+            trackRows.prepare(tracks ?? [], pageID: collection?.id ?? "none", versionTitle: versionTitle)
         }
         .onAppear {
             startReveal(delay: openRevealDelay)
@@ -797,17 +831,21 @@ struct AlbumDetailView: View {
                 withTransaction(t) { barIn = 1 }
             }
         }
-        .onChange(of: motionStart) { _, _ in startReveal(delay: openRevealDelay) }
         .onChange(of: motionStart) { _, _ in
+            startReveal(delay: openRevealDelay)
             guard miniArtwork != nil else { return }
-            spinBase = 0
-            spinFrom = nil
-            onSpinAngle(0)
+            discSpin = DetailDiscSpin()
+            discSpin.setPlaying(discSpinning, naturalEnd: false, at: Date())
         }
-        .onAppear { if discSpinning { spinFrom = Date() } }
-        .onChange(of: discSpinning) { _, on in
-            if on { spinFrom = Date() }
-            else { spinBase = spinAngle(at: Date()); spinFrom = nil }
+        .onChange(of: discSpinning, initial: true) { _, playing in
+            let naturalEnd = music.playbackEndedNaturally && !music.isPlaying && !closing && isPresented && !reduceMotion
+            discSpin.setPlaying(playing, naturalEnd: naturalEnd, at: Date())
+        }
+        .task(id: discSpin.coastEnd) {
+            guard let end = discSpin.coastEnd else { return }
+            do { try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow))) }
+            catch { return }
+            discSpin.finishCoast(at: end)
         }
         .onChange(of: landed) { _, now in
             if !now { settled = false; landToken &+= 1 }
@@ -818,9 +856,8 @@ struct AlbumDetailView: View {
                     setCopy(sheet ? 1 : 0, animated: false)   // 338: the sheet's copy is there from frame 1
                     var ft = Transaction(); ft.disablesAnimations = true
                     withTransaction(ft) { followAlpha = 1 }   // t645u: chromeIn is 0 here, so nothing shows until landed
-                    // t358u: a hint swing stopped mid-way (close / tap) must not carry its ±swing offset into this open
+                    // An interrupted drag must not offset the next album.
                     if !swipeBusy && swipeX != 0 {
-                        hintLog("open: reset leftover swipeX \(swipeX)")
                         var t = Transaction(); t.disablesAnimations = true
                         withTransaction(t) { swipeX = 0 }
                     }
@@ -837,43 +874,52 @@ struct AlbumDetailView: View {
                 setCopy(1, animated: !reduceMotion)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                if landToken == token, landed, !closing { settled = true }
+                // Avoid starting CoreMotion and video decoders during the lid
+                // ramp. The playback clock and controls remain independent.
+                guard landToken == token, landed, !closing else { return }
+                if lid != nil, FrameRamp.join(.lid, target: 1, { _ in
+                    FrameRamp.nextFrame {
+                        if landToken == token, landed, !closing { settled = true }
+                    }
+                }) { return }
+                settled = true
             }
         }
-        // t251u：关闭 → 标题 / 曲目表 0.15s 快速淡出，封面飞回期间不可见
-        // 303: album changed under a presented page (swipe / auto-next / next on the last track) — check the rows from the
-        // live view itself (the jump's completion closures can outlive a rebuilt page) and re-arm the reveal if needed
-        .onChange(of: isPresented && landed && !closing, initial: true) { _, active in
-            hintStage = active
-            if !active { cancelHints() }
+    }
+
+    var body: some View {
+        interactivePage
+        .onChange(of: hintScope, initial: true) { _, scope in
+            hintSession = DetailHintSession(scope: scope)
         }
-        .onChange(of: lyricsSideUp, initial: true) { _, value in hintLyricsUp = value }
-        .onChange(of: flipBusy, initial: true) { _, value in hintFlipInFlight = value }
-        .onChange(of: lidOpenSettled && (lid?.value ?? pull) > 0.99, initial: true) { _, value in
-            hintDiscOpen = value
+        .onChange(of: swipeBusy) { _, busy in
+            if !busy, hintScope != nil { hintSession.settled(on: collection?.id) }
         }
-        .onChange(of: hintReadinessKey, initial: true) { _, key in
-            cancelHints()
-            if key != nil {
-                hintStage = true
-                firstOpenHints()
+        .onChange(of: lidOpenSettled) { _, opened in
+            if opened, hintScope != nil { hintSession.arrived(.openCase, album: collection?.id) }
+        }
+        .onChange(of: !flipBusy && !lyricsClosePending && !closeIntent && lyricsMode == lyricsParked) { _, settled in
+            if settled, hintScope != nil {
+                hintSession.arrived(lyricsMode ? .lyrics : .tracks, album: collection?.id)
             }
         }
         .onDisappear {
+            if let pendingRowRequest { music.cancelPlaybackWait(for: pendingRowRequest.playbackRequest) }
             pendingRowRequest = nil
+            acceptedRow = nil
             coverPlaybackFeedback = PlaybackButtonFeedback()
             invalidateRowRelease()
-            hintStage = false
-            cancelHints()
         }
         .onChange(of: collection?.id) { _, _ in
-            trackRows.prepare(songs ?? [], pageID: collection?.id ?? "none")
+            trackRows.prepare(songs ?? [], pageID: collection?.id ?? "none", versionTitle: versionTitle)
             invalidateRowRelease()
             hideCandidate = nil
             // The checkmark confirms the previous album's follow action; the next album starts clean.
             justFollowed = false
             scrollEnd = DetailScrollEnd()
+            if let pendingRowRequest { music.cancelPlaybackWait(for: pendingRowRequest.playbackRequest) }
             pendingRowRequest = nil
+            acceptedRow = nil
             coverPlaybackFeedback = PlaybackButtonFeedback()
             ensureRowsVisible("album changed")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { ensureRowsVisible("album changed +0.8s") }
@@ -888,7 +934,7 @@ struct AlbumDetailView: View {
         .onChange(of: closing) { _, now in
             if now { invalidateRowRelease() }
             ZoomLog.log("CHROME close \(now ? "start" : "end") presented=\(isPresented) landed=\(landed) closing=\(now) chromeIn=\(String(format: "%.2f", chromeIn)) titleIn=\(String(format: "%.2f", titleIn))")
-            if now { if !sheet { setCopy(0, animated: true) }; hintStage = false; cancelHints() }   // t354u; 338
+            if now && !sheet { setCopy(0, animated: true) }
             if now && !sheet { withAnimation(.easeOut(duration: 0.15)) { followAlpha = 0 } }   // t645u; 338: the sheet keeps it
             if !now && (pullDownY != 0 || dismissBarOffset != nil) {
                 var t = Transaction(); t.disablesAnimations = true
@@ -917,7 +963,7 @@ struct AlbumDetailView: View {
             }
         }
         // t169u：详情页打开 / 横滑换专辑 → 预取本专辑歌词（正在播放 / 第一首优先，其余随后）
-        .task(id: "\(isPresented)-" + (songs ?? []).map(\.id.rawValue).joined(separator: ",")) {
+        .task(id: LyricsPrefetchID(presented: isPresented, songs: songs ?? [])) {
             guard isPresented, let songs, !songs.isEmpty else { return }
             // t287u: the lyrics song, then the tracks after it (next up first), then the ones before it
             let i = lyricsSong.flatMap { s in songs.firstIndex(where: { $0.id == s.id }) } ?? 0
@@ -958,16 +1004,10 @@ struct AlbumDetailView: View {
     /// Playback / lyrics use the playhead's chosen artwork hue, normalized to
     /// one perceptual lightness across albums.
     private func loadTheme() async {
-        Lyrics.dimOpacityLive = Lyrics.dimOpacity
-        Lyrics.unsungOpacityLive = Lyrics.unsungOpacity
-        Lyrics.manualOpacityLive = Lyrics.manualOpacity
         let next = await liftedCoverTheme()
         guard !Task.isCancelled else { return }
         if theme != next { theme = next }
     }
-
-    /// Dark blurred cover after the existing veil is around this relative luminance.
-    private static let coverTextPage: CGFloat = 0.18
 
     private func liftedCoverTheme() async -> DetailTheme {
         // A fixed RGB white mix leaves yellows much brighter than blues.
@@ -1013,17 +1053,8 @@ struct AlbumDetailView: View {
 
     // MARK: - t154u 逐行出现
 
-    /// 打开：在封面飞行进度 ≈ 85% 时开始。Fluid 是 bounce 0 的临界阻尼弹簧
-    /// x(t) = 1 − (1 + ωt)e^(−ωt)，ω = 2π / d；x = 0.85 ⇔ ωt ≈ 3.37 ⇔ t ≈ 0.536·d。
-    /// 343: the Fluid open is the eased frame-driven flight (Motion.zoomEase over zoomOpenDuration, 342) — 85 % is reached
-    /// at Motion.zoomOpenRevealAt (≈ 0.196 s; the old spring formula gave 0.225 s)
-    private var openRevealDelay: Double {
-        switch Motion.zoomCurve {
-        case .fluid: return Motion.zoomOpenRevealAt
-        case .ref: return 0.85 * Motion.refOpen
-        default: return 0.85 * 0.4
-        }
-    }
+    /// Start the track rows when the cover reaches 85% of its opening path.
+    private var openRevealDelay: Double { Motion.zoomOpenRevealAt }
 
     private func startReveal(delay: Double) {
         var t = Transaction(); t.disablesAnimations = true
@@ -1091,57 +1122,12 @@ struct AlbumDetailView: View {
         max(0, min(1, (pageAlpha - delay) / (1 - delay)))   // 338: 1 for the sheet
     }
 
-    /// 角速度积分（度）。smoothstep(u)=3u²-2u³，其积分 S(u)=u³-0.5u⁴，S(1)=0.5。
-    /// 缓入段 ∫peak·smoothstep = peak·ramp·S(u)；匀速段 peak·Δt；
-    /// 缓出段 ∫peak·(1-smoothstep) = peak·ramp·(u - S(u))。
-    private func spinDegrees(_ t: TimeInterval) -> Double {
-        let start = 1.2, ramp = 0.17, peak = Motion.spinPeak
-        let end = keepsSpinning ? Double.infinity : 3.067
-        guard t > start else { return 0 }
-        let S = { (u: Double) -> Double in u * u * u - 0.5 * u * u * u * u }
-
-        var acc = 0.0
-        let a = min(max(t - start, 0), ramp)
-        acc += peak * ramp * S(a / ramp)                       // 缓入
-
-        if t > start + ramp {
-            let b = min(t, end - ramp) - (start + ramp)
-            if b > 0 { acc += peak * b }                       // 匀速
-        }
-        if t > end - ramp {
-            let u = min(max(t - (end - ramp), 0), ramp) / ramp
-            acc += peak * ramp * (u - S(u))                    // 缓出
-        }
-        return acc                                             // 到 end 后停在最终角度
-    }
-
     // MARK: - t599u 左缘滑动收起
 
     static let edgeZone: CGFloat = 28
-    /// only starts within edgeZone of the left screen edge and horizontally dominant (else lyrics / tracklist scroll)
-    private var edgeDismiss: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { v in
-                guard landed, !closing, !swipeBusy else { return }
-                if edgeAxis == nil {
-                    edgeAxis = v.startLocation.x <= Self.edgeZone && v.translation.width > abs(v.translation.height) * 1.2
-                }
-                guard edgeAxis == true else { return }
-                edgeX = max(0, v.translation.width)
-            }
-            .onEnded { v in
-                defer { edgeAxis = nil }
-                guard edgeAxis == true else { return }
-                let w = pageWidth > 0 ? pageWidth : 402
-                if !closing && (v.translation.width > w * 0.35 || v.predictedEndTranslation.width > w * 0.8) {
-                    onClose()   // the existing close (curves unchanged)
-                }
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { edgeX = 0 }
-            }
-    }
     /// t598u: album whose artist the follow button toggles (albums only, authorised)
     private var followTarget: MusicCollection? {
-        guard music.authorized, let c = collection, case .album = c else { return nil }
+        guard music.authorized, let c = actionCollection, case .album = c else { return nil }
         return c
     }
 
@@ -1151,9 +1137,7 @@ struct AlbumDetailView: View {
     /// 松手位移 > 70pt 或预测位移 > 160pt 即翻页；首尾专辑橡皮筋阻尼。
     private func beginDismissDrag(_ dy: CGFloat) {
         let offset = waveformVerticalOffset
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        withoutAnimation {
             if dismissBarOffset == nil { dismissBarOffset = offset }
             pullDownY = max(0, dy)
             onDismissDrag(pullDownY)
@@ -1163,9 +1147,7 @@ struct AlbumDetailView: View {
     private func cancelDismissDrag() {
         withAnimation(Motion.poolOpen) { pullDownY = 0 }
         onDismissCancel {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { self.dismissBarOffset = nil }
+            withoutAnimation { self.dismissBarOffset = nil }
         }
     }
 
@@ -1206,7 +1188,7 @@ struct AlbumDetailView: View {
                     // Tiny sideways jitter stays undecided until direction is clear.
                 }
                 if coverAxisV == true {
-                    if !pullingDown { pullingDown = true; userInteracted(dragging: true); ZoomLog.log("PULLDOWN begin") }
+                    if !pullingDown { pullingDown = true; ZoomLog.log("PULLDOWN begin") }
                     beginDismissDrag(dy)
                     return
                 }
@@ -1236,7 +1218,7 @@ struct AlbumDetailView: View {
                 guard !swipeBusy, !pullingDown else { return }
                 guard v.startLocation.x > Self.edgeZone else { return }   // t599u: left edge = dismiss
                 // The page-wide album swipe is simultaneous (.all), so it would otherwise run next to
-                // WaveformBar's scrub / playhead-handle drags and treat a seek as a pager swipe.
+                // WaveformBar's scrub gesture and treat a seek as a pager swipe.
                 // Only the capsule is excluded; cover and the rest of the page still page albums.
                 // A slightly expanded frame covers the capsule's 1.035 scale while scrubbing.
                 if waveformHitFrame.insetBy(dx: -8, dy: -8).contains(v.startLocation) { return }
@@ -1247,7 +1229,7 @@ struct AlbumDetailView: View {
                 if swipeAxisH == nil {
                     swipeAxisH = abs(dx) > abs(dy)
                     // t185u：以识别那一刻的位移为零点，封套 + 唱片从 0 开始跟手，不会跳 10pt
-                    if swipeAxisH == true { swipeBase = dx; onSwipeBegan(); userInteracted(dragging: true); dragPeek = true }   // t343u / t350u / t368u
+                    if swipeAxisH == true { swipeBase = dx; onSwipeBegan(); dragPeek = true }   // t343u / t350u / t368u
                 }
                 guard swipeAxisH == true else { return }
                 let x = dx - swipeBase
@@ -1262,6 +1244,7 @@ struct AlbumDetailView: View {
                 let dir = dx < 0 ? 1 : -1
                 let flick = abs(v.predictedEndTranslation.width) > 160
                 if canPage(dir) && (abs(dx) > 70 || flick) {
+                    hintSession.swipeOrigin = collection?.id
                     commitSwipe(dir: dir)
                 } else {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.82), completionCriteria: .logicallyComplete) {
@@ -1279,7 +1262,7 @@ struct AlbumDetailView: View {
     /// 旧封套顺手势方向滑出 → 换专辑 → 新封套从另一侧滑入落定 → 轻触觉 → 0.15s 后唱片抽出
     private func commitSwipe(dir: Int) {
         swipeBusy = true
-        guard neighbour(dir) != nil else { legacyCommitSwipe(dir: dir); return }
+        guard neighbour(dir) != nil else { slideAlbum(dir: dir); return }
         // t368u: paging — the pager (current + neighbour at ±w) springs on until the neighbour sits exactly at centre,
         // then the page swaps with swipeX = 0 in one no-animation transaction (the neighbour already rendered the reset
         // state the new page starts in → no pop, never two covers on one spot). Spring = the old in-slide's 0.38 / 0.86.
@@ -1289,7 +1272,7 @@ struct AlbumDetailView: View {
             incomingPeekDirection = dir
             incomingPeekScale = Self.pagerArrivalStartScale
         }
-        let w = pageWidth > 0 ? pageWidth : UIScreen.main.bounds.width
+        let w = coverColumnWidth > 0 ? coverColumnWidth : UIScreen.main.bounds.width
         withAnimation(.spring(response: 0.38, dampingFraction: 0.86), completionCriteria: .logicallyComplete) {
             swipeX = -CGFloat(dir) * w
         } completion: {
@@ -1324,17 +1307,18 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// pre-t368u commit (out → swap → in); used only when no neighbour is rendered
-    private func legacyCommitSwipe(dir: Int) {
-        let out = -CGFloat(dir) * (pageWidth + 40)
+    /// Use the same out/swap/in animation when no neighbour is mounted or the target is explicit.
+    private func slideAlbum(dir: Int, target: MusicCollection? = nil) {
+        let out = -CGFloat(dir) * (coverColumnWidth + 40)
         withAnimation(.easeIn(duration: 0.16), completionCriteria: .logicallyComplete) {
             swipeX = out
         } completion: {
+            // t328u: new album's rows start hidden; they rise once the swipe settles
             do { var h = Transaction(); h.disablesAnimations = true; withTransaction(h) {
                 invalidateRowRelease()
                 rowsHold = true; rowsSlide = true; rowsLive = false; rowSlideDir = 1
             } }
-            onPage(dir)
+            if let target { onJump(target) } else { onPage(dir) }
             startReveal(delay: 0.08)
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) {
@@ -1349,65 +1333,245 @@ struct AlbumDetailView: View {
                 } completion: {
                     swipeBusy = false
                     swipeSettle += 1
-                    rowsHold = false; goLiveIfReady()
+                    rowsHold = false; goLiveIfReady()   // t328u: replay TrackRowRise on the settled album
                     onSwipeSettled()
+                    guard target != nil else { return }
+                    // 300: programmatic page change (auto-next / skip into the next album) — make sure the new album's rows
+                    // come in even if its tracks arrive late or a reveal flag was left off
+                    ensureRowsVisible("jump settle")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ensureRowsVisible("jump +0.6s") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ensureRowsVisible("jump +1.5s") }
                 }
             }
         }
     }
 
-    /// t347u: cover tap → hide the play button at once, run the existing toggle, bring it back after merge + flip
+    /// t347u: the case remains the tap target on both sides.
     private func coverTapped(user: Bool) {
-        if user { userInteracted() }
+        if user, !lyricsMode || lyricsParked {
+            hintSession.tapped(album: collection?.id, lyrics: lyricsMode,
+                               closed: crateCase && (lid?.value ?? pull) < 0.01)
+        }
         // 325: never open / flip a case that is parked off-centre (any leftover pager offset glides back first)
         if !swipeBusy && swipeX != 0 {
             withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { swipeX = 0 }
             dragPeek = false
         }
-        // 322: the cover buttons no longer hide during the tap (lyricsMode alone hides them)
-        flipToken += 1
-        let token = flipToken
         onToggleArtwork()
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(reduceMotion ? 0 : Lyrics.retractToLyrics + 0.05 + Lyrics.flip))   // 294
-            guard token == flipToken else { return }
-            playHiddenForFlip = false
+    }
+
+    @ViewBuilder
+    private func albumActionIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        if splitDetail {
+            GlassCircleButton(systemImage: symbol, accessibilityText: label, ink: chromeIconInk,
+                              replaceSymbol: true, action: action)
+        } else {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: DS.barButtonGlyph - 2, weight: .medium))
+                    .imageScale(.large)
+                    .foregroundStyle(chromeIconInk)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: DS.barButtonSize, height: DS.barButtonSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
         }
     }
 
-    /// A real gesture owns the page immediately; an unfinished guide can retry on a later open.
-    private func userInteracted(dragging: Bool = false) {
-        hintLog("cancelled by user interaction (\(hintScope.rawValue))")
-        cancelHints()
-        // t358u: a tap (lyrics / play / cover) during the swing → glide back to centre; a drag owns swipeX itself
-        if !dragging { recentreAfterHint("user interaction") }
-    }
-
-    private func cancelHints() {
-        hintToken &+= 1
-        hintTask?.cancel()
-        hintTask = nil
-        hintRunning = false
-        hintPeek = false
-        if lyricsPress || coverPress {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                lyricsPress = false
-                coverPress = false
+    /// A single set of actions for both the stacked and two-column layouts.
+    private var albumActions: some View {
+        let layout = splitDetail ? AnyLayout(VStackLayout(spacing: DS.sideToolGap)) : AnyLayout(HStackLayout(spacing: 0))
+        // The waveform owns lyrics playback. Leave the other three buttons in
+        // their existing slots beside the lyrics, outside the scrolling column.
+        let showActions = splitDetail || !lyricsMode
+        let actionOpacity = !showActions || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha))
+        let actionsEnabled = showActions && !closing && !swipeBusy && coverControlsReady
+        return layout {
+            if chromeLive, collection != nil {
+                let thisPlaying = music.isPlaying && pendingTrackID == nil && albumIsPlaying
+                let canPlay = songs?.contains { $0.playParameters != nil } == true
+                DetailPlaybackGlassButton(feedback: $coverPlaybackFeedback,
+                                          isPlaying: thisPlaying, ink: theme.ink, iconOnly: splitDetail,
+                                          rowRequestPending: pendingRowRequest != nil,
+                                          autoplayPending: autoplayPending) {
+                    requestCoverPlayback()
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: coverPlayTick)
+                .opacity(lyricsMode || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)) * (canPlay || autoplayPending ? 1 : 0.4))
+                .animation(.easeOut(duration: 0.15), value: closing)   // 321
+                .allowsHitTesting((canPlay || autoplayPending) && !closing && !swipeBusy && !lyricsMode && coverControlsReady)
+                .accessibilityHidden(lyricsMode)
+            }
+            if !splitDetail { Spacer(minLength: 0) }
+            if chromeLive, let fc = followTarget {
+                let following = music.isFollowing(fc)
+                // The compact row briefly confirms a follow. The side rail
+                // keeps the checkmark and offers the menu's unfollow action.
+                let shown = !following || justFollowed || splitDetail
+                let label = splitDetail && following ? L("取消关注")
+                    : String(format: following ? L("已关注 %@") : L("关注 %@"), fc.artist)
+                albumActionIcon(following ? "checkmark" : "plus", label: label) {
+                    guard !followBusy, !following || splitDetail else { return }
+                    followBusy = true
+                    followTick += 1
+                    justFollowed = !following
+                    Task {
+                        if following {
+                            await music.toggleFollow(fc, forceVisibleUpdate: true)
+                        } else {
+                            await music.toggleFollow(fc)
+                        }
+                        followBusy = false
+                        guard !following else { return }
+                        try? await Task.sleep(for: .seconds(0.9))
+                        withAnimation(.easeOut(duration: 0.25)) { justFollowed = false }
+                    }
+                }
+                .accessibilityAddTraits(following ? .isSelected : [])
+                .sensoryFeedback(.impact(weight: .light), trigger: followTick)
+                .opacity(shown ? actionOpacity : 0)
+                // 341 (user): album switch (swipe / jump) — 关注 fades out as the switch commits and back in once
+                // it settles (the artist may change), instead of snapping; swipe curves untouched
+                .opacity(swipeBusy ? 0 : 1)
+                .animation(.easeOut(duration: swipeBusy ? 0.12 : 0.2), value: swipeBusy)
+                // 328: 关注 leftmost of 关注/收藏/更多; hidden (followed) → its slot collapses to 0, no gap
+                .frame(width: shown ? (splitDetail ? DS.sideToolSize : DS.barButtonSize) : 0, alignment: .trailing)
+                .clipped()
+                .animation(.easeOut(duration: 0.15), value: closing)   // 321
+                .animation(.easeOut(duration: 0.25), value: shown)
+                .allowsHitTesting(shown && actionsEnabled)
+                .accessibilityHidden(!shown || !showActions)
+            } else if chromeLive && splitDetail {
+                // No artist target on playlists or before Apple Music authorization.
+                GlassCircleButton(systemImage: "plus", accessibilityText: L("关注歌手"),
+                                  ink: chromeIconInk, dimsContentWithOpacity: true) {}
+                    .disabled(true)
+                    .opacity(actionOpacity)
+                    .accessibilityHidden(!showActions)
+            }
+            if chromeLive, let collection = actionCollection {
+                let liked = music.isLoved(collection)
+                albumActionIcon(liked ? "star.fill" : "star", label: liked ? L("取消收藏") : L("收藏")) {
+                    Task { await music.toggleLove(collection) }
+                }
+                .sensoryFeedback(.impact(weight: .light), trigger: liked)
+                .opacity(actionOpacity)
+                .animation(.easeOut(duration: 0.15), value: closing)
+                .allowsHitTesting(actionsEnabled)
+                .accessibilityHidden(!showActions)
+            }
+            // 327 (user): 更多 moved from the top bar into this row, outermost — 328 order: 关注, 收藏, 更多
+            if chromeLive, let collection {
+                Group {
+                    if splitDetail {
+                        GlassCircleMenu(systemImage: "ellipsis", accessibilityText: L("更多"),
+                                        ink: chromeIconInk) { detailMenu(collection) }
+                    } else {
+                        Menu { detailMenu(collection) } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: DS.barButtonGlyph - 2, weight: .medium))
+                                .imageScale(.large)
+                                .foregroundStyle(chromeIconInk)   // 328: 80% shared with collapse
+                                .frame(width: DS.barButtonSize, height: DS.barButtonSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, -MoreGlyph.sideInset)
+                        .accessibilityLabel(L("更多"))
+                    }
+                }
+                .opacity(actionOpacity)
+                .animation(.easeOut(duration: 0.15), value: closing)
+                .allowsHitTesting(actionsEnabled)
+                .accessibilityHidden(!showActions)
             }
         }
+        // Keep the same controls mounted across the flip so their frames stay fixed.
+        .animation(.easeOut(duration: lyricsMode ? 0.15 : 0.2), value: lyricsMode)
     }
 
-    @ViewBuilder private var hintPeeks: some View {
-        let w = pageWidth > 0 ? pageWidth : UIScreen.main.bounds.width
-        if hintPeek || dragPeek {
+    private var artworkPageWidth: CGFloat {
+        // Changing the column center should not enlarge the open case.
+        let width = splitDetail ? pageWidth / 2 : coverColumnWidth
+        return crateCase ? bars.casePageWidth(width) : width
+    }
+
+    private var detailCaseScale: CGFloat {
+        guard splitDetail, crateCase else { return crateCase ? bars.detailCaseScale : 1 }
+        // The projector already removes both margins. Keep them clear after scaling
+        // the case and its neighbours together, even in a narrower split window.
+        let inset = 2 * DS.contentInset
+        return min(DS.duoLandscapeDetailCaseScale, (coverColumnWidth - inset) / (artworkPageWidth - inset))
+    }
+
+    /// t2010u: Duo outer screen (side tools, not the unfolded display).
+    private var duoOuterDetail: Bool { crateCase && bars.sideTools && bars.width == nil && !splitDetail }
+
+    private var artworkTopInset: CGFloat {
+        if duoOuterDetail {
+            // Match the phone gap between the title and the closed case: the 0.81 case leaves more
+            // empty slot above it, so remove that difference from the phone's 20 pt inset.
+            // t2013u: the case shrinks around the slot centre, so its top edge moves down by
+            // half the case height × (1 − scale), not by the empty slot margin × (1 − scale).
+            return 20 - (1 - detailCaseScale) * JewelCase.detailCaseRect.height / 2
+        }
+        guard crateCase, bars.portraitTools else { return 20 }
+        // The unscaled slot already contains half the difference above the case.
+        return DS.duoPortraitCaseTopGap - (DS.sleeve - DS.duoPortraitClosedCaseSize.height) / 2
+    }
+
+    private var caseRenderScale: CGSize {
+        guard crateCase, bars.portraitTools else {
+            let scale = detailCaseScale
+            return CGSize(width: scale, height: scale)
+        }
+        let fitted = JewelCaseOpen<EmptyView, EmptyView>.openPlacement(pageWidth: artworkPageWidth).size
+        let target = DS.duoPortraitOpenCaseSize
+        return CGSize(width: min(1, target.width / fitted.width),
+                      height: min(1, target.height / fitted.height))
+    }
+
+    private var closedCaseAdjustment: CGSize {
+        guard crateCase, splitDetail || bars.portraitTools else { return CGSize(width: 1, height: 1) }
+        let base = JewelCase.detailCaseRect.size
+        let target = splitDetail ? DS.duoLandscapeClosedCaseSize : DS.duoPortraitClosedCaseSize
+        let scale = caseRenderScale
+        // t1988u: the unfolded portrait closed case matches the phone detail case, so it may scale up as well as down.
+        let capW: CGFloat = (!splitDetail && bars.portraitTools) ? .greatestFiniteMagnitude : 1
+        let capH: CGFloat = (!splitDetail && bars.portraitTools) ? .greatestFiniteMagnitude : 1
+        return CGSize(width: min(capW, target.width / (base.width * scale.width)),
+                      height: min(capH, target.height / (base.height * scale.height)))
+    }
+
+    private var caseControlsY: CGFloat {
+        guard crateCase else { return 0 }
+        let center = DS.sleeve / 2
+        let bottom = JewelCaseOpen<EmptyView, EmptyView>.lowestY(pageWidth: artworkPageWidth)
+        if duoOuterDetail {
+            // t2010u: the phone gap under the closed case is lowestY + 32 - closedBottom (lowestY is the
+            // closed bottom on phone widths). Keep the same distance under the visible closed-case bottom.
+            let closedBottom = center + JewelCase.detailCaseRect.height / 2
+            // lowestY above is computed for this outer screen's width, where the open case can reach
+            // below the closed bottom. The phone gap is 32 pt under the closed bottom, so use 32.
+            return center + (closedBottom - center) * caseRenderScale.height + 32
+        }
+        return center + (bottom - center) * caseRenderScale.height + 32
+    }
+
+    @ViewBuilder private var pagerPeeks: some View {
+        let w = coverColumnWidth > 0 ? coverColumnWidth : UIScreen.main.bounds.width
+        if dragPeek {
             ZStack {
                 ForEach([-1, 1], id: \.self) { dir in
                     if let n = neighbour(dir) {
-                        // Teaching and manual paging share the current jewel-case CD renderer and disc state.
                         SleeveArtwork(coverName: n.coverName, artwork: n.artwork, official: n.official,
                                       pull: n.discPulled ? 1 : 0, flip: 0,
-                                      spin: .degrees(spinAngle(at: Date())), pageWidth: pageWidth)
+                                      spin: .degrees(discClock.angle(Date())), pageWidth: artworkPageWidth,
+                                      backInlaySeed: n.collectionID ?? n.coverName)
                         .frame(width: DS.sleeve, height: DS.sleeve)
+                        .scaleEffect(caseRenderScale)
                         .scaleEffect(dir == incomingPeekDirection ? incomingPeekScale : 1)
                         // 324: no per-page button copies (the one fixed pair stays on the left)
                         .offset(x: CGFloat(dir) * w)
@@ -1420,130 +1584,12 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// t358u: the hint swing leaves swipeX at ±swing when it is stopped between steps; bring the pager back to 0
-    /// with the hint's own centre spring (no-op if a real swipe is running or the pager is already centred).
-    private func recentreAfterHint(_ why: String) {
-        guard !swipeBusy, swipeX != 0, abs(swipeX) <= (pageWidth > 0 ? pageWidth : 402) * SwipeHint.swing + 1 else { return }
-        hintLog("recentre from swipeX \(swipeX) (\(why))")
-        withAnimation(.spring(response: SwipeHint.spring, dampingFraction: 0.9)) { swipeX = 0 }
-    }
-
-
-    /// t369u: native-like press: spring 0.3 / 0.6 down, held `down` s, same spring back, then `gap` s.
-    /// false = interrupted (the press is undone; the caller stops as before).
-    private func simulatedPress(_ set: (Bool) -> Void, down: Double, gap: Double, live: () -> Bool) async -> Bool {
-        guard live(), !Task.isCancelled else { return false }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { set(true) }
-        do { try await Task.sleep(for: .seconds(down)) }
-        catch { set(false); return false }
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { set(false) }
-        guard live() else { return false }
-        do { try await Task.sleep(for: .seconds(gap)) }
-        catch { return false }
-        return live() && !Task.isCancelled
-    }
-
-    private func waitForHintState(_ step: String, live: () -> Bool, ready: () -> Bool) async -> Bool {
-        for _ in 0..<80 {
-            guard live(), !Task.isCancelled else { return false }
-            if ready() { return true }
-            do { try await Task.sleep(for: .seconds(0.05)) }
-            catch { return false }
-        }
-        hintLog("timed out waiting for \(step)")
-        return false
-    }
-
-    private func hintLog(_ s: @autoclosure () -> String) { if SwipeHint.log { print("[t354u] hints: \(s())") } }
-
-    /// After the page and tracks are ready: left/right nudge, CD playback, lyrics, then return to the cover.
-    private func firstOpenHints() {
-        let scope = hintScope
-        guard !reduceMotion, !hintRunning, hintReadinessKey != nil,
-              DetailHintHistory.canBegin(scope) else { hintLog("skip (\(scope.rawValue))"); return }
-        let next = neighbour(1) != nil, prev = neighbour(-1) != nil
-        hintToken += 1
-        let token = hintToken
-        func live(_ step: String) -> Bool {
-            let ok = !Task.isCancelled && token == hintToken && hintStage && !swipeBusy
-            if !ok { hintLog("stop before \(step): token \(token == hintToken) stage \(hintStage) swipeBusy \(swipeBusy)") }
-            return ok
-        }
-        hintRunning = true
-        hintTask = Task { @MainActor in
-            defer {
-                if token == hintToken { hintRunning = false; hintTask = nil }
-            }
-            do { try await Task.sleep(for: .seconds(SwipeHint.delay)) }
-            catch { return }
-            guard live("start"), !hintLyricsUp, DetailHintHistory.begin(scope) else { return }
-            hintLog("run (\(scope.rawValue))")
-            let w = pageWidth > 0 ? pageWidth : UIScreen.main.bounds.width
-            let swing = w * SwipeHint.swing
-            if next || prev {
-                guard live("nudge") else { return }
-                withAnimation(.easeOut(duration: 0.15)) { hintPeek = true }
-                // t372u: left → centre → pause 0.5s → right (if a previous album) → centre → pause 2s → lyrics press
-                if next {
-                    withAnimation(.spring(response: SwipeHint.spring, dampingFraction: 0.86)) { swipeX = -swing }
-                    try? await Task.sleep(for: .seconds(SwipeHint.spring + SwipeHint.hold))
-                    guard live("centre after left") else { hintPeek = false; recentreAfterHint("stopped"); return }
-                    withAnimation(.spring(response: SwipeHint.spring, dampingFraction: 0.9)) { swipeX = 0 }
-                    try? await Task.sleep(for: .seconds(SwipeHint.spring))
-                    if prev {
-                        try? await Task.sleep(for: .seconds(SwipeHint.midPause))
-                        guard live("swing right") else { hintPeek = false; recentreAfterHint("stopped"); return }
-                    }
-                }
-                if prev {
-                    withAnimation(.spring(response: SwipeHint.spring, dampingFraction: 0.86)) { swipeX = swing }
-                    try? await Task.sleep(for: .seconds(SwipeHint.spring + SwipeHint.hold))
-                    guard live("centre after right") else { hintPeek = false; recentreAfterHint("stopped"); return }
-                    withAnimation(.spring(response: SwipeHint.spring, dampingFraction: 0.9)) { swipeX = 0 }
-                    try? await Task.sleep(for: .seconds(SwipeHint.spring))
-                }
-                withAnimation(.easeOut(duration: 0.15)) { hintPeek = false }
-                try? await Task.sleep(for: .seconds(SwipeHint.gap))
-            }
-            guard live("playback"), !hintLyricsUp else { return }
-            if crateCase, !hintDiscOpen {
-                guard await simulatedPress({ coverPress = $0 }, down: SwipeHint.coverPressDown,
-                                           gap: SwipeHint.coverPressGap, live: { live("playback (press)") }) else { return }
-                hintLog("demo playback")
-                coverTapped(user: false)
-                guard await waitForHintState("CD open", live: { live("playback (opening)") },
-                                             ready: { hintDiscOpen && !hintFlipInFlight }) else { return }
-            }
-            do { try await Task.sleep(for: .seconds(SwipeHint.playbackHold)) }
-            catch { return }
-            guard live("lyrics"), !hintLyricsUp else { return }
-            guard await simulatedPress({ coverPress = $0 }, down: SwipeHint.coverPressDown, gap: SwipeHint.coverPressGap,
-                                       live: { live("lyrics (press)") }) else { return }
-            hintLog("demo lyrics")
-            coverTapped(user: false)
-            guard await waitForHintState("lyrics", live: { live("lyrics (flipping)") },
-                                         ready: { hintLyricsUp && !hintFlipInFlight }) else { return }
-            do { try await Task.sleep(for: .seconds(SwipeHint.lyricsHold)) }
-            catch { return }
-            guard live("return"), hintLyricsUp else { return }
-            guard await simulatedPress({ coverPress = $0 }, down: SwipeHint.coverPressDown, gap: SwipeHint.coverPressGap,
-                                       live: { live("return (press)") }) else { return }
-            coverTapped(user: false)
-            guard await waitForHintState("cover", live: { live("return (flipping)") },
-                                         ready: { !hintLyricsUp && !hintFlipInFlight }) else { return }
-            DetailHintHistory.finish(scope)
-            hintLog("done")
-        }
-    }
-
     /// t341u/t342u: now-playing bubble tap → back to the playing album. Any target with a known home-page position uses
     /// the normal directional swipe directly; only an album outside the pager uses the fade fallback.
     /// Never page through the albums in between. Already on the playing album: nothing.
     /// 410 (t1468u): direction follows the signed home-order offset, not the swipe heading.
     /// Swiped left (later pages, offset < 0) → playing album enters from the left, moving right (dir -1).
     /// Swiped right (earlier pages, offset > 0) → enters from the right, moving left (dir 1).
-    /// 298: pull-down-to-dismiss off
-    static let pullDownDismissEnabled = false
     @discardableResult
     private func returnToPlaying() -> Bool {
         guard landed, !closing, !swipeBusy, !albumIsPlaying, let target = playingPage(),
@@ -1572,43 +1618,9 @@ struct AlbumDetailView: View {
     }
     private var onReturnToPlaying: () -> Void { { _ = returnToPlaying() } }
 
-    /// t214u：与 commitSwipe 同一套动画，只是目标专辑由外部给定
     private func commitJump(to c: MusicCollection, dir: Int = 1) {
         swipeBusy = true
-        let out = -CGFloat(dir) * (pageWidth + 40)
-        withAnimation(.easeIn(duration: 0.16), completionCriteria: .logicallyComplete) {
-            swipeX = out
-        } completion: {
-            // t328u: new album's rows start hidden; they rise once the swipe settles
-            do { var h = Transaction(); h.disablesAnimations = true; withTransaction(h) {
-                invalidateRowRelease()
-                rowsHold = true; rowsSlide = true; rowsLive = false; rowSlideDir = 1
-            } }
-            onJump(c)
-            startReveal(delay: 0.08)
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) {
-                swipeX = -out
-                pagerArrivalScale = Self.pagerArrivalStartScale
-            }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86), completionCriteria: .logicallyComplete) {
-                swipeX = 0
-            } completion: {
-                withAnimation(Self.pagerArrivalCurve, completionCriteria: .logicallyComplete) {
-                    pagerArrivalScale = 1
-                } completion: {
-                    swipeBusy = false
-                    swipeSettle += 1
-                    rowsHold = false; goLiveIfReady()   // t328u: replay TrackRowRise on the settled album
-                    onSwipeSettled()
-                    // 300: programmatic page change (auto-next / skip into the next album) — make sure the new album's rows
-                    // come in even if its tracks arrive late or a reveal flag was left off
-                    ensureRowsVisible("jump settle")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { ensureRowsVisible("jump +0.6s") }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ensureRowsVisible("jump +1.5s") }
-                }
-            }
-        }
+        slideAlbum(dir: dir, target: c)
     }
 
     /// 300: after a programmatic album change the new tracklist sometimes never appeared (rows / list left hidden).
@@ -1630,35 +1642,42 @@ struct AlbumDetailView: View {
 
     // MARK: - 顶部栏
 
+    private var innerTitle = SideATextFont(.title3, weight: .semibold)
+    private var innerArtist = SideATextFont(.footnote)
+
     private var header: some View {
         HStack(spacing: 0) {
-            // 379: only this collapse control is deliberately background-free.
-            // Preserve its original 44 pt layout and hit region.
-            Button {
-                if lyricsMode || flip >= 90 { onLyricsClose() } else { onClose() }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: DS.barButtonGlyph, weight: .medium))
-                    .imageScale(.large)
-                    .foregroundStyle(chromeIconInk) // was full theme.ink; same 80% as 关注/收藏/更多
-                    .frame(width: DS.barButtonSize, height: DS.barButtonSize)
-                    .contentShape(Rectangle())
+            if splitDetail || duoOuterDetail {
+                // Balance the empty trailing slot when the control moves to the rail.
+                // t2025u: Duo outer screen also moves collapse to the right side rail (sideCollapseButton).
+                Color.clear.frame(width: DS.barButtonSize, height: 1).accessibilityHidden(true)
+            } else {
+                Button(action: collapseDetail) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: DS.barButtonGlyph, weight: .medium))
+                        .imageScale(.large)
+                        .foregroundStyle(chromeIconInk)
+                        .frame(width: DS.barButtonSize, height: DS.barButtonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("关闭"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("关闭"))
-            // t276u: invisible twin of the 喜欢 button so the title stays centred between two equal sides
-            // t278u: keeps the title centred against the wider capsule on the right (one extra 44pt half)
-            // 324: no invisible twin — the right side is one 44pt button again (收藏 left the top bar)
 
             // t129u：标题 / 艺人各限一行，超长在右侧以 … 截断；占满两按钮之间（两侧各留 10pt），绝不压到按钮
-            VStack(spacing: 2) {
+            VStack(spacing: bars.width == nil ? 2 : DS.albumHeadingGap) {
                 // t188u：横滑换专辑时，标题 / 艺人与迷你播放条同款逐词上飘（FloatingText，同一组参数）；
                 // 放不下时整行上飘 + 单行 … 截断；颜色跟随主题色
-                FloatingText(key: headerTextKey,
-                             tokens: FloatingText.words(headerTitle, font: .system(size: 16, weight: .semibold)),   // t202u：14 → 16pt
+                // Resolve the lyric title, artist and animation key from the same song.
+                let song = lyricsMode ? lyricsSong : nil
+                let key = song.map { themeKey + "|lyrics|\($0.id)" } ?? themeKey
+                FloatingText(key: key,
+                             tokens: FloatingText.words(song?.title ?? title,
+                                                        font: bars.width == nil ? .system(size: 16, weight: .semibold) : innerTitle.font),
                              color: theme.ink, alignment: .center, animateOnAppear: false)
-                FloatingText(key: headerTextKey,
-                             tokens: FloatingText.words(headerArtist, font: .system(size: 12)),
+                FloatingText(key: key,
+                             tokens: FloatingText.words(song?.artistName ?? artist,
+                                                        font: bars.width == nil ? .system(size: 12) : innerArtist.font),
                              color: theme.dim, startDelay: 0.08, alignment: .center, animateOnAppear: false)
             }
             .frame(maxWidth: .infinity)
@@ -1672,9 +1691,30 @@ struct AlbumDetailView: View {
             // t276u: 喜欢 + 更多 = paired native Liquid Glass circle buttons (same component / size as 关闭)
             // 327: top bar = close chevron + title only (更多 moved into the button row); an empty 44 pt slot keeps
             // the title centred
+            // t1915u: the appearance drawer entry sits in the top-right slot, level with the collapse chevron
             Color.clear.frame(width: DS.barButtonSize, height: 1).accessibilityHidden(true)
         }
         .padding(.horizontal, DS.contentInset)
+    }
+
+    private func collapseDetail() {
+        if lyricsMode || flip >= 90 { onLyricsClose() } else { onClose() }
+    }
+
+    private var sideCollapseButton: some View {
+        let leading = toolsEdge == .leading
+        // Match the vertical status capsule and leave one button gap below its two slots.
+        return GlassCircleButton(systemImage: "chevron.down", accessibilityText: L("关闭"),
+                                 ink: chromeIconInk, action: collapseDetail)
+            .environment(\.glassCircleSize, DS.sideToolSize)
+            .accessibilityIdentifier("detail.collapse")
+            .padding(leading ? .leading : .trailing, DS.contentInset)
+            // t2033u: on the Duo outer screen the vertical system status bar (time, battery, Wi-Fi, dots) reaches
+            // about 151 pt (device screenshot 15:34) and the button at 136 pt covered its battery / dots.
+            // Move it down by 27 pt so its top sits at 163 pt, one gap below the status bar.
+            .padding(.top, DS.sideBarEdgeInset + 2 * DS.sideToolSize + 2 * DS.miniPlayerGap + (duoOuterDetail ? 27 : 0))
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: leading ? .topLeading : .topTrailing)
     }
 
     // t750u: 喜欢 + 更多 back in ONE native Liquid Glass capsule (the 290 / t278u look; t683u's two circles reverted).
@@ -1688,12 +1728,11 @@ struct AlbumDetailView: View {
     /// t230u：唱片是否该转（以播放器 playbackStatus 为准；演示模式看演示播放状态）
     private var discSpinning: Bool {
         guard isPresented, !closing else { return false }
-        if crateCase && !lidOpenSettled { return false }   // 324
+        // Lid motion never restarts a running disc.
         if miniArtwork != nil, !landed { return false }
         if collection != nil { return albumIsPlaying && music.isPlaying }
         return music.demoPlaying
     }
-    /// 缓入 0.3s（smoothstep 角速度积分，C¹ 连续）后匀速 Motion.spinPeak °/s
     /// t397u: split out of body (type-checker budget); identical modifiers to the former TimelineView content
     private var sleeveView: some View {
         // 346 (user t1221u / t1222u: 点 CD 合起后翻到背面的那一下丢了): the live-lid sleeve is a value view (flip, hold,
@@ -1703,23 +1742,33 @@ struct AlbumDetailView: View {
         Group {
             if let lid {
                 LiveSleeve(lid: lid, coverName: coverName, artwork: collection?.artwork, official: collection?.officialQuery,
-                           snapshot: miniArtwork, flip: flip, spinClock: discClock, pageWidth: pageWidth, hold: holdSleeveScale,
-                           onCoverResolved: onThemeCoverResolved)
+                           snapshot: miniArtwork, flip: flip, spinClock: discClock, pageWidth: artworkPageWidth, hold: holdSleeveScale,
+                           onCoverResolved: onThemeCoverResolved,
+                           backTracks: backTracks,
+                           backInlayAccent: backInlayAccent,
+                           backInlaySeed: backInlaySeed,
+                           backInlayFooter: backInlayFooter,
+                           discLettering: discLetteringForPicker)
             } else {
                 SleeveArtwork(coverName: coverName, artwork: collection?.artwork, official: collection?.officialQuery,
                               snapshot: miniArtwork,
-                              pull: pull, flip: flip, spin: .zero, spinClock: discClock, pageWidth: pageWidth,
-                              holdPulledScale: holdSleeveScale, onCoverResolved: onThemeCoverResolved)
+                              pull: pull, flip: flip, spin: .zero, spinClock: discClock, pageWidth: artworkPageWidth,
+                              holdPulledScale: holdSleeveScale, onCoverResolved: onThemeCoverResolved,
+                              backTracks: backTracks,
+                              backInlayAccent: backInlayAccent,
+                              backInlaySeed: backInlaySeed,
+                              backInlayFooter: backInlayFooter,
+                              discLettering: discLetteringForPicker)
             }
         }
+            .environment(\.discLettering, discLetteringForPicker)
             .frame(width: DS.sleeve, height: DS.sleeve)
             // Parked: hit only the visible jewel-case silhouette (rotation / offset applied outside), not the 306 pt slot.
             .contentShape(lyricsParked ? AnyShape(JewelCaseHitShape()) : AnyShape(Rectangle()))
             // t597u: tapping the cover (or the disc) flips the sleeve to the lyrics side and back — the existing
             // merge + 3D flip (toggleArtwork). The album swipe is a DragGesture (≥ 10pt) and never fires on a tap.
-            .scaleEffect(coverPress ? SwipeHint.coverPressScale : 1)   // t371u: onboarding's simulated press
             .onTapGesture {
-                guard landed, !closing, !swipeBusy, !playHiddenForFlip, !lyricsClosePending, chromeIn > 0.5 else { return }
+                guard landed, !closing, !swipeBusy, !flipBusy, !lyricsClosePending, chromeIn > 0.5 else { return }
                 coverTapped(user: true)
             }
             .accessibilityAddTraits(.isButton)
@@ -1727,26 +1776,12 @@ struct AlbumDetailView: View {
     }
 
 
-    /// t397u: the disc's own spin clock (same pause rule and angle as the former page-level TimelineView)
+    /// Only the disc's TimelineView samples the curve each frame.
     private var discClock: DiscSpinClock {
-        let reduce = reduceMotion
-        let clock: (Date) -> Double = { date in reduce ? 0 : spinAngle(at: date) }
-        return DiscSpinClock(paused: !isPresented || reduce || spinFrom == nil, angle: clock, onAngle: onSpinAngle)
-    }
-
-    private func spinAngle(at date: Date) -> Double {
-        guard let from = spinFrom else { return spinBase }
-        let x = max(0, date.timeIntervalSince(from)), r = 0.3, peak = Motion.spinPeak
-        let ramped: Double
-        if x < r { let u = x / r; ramped = peak * r * (u * u * u - 0.5 * u * u * u * u) }
-        else { ramped = peak * (r * 0.5 + (x - r)) }
-        return spinBase + ramped
-    }
-
-    /// t340u: cover play button — an album with playable tracks that is not the current one
-    private var coverPlayVisible: Bool {
-        guard collection != nil, !closing, let songs, songs.contains(where: { $0.playParameters != nil }) else { return false }
-        return !albumIsPlaying
+        let reduce = reduceMotion, spin = discSpin
+        return DiscSpinClock(paused: !isPresented || closing || reduce || spin.paused || scenePhase != .active) { date in
+            reduce ? 0 : spin.angle(at: date)
+        }
     }
 
     /// t223u：正在播放的是不是这张专辑（只看本专辑曲目里有没有当前曲目）
@@ -1759,12 +1794,11 @@ struct AlbumDetailView: View {
         let _ = TracklistProfile.count("DetailWaveform.builder")
         return DetailWaveform(collection: collection, songs: songs,
                               albumIsPlaying: albumIsPlaying, demoLevels: demoLevels,
-                              swipePlaybackPending: swipePlaybackPending,
+                              autoplayPending: autoplayPending,
                               // 296: the now-playing bubble is up from the start of the open, so it rides up with the bar
                               // into the detail page (and back down on close) instead of fading in after landing
                               landed: landed || (isPresented && !closing),
                               onReturnToPlaying: onReturnToPlaying, onPlayedAlbum: onPlayedAlbum)
-            .environment(\.playheadTint, PlayheadColor.tint(for: collection))   // 304
     }
 
     /// 内置演示没有音频文件；若包内放入 demo-audio.m4a/.wav，则用 AVAssetReader 实测 RMS。
@@ -1774,74 +1808,120 @@ struct AlbumDetailView: View {
 
     private var realTrackTable: some View {
         let _ = TracklistProfile.count("TrackTable.builder")
-        return VStack(alignment: .leading, spacing: 0) {
-            // 326 (user): the 盘面 / 时长 / 曲目 header is ONE stable view above every state (loading / empty / rows) —
-            // it was rebuilt in each branch, so paging albums (songs nil → loaded) swapped it out and it flickered
-            trackTableHeader
-            if let songs {
-                if songs.isEmpty {
-                    // t181u：空 / 失败提示在空列表区域（封套底 → 时间条顶）上下、屏幕左右居中
-                    Text(L("暂无可播放的歌曲"))
-                        .font(.system(size: 14))   // 310: all empty states 14pt regular
-                        .foregroundStyle(theme.dim)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.bottom, TL.headerGap + TL.header)   // 抵消表头高度 → 相对整块空区域居中
-                } else {
-                    // t261u: header pinned outside the scroll view (326: above the branches); rows dissolve at its bottom edge
-                    ScrollViewReader { proxy in
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            // 行身份 = 歌曲 ID（稳定），切歌时只有两行的颜色 / 图标变化，列表本身不重建
-                            ForEach(trackRows.rows, id: \.id) { row in
-                                realRow(row, in: songs)
-                                    .modifier(TrackRowRise(
-                                        index: row.index + 1,
-                                        shown: (rowsLive || (sheetShow && !rowsSlide && songs != nil)) && !rowsHold,
-                                        instant: sheet, slide: rowsSlide, dir: rowSlideDir,
-                                        singleTrack: songs.count == 1,
-                                        motion: trackRows.motion, pageID: collection?.id ?? "none",
-                                        motionGeneration: trackRows.motion.generation,
-                                        onSettled: { [pageID = collection?.id ?? "none", generation = pagingGeneration] in
-                                            onTrackRowsSettled(pageID, generation)
-                                        }))
-                            }
-                        }
-                        .padding(.horizontal, DS.contentInset)
-                        // t261u: header gap lives inside the scroll view so rows fade out at the header's bottom edge
-                        .padding(.top, TL.headerGap)
-                        // t219u：滚到底时最后一行底边距时间条顶 24pt，由实测的列表底 / 时间条顶算出
-                        .padding(.bottom, trackBottomInset)
-                    }
-                    .background {
-                        GeometryReader { geo in
-                            Color.clear.preference(key: TrackListSwipeFrameKey.self,
-                                                   value: geo.frame(in: .global))
-                        }
-                    }
-                    // t264u: shared top fade (ai/tracklist-top-blur) applied over the header gap only; single container mask, no per-row effect
-                    .id("track-list:\(collection?.id ?? "none")")
-                    .modifier(TopProgressiveBlurMask(height: TL.headerGap))
-                    .padding(.top, -TL.headerGap)
-                    .onAppear {
-                        guard ProcessInfo.processInfo.arguments.contains("--debug-scroll-end"),
-                              let last = trackRows.rows.last?.id else { return }
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(3))
-                            withAnimation(.easeInOut(duration: 0.6)) { proxy.scrollTo(last, anchor: .bottom) }
-                        }
-                    }
-                    }
-                    .modifier(ScrollEndProximity(range: TrackInset.fadeRange) { scrollEnd.update($0) })
-                }
-            } else {
-                // t181u：读取中的 loading 在空列表区域上下、屏幕左右居中（不再贴在表头下面）
+        let page = collection?.id ?? "none"
+        let ready = trackRows.isReady(for: songs, pageID: page)
+        return ZStack(alignment: .top) {
+            if ready, let songs {
+                loadedTrackTable(songs)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            } else if loadingTracksPage == page {
                 ProgressView()
+                    .tint(theme.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, TL.headerGap + TL.header)
+                    .accessibilityIdentifier("detail.tracks.loading")
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: ready)
+        .task(id: ready ? nil : page) {
+            // Cached tracks can prepare in the next frame. Never flash a spinner
+            // for that frame or carry a pending indicator into another album.
+            loadingTracksPage = nil
+            guard !ready else { return }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            loadingTracksPage = page
+        }
+    }
+
+    /// MusicKit can accept a queue before publishing its new entry or playback state.
+    /// Only bridge that gap for this tap, within the cover button's feedback lifetime.
+    private var pendingTrackID: MusicItemID? {
+        if let pendingRowRequest { return pendingRowRequest.song.id }
+        guard coverPlaybackFeedback.target == true, coverPlaybackFeedback.accepted,
+              let acceptedRow, music.isCurrentPlaybackRequest(acceptedRow.request),
+              !music.isPlaying || !music.isCurrent(acceptedRow.song) else { return nil }
+        return acceptedRow.song.id
+    }
+
+    private var miniEntryRow: MusicItemID? {
+        guard locatePlayingTrack, !locatedPlayingTrack, isPresented, !closing,
+              !swipeBusy, trackRows.isReady(for: songs, pageID: collection?.id ?? "none") else { return nil }
+        let rows = trackRows.rows
+        let exact = rows.first { $0.id == music.currentSongID || $0.id == music.currentSongCatalogID }
+        return exact?.id ?? rows.first(where: { music.isCurrent($0.song) })?.id
+    }
+
+    private func loadedTrackTable(_ songs: [Song]) -> some View {
+        let pendingID = pendingTrackID
+        return VStack(alignment: .leading, spacing: 0) {
+            trackTableHeader
+            if songs.isEmpty {
+                // t181u：空 / 失败提示在空列表区域（封套底 → 时间条顶）上下、屏幕左右居中
+                Text(L("暂无可播放的歌曲"))
+                    .font(.system(size: 14))   // 310: all empty states 14pt regular
+                    .foregroundStyle(theme.dim)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.bottom, TL.headerGap + TL.header)   // 抵消表头高度 → 相对整块空区域居中
+            } else {
+                // t261u: header pinned outside the scroll view (326: above the branches); rows dissolve at its bottom edge
+                ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        // 行身份 = 歌曲 ID（稳定），切歌时只有两行的颜色 / 图标变化，列表本身不重建
+                        ForEach(trackRows.rows, id: \.id) { row in
+                            realRow(row, in: songs, pendingID: pendingID)
+                                .modifier(TrackRowRise(
+                                    index: row.index + 1,
+                                    shown: (rowsLive || (sheetShow && !rowsSlide)) && !rowsHold,
+                                    instant: sheet, slide: rowsSlide, dir: rowSlideDir,
+                                    singleTrack: songs.count == 1,
+                                    motion: trackRows.motion, pageID: collection?.id ?? "none",
+                                    motionGeneration: trackRows.motion.generation,
+                                    onSettled: { [pageID = collection?.id ?? "none", generation = pagingGeneration] in
+                                        onTrackRowsSettled(pageID, generation)
+                                    }))
+                        }
+                    }
+                    .padding(.horizontal, DS.contentInset)
+                    // t261u: header gap lives inside the scroll view so rows fade out at the header's bottom edge
+                    .padding(.top, TL.headerGap)
+                    // t219u：滚到底时最后一行底边距时间条顶 24pt，由实测的列表底 / 时间条顶算出
+                    .padding(.bottom, trackBottomInset)
+                }
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.preference(key: TrackListSwipeFrameKey.self,
+                                               value: geo.frame(in: .global))
+                    }
+                }
+                // t264u: shared top fade (ai/tracklist-top-blur) applied over the header gap only; single container mask, no per-row effect
+                .id("track-list:\(collection?.id ?? "none")")
+                .modifier(TopProgressiveBlurMask(height: TL.headerGap))
+                .padding(.top, -TL.headerGap)
+                // Only the initial mini-bar open should scroll. Later song
+                // changes and manual paging leave the list under user control.
+                .onChange(of: miniEntryRow, initial: true) { _, id in
+                    guard let id else { return }
+                    locatedPlayingTrack = true
+                    if id != trackRows.rows.first?.id { proxy.scrollTo(id, anchor: .center) }
+                }
+                .onAppear {
+                    guard ProcessInfo.processInfo.arguments.contains("--debug-scroll-end"),
+                          let last = trackRows.rows.last?.id else { return }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(3))
+                        withAnimation(.easeInOut(duration: 0.6)) { proxy.scrollTo(last, anchor: .bottom) }
+                    }
+                }
+                }
+                .modifier(ScrollEndProximity(range: TrackInset.fadeRange) { scrollEnd.update($0) })
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .accessibilityIdentifier("detail.tracks.content")
     }
 
     private var trackTableHeader: some View {
@@ -1865,38 +1945,11 @@ struct AlbumDetailView: View {
         .id("detail-track-header")
     }
 
-    /// 歌曲菜单：喜欢 / 共享 → 前往专辑 / 艺人。
-    @ViewBuilder
-    private func songMenu(_ song: Song) -> some View {
-        let catalog = collection?.isCatalog ?? false
-        // t283: per-song 喜欢 removed (收藏 = starred albums); share only
-        if let url = song.url {
-            Button { ShareSheet.present(url) } label: { Label(L("分享"), systemImage: "square.and.arrow.up") }
-        }
-        Section {
-            // 当前页就是这张专辑 → 省略「前往专辑」；歌单里的歌 → 解析它的专辑后用相似专辑同一条换专辑路径打开
-            if let album = song.albumTitle, !album.isEmpty, !(collection.map { if case .album = $0 { return true }; return false } ?? false) {
-                Button {
-                    Task {
-                        if let a = try? await song.with([.albums]).albums?.first {
-                            await MainActor.run { if !swipeBusy { commitJump(to: .album(a, catalog: catalog)) } }
-                        }
-                    }
-                } label: {
-                    Label { Text(L("前往专辑")); Text(album) } icon: { Image(systemName: "square.stack") }
-                }
-            }
-            if let url = song.artistURL {
-                Button { openURL(url) } label: {
-                    Label { Text(L("前往艺人")); Text(ArtistNames.display(id: song.id.rawValue, raw: song.artistName)) } icon: { Image(systemName: "music.microphone") }
-                }
-            }
-        }
-    }
-
     /// t233u / t616u: 「更多」菜单 = the shared AlbumMenuContent (identical to the home long-press menu)
     private func detailMenu(_ c: MusicCollection) -> some View {
-        AlbumMenuContent(c: c, isPlayingAlbum: albumIsPlaying,
+        // Favorite, follow and share the recording. Hiding still targets the visible home CD.
+        Group {
+        AlbumMenuContent(c: actionCollection ?? c, isPlayingAlbum: albumIsPlaying,
                          loadedTrackCount: songs?.count,
                          showHide: !music.hiddenHome.contains(c.id),
                          hideTitle: L("在首页隐藏"), showPlay: false, showPin: false,
@@ -1906,29 +1959,42 @@ struct AlbumDetailView: View {
                              onPlayedAlbum(c)
                              Task { await music.playCollection(c, shuffle: false) }
                          },
-                         hide: { userInteracted(); hideCandidate = c })
+                         hide: { hideCandidate = c })
+        }
     }
 
 
-    private func realRow(_ row: TrackRowModel, in songs: [Song]) -> some View {
+    /// Use the space normally occupied by the repeated artist for the version.
+    /// Some single releases only put the remix credit on the album.
+    private func versionTitle(_ song: Song) -> String? {
+        guard let release = singleVersionAlbums[song.id] else { return nil }
+        guard HomeFeed.singleVersionLabel(song.title) == nil,
+              let label = HomeFeed.singleVersionLabel(release.title),
+              !song.title.localizedCaseInsensitiveContains(label) else { return song.title }
+        return "\(song.title) (\(label))"
+    }
+
+    private func realRow(_ row: TrackRowModel, in songs: [Song], pendingID: MusicItemID?) -> some View {
         TracklistProfile.count("TrackRow.builder")
         let song = row.song
         // MusicKit keeps reporting the outgoing queue entry while it prepares the next one.
         // The pending tap owns the row state during that interval, so two rows never look active.
-        let pendingID = pendingRowRequest?.song.id
         let pending = pendingID == song.id
-        let current = music.isCurrent(song) && (pendingID == nil || pending)
+        let current = (pendingID == nil || pending) && music.isCurrent(song)
+            && (singleVersionAlbums.isEmpty || currentVersionID == song.id)
         let displayActive = current || pending
         return Button {
             // Synchronous local feedback precedes Task creation and every await.
             // Never optimistically change the store's actual playback state.
-            guard !pending else { return }
+            guard pendingRowRequest?.song.id != song.id else { return }
+            OpenHaptic.fire()
             requestRowPlayback(song, in: songs, current: current)
         } label: {
             TrackRowLabel(side: row.side, time: row.time, title: row.title,
                           current: current, playing: current && music.isPlaying, pending: pending,
                           ink: theme.ink, mid: theme.mid)
                 .equatable()
+                .truncationMode(singleVersionAlbums.isEmpty ? .tail : .middle)
         }
         .buttonStyle(.plain)
         // 不再随 isPreparing 整表禁用（plain 按钮禁用会整体变淡 = 切歌时「闪一下」）；
@@ -1936,7 +2002,7 @@ struct AlbumDetailView: View {
         .disabled(!row.playable)
         .opacity(row.playable ? 1 : 0.45)
         // Song rows support tap-to-play and scrolling only; no long-press context/share menu.
-        .accessibilityLabel("\(displayActive && (music.isPlaying || pending) ? L("暂停") : L("播放")) \(song.title)，\(song.artistName)")
+        .accessibilityLabel("\(displayActive && (music.isPlaying || pending) ? L("暂停") : L("播放")) \(singleVersionAlbums.isEmpty ? song.title : row.title)，\(song.artistName)")
     }
 
     private func requestCoverPlayback() {
@@ -1945,7 +2011,6 @@ struct AlbumDetailView: View {
         let target = current ? songs.first(where: { music.isCurrent($0) })
                              : songs.first(where: { $0.playParameters != nil })
         guard let target else { return }
-        userInteracted()
         coverPlayTick += 1
         requestRowPlayback(target, in: songs, current: current, expandAfterAcceptance: true)
     }
@@ -1972,12 +2037,12 @@ struct AlbumDetailView: View {
             defer { rowWorkerRunning = false }
             while let request = pendingRowRequest {
                 defer { music.releasePlaybackRequest(request.playbackRequest) }
-                while music.isPreparing {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    if pendingRowRequest?.token != request.token { break }
-                }
+                // Give SwiftUI a turn before any synchronous MusicKit queue work.
+                await Task.yield()
                 guard pendingRowRequest?.token == request.token else { continue }
-                guard music.isCurrentPlaybackRequest(request.playbackRequest) else {
+                let ready = await music.waitForPlaybackRequest(request.playbackRequest)
+                guard pendingRowRequest?.token == request.token else { continue }
+                guard ready else {
                     pendingRowRequest = nil
                     coverPlaybackFeedback.finish(accepted: false)
                     continue
@@ -1987,7 +2052,6 @@ struct AlbumDetailView: View {
                     await music.togglePlayback(request: request.playbackRequest)
                     accepted = music.playbackRequestAccepted
                 } else {
-                    if !request.expandAfterAcceptance, let c = request.collection { onPlayedAlbum(c) }
                     accepted = await music.play(request.song, in: request.songs,
                                                fromCatalog: request.collection?.isCatalog ?? false,
                                                collection: request.collection, tappedAt: request.tappedAt,
@@ -1998,10 +2062,12 @@ struct AlbumDetailView: View {
                     // Cover play must not spend the lid's wall-clock ramp inside shared-player
                     // queue submission. Reuse the existing expansion only after API acceptance;
                     // this is not an audio-start claim. Failed/obsolete requests never open a page.
-                    if request.expandAfterAcceptance, accepted, let c = request.collection {
+                    if accepted, request.expandAfterAcceptance || !request.toggleCurrent,
+                       let c = request.collection {
                         onPlayedAlbum(c)
                     }
                     if coverPlaybackFeedback.generation == request.feedbackGeneration {
+                        acceptedRow = accepted ? (request.song, request.playbackRequest) : nil
                         coverPlaybackFeedback.finish(accepted: accepted)
                     }
                     pendingRowRequest = nil
@@ -2081,8 +2147,6 @@ struct AlbumDetailView: View {
         static let glyph: CGFloat  = 13
         static let pitch: CGFloat  = 38
         static let headerGap: CGFloat = 16.5
-        static let bpmHeader = Color(light: 0x8F8D8E, dark: 0xA8A49F)
-        static let bpm       = Color(light: 0x7A787B, dark: 0xB0ACA8)
         static let idle      = DS.secondary          // 非当前曲目：灰（0x8B8783），当前曲目：DS.ink 黑
     }
 
@@ -2110,7 +2174,10 @@ struct AlbumDetailView: View {
                 let index = AlbumData.tracks.firstIndex { $0.id == track.id } ?? 0
                 // t131u：灰色「正在播放」行只出现在真正在播放的那张专辑里
                 let current = music.demoTrack == index && music.demoCoverName == coverName
-                Button { music.selectDemo(index, cover: coverName) } label: {
+                Button {
+                    OpenHaptic.fire()
+                    music.selectDemo(index, cover: coverName)
+                } label: {
                     HStack(spacing: 0) {
                         Text(track.side)
                             .font(.system(size: TL.row, weight: .medium))   // Side 字母 A/B：500 (medium)
@@ -2218,8 +2285,6 @@ enum Reveal {
     static let visibleRows = 10
     static let rowDuration: CGFloat = 0.28
     static let rowRise: CGFloat = 8
-    static let barDuration: CGFloat = 0.25
-    static let barRise: CGFloat = 6
     static let total: CGFloat = maxStagger + rowDuration
 }
 
@@ -2451,20 +2516,6 @@ struct StaggerReveal: AnimatableModifier {
 }
 
 // MARK: - 菜单顶栏（收藏 / 共享）
-
-/// 保持固定两个普通 Button，避免可选 ShareLink 影响原生横排菜单的桥接。
-struct MenuTopBar: View {
-    let liked: Bool
-    /// t644u: the album being shared → a generated square share image (+ its Apple Music link when it has one)
-    let collection: MusicCollection
-    let like: () -> Void
-    var body: some View {
-        ControlGroup {
-            Button(action: like) { Label(liked ? L("取消收藏") : L("收藏"), systemImage: liked ? "star.fill" : "star") }
-            Button { AlbumShareCard.share(collection) } label: { Label(L("分享"), systemImage: "square.and.arrow.up") }
-        }
-    }
-}
 
 /// 系统分享面板（UIActivityViewController），从最上层 VC 弹出；菜单收起后再弹，避免与菜单动画冲突
 enum ShareSheet {
@@ -2743,12 +2794,19 @@ final class TrackRows: ObservableObject {
     @Published private(set) var rows: [TrackRowModel] = []
     let motion = TrackRowMotionHistory()
     private var source: [Song] = []
-    func prepare(_ songs: [Song], pageID: String) {
+
+    func isReady(for songs: [Song]?, pageID: String) -> Bool {
+        guard let songs else { return false }
+        if songs.isEmpty { return true }
+        return !rows.isEmpty && motion.isCurrent(pageID: pageID, generation: motion.generation)
+    }
+
+    func prepare(_ songs: [Song], pageID: String, versionTitle: (Song) -> String? = { _ in nil }) {
         let pageChanged = motion.begin(pageID: pageID)
         guard pageChanged || source != songs else { return }
         source = songs
         TracklistProfile.count("TrackRows.prepare")
-        let half = (songs.count + 1) / 2
+        let half = CaseTrackPage.sideBStart(count: songs.count)
         var indices: [MusicItemID: Int] = [:]
         rows = songs.enumerated().map { offset, song in
             let index = indices[song.id] ?? offset
@@ -2756,7 +2814,7 @@ final class TrackRows: ObservableObject {
             return TrackRowModel(song: song, index: index,
                                  side: index == 0 ? "A" : (index == half && songs.count > 1 ? "B" : ""),
                                  time: musicTime(song.duration ?? 0),
-                                 title: "\(ArtistNames.display(id: song.id.rawValue, raw: song.artistName)) - \(song.title)",
+                                 title: versionTitle(song) ?? "\(ArtistNames.display(id: song.id.rawValue, raw: song.artistName)) - \(song.title)",
                                  playable: song.playParameters != nil)
         }
     }
@@ -2809,7 +2867,7 @@ private struct DetailWaveform: View {
     let songs: [Song]?
     let albumIsPlaying: Bool
     let demoLevels: [Double]?
-    var swipePlaybackPending = false
+    var autoplayPending = false
     /// t306u: shown (in the scrub-bubble style) when the cover has landed and on a tap of the bar
     let landed: Bool
     /// t341u: now-playing bubble tap → back to the playing album
@@ -2842,8 +2900,7 @@ private struct DetailWaveform: View {
             let showsNowPlayingLabel = browsing
             let idle = !albumIsPlaying && loaded == nil           // nothing loaded → the bar starts this album
             WaveformBar(progress: idle ? 0 : (music.duration > 0 ? displayPosition / music.duration : 0),
-                        levels: idle ? Waveform.seeded(first?.id.rawValue ?? collection?.id ?? "idle")
-                                     : Waveform.seeded(loaded?.rawValue ?? collection?.id ?? "idle"),
+                        levels: Waveform.playbackLevels((idle ? first?.id.rawValue : loaded?.rawValue) ?? collection?.id ?? "idle"),
                         isPlaying: idle ? false : music.isPlaying,
                         toggle: {
                             if idle {
@@ -2863,7 +2920,7 @@ private struct DetailWaveform: View {
                                 Task { await music.togglePlayback() }
                             }
                         },
-                        playbackDisabled: swipePlaybackPending,
+                        playbackDisabled: autoplayPending,
                         // t633u: next track (right of play) — only for the album that is playing
                         next: { if albumIsPlaying { Task { await music.skip(next: true) } } },
                         nextEnabled: albumIsPlaying && music.hasNextTrack,   // t704u
@@ -2885,7 +2942,7 @@ private struct DetailWaveform: View {
                         },
                         playMode: music.playMode,
                         playModeEnabled: (songs?.count ?? 0) >= 1,
-                        seek: { f in if !idle { music.seek(to: f * music.duration) } },
+                        seek: idle ? nil : { f in music.seek(to: f * music.duration) },
                         duration: idle ? (first?.duration ?? 0) : music.duration,
                         nowPlayingLabel: showsNowPlayingLabel ? music.currentTitle : nil,
                         labelPulse: showsNowPlayingLabel && landed && songs != nil ? 1 : 0,
@@ -2991,94 +3048,50 @@ struct TopProgressiveBlurMask: ViewModifier {
 /// above the panel's top edge while following or manually scrolling.
 struct LyricsViewportMask: ViewModifier {
     let height: CGFloat
+    /// t2055u: `.bottom` mirrors the same fade at the viewport's bottom edge (single-album sleeve lyrics).
+    var edge: VerticalEdge = .top
 
     func body(content: Content) -> some View {
         content.mask {
             VStack(spacing: 0) {
-                LinearGradient(stops: [
+                if edge == .bottom {
+                    Color.black
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                LinearGradient(stops: edge == .bottom ? [
+                    .init(color: Color.black, location: 0),
+                    .init(color: Color.black.opacity(0.62), location: 0.34),
+                    .init(color: Color.black.opacity(0.12), location: 0.80),
+                    .init(color: Color.clear, location: 1)
+                ] : [
                     .init(color: Color.clear, location: 0),
                     .init(color: Color.black.opacity(0.12), location: 0.20),
                     .init(color: Color.black.opacity(0.62), location: 0.66),
                     .init(color: Color.black, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
                 .frame(height: height)
-                Color.black
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if edge == .top {
+                    Color.black
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
     }
 }
 
-/// Native light material for a lyrics-edge blur. Its mask controls strength
-/// without adding a second white colour layer over the artwork.
-struct TopProgressiveBlurMaterial: View {
-    let height: CGFloat
-
-    var body: some View {
-        LightGradientBlur(stops: LyricsTopFade.lightMaterialStops)
-            .opacity(LyricsTopFade.materialOpacity)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .allowsHitTesting(false)
-    }
-}
-
-/// t166u：底部渐变模糊（不含安全区的可见高度；加上 34pt 安全区 ≈ 196pt）
 /// t231u：歌词顶部渐变模糊（封面下缘 → 歌词溶开；与 BottomFade 同手法，方向相反）
 enum LyricsTopFade {
-    static let height: CGFloat = 38   // t243u：72 → 38pt，强度减半（见 materialOpacity / alphaFloor）
-    static let materialOpacity: Double = 0.3   // 0.6 → 0.3
-    /// 内容 alpha 渐变：顶边最低 0.35（原 0 → 完全溶掉），保证首行清楚
-    static let alphaFloor: Double = 0.35
-    static let alphaStops: [Gradient.Stop] = (0...10).map { i in
-        let x = Double(i) / 10; let u = min(1, (1 - x) / 0.7); let y = u * u * (3 - 2 * u)
-        return .init(color: .black.opacity(1 - (1 - alphaFloor) * (1 - y)), location: x)
-    }
+    static let height: CGFloat = 38
     /// t247u：延伸到封面下缘的内容 alpha：封面下缘 0 → 带底 1（smoothstep，startPoint .bottom）——完全溶开，没有可见边
     static let spanAlphaStops: [Gradient.Stop] = (0...12).map { i in
         let x = Double(i) / 12; let u = 1 - x; let y = u * u * (3 - 2 * u)
         return .init(color: .black.opacity(y), location: x)
-    }
-    /// t247u：模糊层遮罩（startPoint .top）：上缘 0 → 25% 处最强 → 底 0，上下都不出现 material 硬边
-    static let materialStops: [Gradient.Stop] = (0...12).map { i in
-        let x = Double(i) / 12
-        let up = min(1, x / 0.25), down = min(1, (1 - x) / 0.75)
-        let y = (up * up * (3 - 2 * up)) * (down * down * (3 - 2 * down))
-        return .init(color: .black.opacity(y), location: x)
-    }
-    static let lightMaterialStops: [LightGradientBlur.Stop] = (0...12).map { i in
-        let x = CGFloat(i) / 12
-        let up = min(1, x / 0.25), down = min(1, (1 - x) / 0.75)
-        let opacity = (up * up * (3 - 2 * up)) * (down * down * (3 - 2 * down))
-        return .init(opacity: opacity, location: x)
-    }
-    /// 顶部满模糊 → 底部 0（smoothstep）
-    static let blurStops: [Gradient.Stop] = (0...10).map { i in
-        let x = Double(i) / 10; let u = min(1, (1 - x) / 0.7); let y = u * u * (3 - 2 * u)
-        return .init(color: .black.opacity(y), location: x)
-    }
-    /// 页面底色：顶部 ≈0.75 → 底部 0
-    static let tintStops: [Gradient.Stop] = (0...10).map { i in
-        let x = Double(i) / 10; let u = 1 - x; let y = 0.75 * u * u * (3 - 2 * u)
-        return .init(color: DS.paper.opacity(y), location: x)
     }
 }
 
 enum BottomFade {
     static let above: CGFloat = 110                     // 播放条顶部往上延伸
     static let height: CGFloat = 42 + 10 + above        // 162 + 安全区
-    static let contentInset: CGFloat = above + 16       // 列表 / 歌词底部留白
-    // 平滑 ease-in 曲线的多段 stop（smoothstep 采样），避免两段线性拐点处的色带
-    /// 模糊遮罩：顶部 0 → 60% 处满强度（smoothstep），之后保持最强
-    static let blurStops: [Gradient.Stop] = (0...10).map { i in
-        let x = Double(i) / 10; let u = min(1, x / 0.6); let y = u * u * (3 - 2 * u)
-        return .init(color: .black.opacity(y), location: x)
-    }
-    /// 页面底色：0 → 0.85（smoothstep，覆盖整段高度）
-    static let tintStops: [Gradient.Stop] = (0...10).map { i in
-        let x = Double(i) / 10; let y = 0.85 * x * x * (3 - 2 * x)
-        return .init(color: DS.paper.opacity(y), location: x)
-    }
 }
 
 // MARK: - t172u 专辑主题色
@@ -3088,38 +3101,24 @@ struct DetailTheme: Equatable {
     var ink: Color, dim: Color, mid: Color, header: Color
     /// t180u：时间条未播放竖条
     var track: Color
-    static let standard = DetailTheme(ink: DS.ink, dim: DS.secondary, mid: Color(light: 0x7A787B, dark: 0xB0ACA8),
-                                      header: Color(light: 0x8F8D8E, dark: 0xA8A49F),
-                                      track: Color(light: 0xB9B5B1, dark: 0x5C5854))
+    static let standard = DetailTheme(ink: DS.ink, dim: DS.secondary, mid: Color(hex: 0xB0ACA8),
+                                      header: DS.secondary, track: Color(hex: 0x5C5854))
     /// t640u: white text on the blurred album colours
     static let onColor = DetailTheme(ink: .white, dim: .white.opacity(0.6), mid: .white.opacity(0.75),
                                      header: .white.opacity(0.6), track: .white.opacity(0.3))
     static func tinted(_ c: Color) -> DetailTheme {
         DetailTheme(ink: c, dim: c.opacity(0.45), mid: c.opacity(0.62), header: c.opacity(0.55), track: c.opacity(0.3))
     }
-    /// t467u: same 45 / 62 / 55 % mixes as `tinted`, but flattened to solid colours over the page and then
-    /// deepened (darker on light, lighter on dark) only until each reaches 4.5:1. Track bar stays 30 %.
-    static func tinted(_ c: ThemeColor.RGB, page: CGFloat) -> DetailTheme {
-        let g = ThemeColor.gray(luminance: page)
-        func sec(_ a: CGFloat) -> Color {
-            ThemeColor.color(ThemeColor.deepen(ThemeColor.blend(c, a, over: g), page: page, target: ThemeColor.minContrast))
-        }
-        let ink = ThemeColor.color(c)
-        return DetailTheme(ink: ink, dim: sec(0.45), mid: sec(0.62), header: sec(0.55), track: ink.opacity(0.3))
-    }
-    /// t467u: default palette with the greys deepened until ≥ 4.5:1 on the actual page.
-    static func standardReadable(page: CGFloat, dark: Bool) -> DetailTheme {
-        func fix(_ v: Int) -> Color {
-            let c = ThemeColor.RGB(r: CGFloat((v >> 16) & 0xFF) / 255, g: CGFloat((v >> 8) & 0xFF) / 255, b: CGFloat(v & 0xFF) / 255)
-            return ThemeColor.color(ThemeColor.deepen(c, page: page, target: ThemeColor.minContrast))
-        }
-        return DetailTheme(ink: DS.ink, dim: fix(dark ? 0xA8A49F : 0x8B8783), mid: fix(dark ? 0xB0ACA8 : 0x7A787B),
-                           header: fix(dark ? 0xA8A49F : 0x8F8D8E), track: standard.track)
-    }
 }
 
 private struct DetailThemeKey: EnvironmentKey { static let defaultValue = DetailTheme.standard }
+/// t2006u: optional lyric size override (single-album sleeve lyrics use 34pt); nil = the user's LyricsFontSize setting.
+private struct LyricsFontSizeOverrideKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 extension EnvironmentValues {
+    var lyricsFontSizeOverride: CGFloat? {
+        get { self[LyricsFontSizeOverrideKey.self] }
+        set { self[LyricsFontSizeOverrideKey.self] = newValue }
+    }
     var detailTheme: DetailTheme {
         get { self[DetailThemeKey.self] }
         set { self[DetailThemeKey.self] = newValue }
@@ -3169,16 +3168,9 @@ extension EnvironmentValues {
 
 enum ThemeColor {
     static let minChroma: CGFloat = 0.18      // max(r,g,b) − min(r,g,b)，低于此视为无彩色
-    /// Fallback page luminance when no backdrop snapshot exists: current paper token.
-    static var pageLuminance: CGFloat { paperLuminance() }
+    /// Match DS.paper (#1C1B1A) before the artwork arrives.
+    static let pageLuminance = RGB(r: 28.0 / 255, g: 27.0 / 255, b: 26.0 / 255).luminance
     static let minContrast: CGFloat = 4.5
-
-    static func paperLuminance(style: UIUserInterfaceStyle = UITraitCollection.current.userInterfaceStyle) -> CGFloat {
-        let paper = style == .dark
-            ? RGB(r: 28.0 / 255, g: 27.0 / 255, b: 26.0 / 255)   // #1C1B1A
-            : RGB(r: 244.0 / 255, g: 241.0 / 255, b: 238.0 / 255) // #F4F1EE
-        return paper.luminance
-    }
 
     struct RGB: Sendable { var r, g, b: CGFloat
         var chroma: CGFloat { max(r, g, b) - min(r, g, b) }
@@ -3215,17 +3207,6 @@ enum ThemeColor {
         return x
     }
 
-    @MainActor static var cache: [String: (RGB?, String)] = [:]
-
-    /// t467u: neutral grey with relative luminance y (stand-in for the washed backdrop)
-    static func gray(luminance y: CGFloat) -> RGB {
-        let v: CGFloat = y <= 0.0031308 ? y * 12.92 : 1.055 * pow(y, 1 / 2.4) - 0.055
-        let c = min(max(v, 0), 1)
-        return RGB(r: c, g: c, b: c)
-    }
-    static func blend(_ c: RGB, _ a: CGFloat, over p: RGB) -> RGB {
-        RGB(r: c.r * a + p.r * (1 - a), g: c.g * a + p.g * (1 - a), b: c.b * a + p.b * (1 - a))
-    }
     /// t467u: keep the hue; darken on light pages / lighten on dark ones in 5 % steps until ≥ target.
     static func deepen(_ c: RGB, page: CGFloat, target: CGFloat) -> RGB {
         var x = c
@@ -3285,30 +3266,6 @@ enum ThemeColor {
         return RGB(r: encoded(result.x), g: encoded(result.y), b: encoded(result.z))
     }
 
-    /// 489: lift toward white (hue kept), cap chroma so it stays soft on the
-    /// gaussian blur, then lighten only until contrast vs the dark page is ≥ 4.5:1.
-    static func liftForBlurredBackdrop(_ c: RGB, page: CGFloat) -> RGB {
-        let lifted = RGB(r: c.r + (1 - c.r) * 0.45,
-                         g: c.g + (1 - c.g) * 0.45,
-                         b: c.b + (1 - c.b) * 0.45)
-        return readable(capChroma(lifted, max: 0.55), page: page)
-    }
-
-    static func capChroma(_ c: RGB, max: CGFloat) -> RGB {
-        let ch = c.chroma
-        guard ch > max, ch > 0 else { return c }
-        let k = max / ch
-        let m = (c.r + c.g + c.b) / 3
-        return RGB(r: m + (c.r - m) * k, g: m + (c.g - m) * k, b: m + (c.b - m) * k)
-    }
-    /// t467u: smallest opacity ≥ base at which `ink` over the page reaches `target`
-    static func minOpacity(_ ink: RGB, base: Double, page: CGFloat, target: CGFloat) -> Double {
-        let g = gray(luminance: page)
-        var a = base
-        while a < 1, contrast(page, blend(ink, CGFloat(a), over: g).luminance) < target { a += 0.01 }
-        return min(a, 1)
-    }
-
     static func fromArtwork(_ a: Artwork) -> (RGB?, String) {
         let fields: [(String, CGColor?)] = [("backgroundColor", a.backgroundColor), ("primaryTextColor", a.primaryTextColor),
                                             ("secondaryTextColor", a.secondaryTextColor), ("tertiaryTextColor", a.tertiaryTextColor),
@@ -3362,64 +3319,42 @@ enum ThemeColor {
             .max(by: { $0.weight < $1.weight }) else { return nil }
         return RGB(r: best.r / best.weight, g: best.g / best.weight, b: best.b / best.weight)
     }
-
-    /// 位图兜底：40×40，量化到 4bit/通道，按「出现次数 × 色度²」取最佳色块的平均色
-    static func fromImage(_ img: UIImage?) -> (RGB?, String) {
-        guard let cg = img?.cgImage else { return (nil, "no-image") }
-        let n = 40
-        var px = [UInt8](repeating: 0, count: n * n * 4)
-        guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (nil, "ctx") }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
-        var buckets: [Int: (count: Int, r: CGFloat, g: CGFloat, b: CGFloat)] = [:]
-        for i in stride(from: 0, to: px.count, by: 4) {
-            let c = RGB(r: CGFloat(px[i]) / 255, g: CGFloat(px[i + 1]) / 255, b: CGFloat(px[i + 2]) / 255)
-            guard c.chroma >= minChroma, c.luminance < 0.85, c.luminance > 0.01 else { continue }
-            let k = (Int(px[i]) >> 4) << 8 | (Int(px[i + 1]) >> 4) << 4 | (Int(px[i + 2]) >> 4)
-            var e = buckets[k] ?? (0, 0, 0, 0); e.count += 1; e.r += c.r; e.g += c.g; e.b += c.b; buckets[k] = e
-        }
-        let minCount = n * n / 50   // 至少占 2%
-        let best = buckets.values.filter { $0.count >= minCount }.max { a, b in
-            let ca = RGB(r: a.r / CGFloat(a.count), g: a.g / CGFloat(a.count), b: a.b / CGFloat(a.count))
-            let cb = RGB(r: b.r / CGFloat(b.count), g: b.g / CGFloat(b.count), b: b.b / CGFloat(b.count))
-            return CGFloat(a.count) * ca.chroma * ca.chroma < CGFloat(b.count) * cb.chroma * cb.chroma
-        }
-        guard let best else { return (nil, "pixels-neutral→black") }
-        let c = RGB(r: best.r / CGFloat(best.count), g: best.g / CGFloat(best.count), b: best.b / CGFloat(best.count))
-        return (readable(c), "pixels")
-    }
 }
 
-/// After the lyrics flip finishes: tuck the case into the top-right corner (tilted, partly off-screen) and shrink
-/// the VStack slot so the lyrics panel gains height. Applied only once the flip has settled; flipped back / close
-/// restore the rest layout. Values are visual (not user-measured): ~40% of the case stays on-screen.
-/// dy −84 / slot 80 (was −64 / 100): the parked case sits a bit higher and the lyrics start 20 pt sooner, without
-/// changing the 22° tilt or the 40% on-screen crop. Close first animates back to rest + flips to the front.
+/// Slide the full-size reverse into the upper-right corner, keeping the
+/// printed track list on the visible left edge of the case.
 enum LyricsCoverPark {
-    static let turn: Double = 22
-    static let visibleRatio: CGFloat = 0.40
-    static let dy: CGFloat = -90
-    static let slotHeight: CGFloat = 80
-    static let moveDuration: Double = 0.55
-    static let move = Animation.spring(duration: moveDuration, bounce: 0.06)
+    static let turn: Double = 18
+    static let visibleRatio: CGFloat = 0.52
+    static let dy: CGFloat = -55
+    static let slotHeight: CGFloat = 104
+    static let park = Animation.spring(duration: 0.34, bounce: 0.06)
+    static let unparkDuration: Double = 0.32
+    static let unpark = Animation.spring(duration: unparkDuration, bounce: 0)
     static func dx(_ pageWidth: CGFloat) -> CGFloat {
         let restLeft = (pageWidth - DS.sleeve) / 2
         let onScreen = DS.sleeve * visibleRatio
         return (pageWidth - onScreen) - restLeft
     }
+    /// t2036u: horizontal mirror of `dx` — same visible ratio, parked against the left edge.
+    static func dxLeft(_ pageWidth: CGFloat) -> CGFloat {
+        let restLeft = (pageWidth - DS.sleeve) / 2
+        let onScreen = DS.sleeve * visibleRatio
+        return (onScreen - DS.sleeve) - restLeft
+    }
     struct Effect: ViewModifier {
         let active: Bool
         let pageWidth: CGFloat
+        /// t2036u: Duo outer screen parks the case in the upper-left corner instead of the upper-right.
+        var mirrorLeft = false
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         func body(content: Content) -> some View {
             content
-                .rotationEffect(.degrees(active ? turn : 0))
-                .offset(x: active ? dx(pageWidth) : 0, y: active ? dy : 0)
+                .rotationEffect(.degrees(active ? (mirrorLeft ? -turn : turn) : 0))
+                .offset(x: active ? (mirrorLeft ? dxLeft(pageWidth) : dx(pageWidth)) : 0, y: active ? dy : 0)
                 .frame(height: active ? slotHeight : DS.sleeve, alignment: .top)
-                // 397: keep the park spring attached to the effect so a later layout
-                // pass cannot drop a one-shot withAnimation. dy / move curve unchanged.
-                .animation(reduceMotion ? nil : LyricsCoverPark.move, value: active)
+                // Keep the spring attached across layout passes and match the direction of the transition.
+                .animation(reduceMotion ? nil : (active ? LyricsCoverPark.park : LyricsCoverPark.unpark), value: active)
         }
     }
 }
@@ -3437,7 +3372,7 @@ enum Lyrics {
     /// 294: CD back into the sleeve before the flip to lyrics = the pull-out timing (spring 0.36, damping 1.0, ≈0.4s)
     static let retractToLyrics: Double = 0.40
     static let merge: Double = 0.45        // t245u：0.3 → 0.45（×1.5）；t162u：封套与唱片向中间合拢：spring 0.3s，bounce 0
-    static let flip: Double = 0.5          // 封套 Y 轴翻转：spring 0.5s，bounce 0
+    static let flip: Double = 0.5          // Forward and return Y turns share their haptic duration.
     static let fadeOut: Double = 0.2       // 曲目表淡出
     static let fadeIn: Double = 0.25       // 歌词淡入
     /// Every song replacement on the lyrics side uses the same outgoing/incoming opacity crossfade.
@@ -3453,20 +3388,26 @@ enum Lyrics {
     static let unsungOpacity: Double = 0.5   // 当前行未唱部分
     static let scroll = Animation.spring(duration: 0.45, bounce: 0)   // 阻尼 ease-out
     /// t269u: manual lyrics scrolling
+    static let dragDistance: CGFloat = 6
+    /// Both gestures on a sleeve must choose the same axis on the first sample.
+    static func isHorizontalDrag(_ translation: CGSize) -> Bool {
+        abs(translation.width) > 1.15 * abs(translation.height)
+    }
     static let barSlide: Double = 0.35        // time bar out / back spring
     static let fling: Double = 0.6            // finger-up deceleration spring
     static let barDirThreshold: CGFloat = 8   // t280u: finger travel before the bar hides / shows
     static let manualOpacity: Double = 0.75   // non-current lines while scrolling by hand
-    /// t467u: per-theme values (≥ the bases above), raised just enough for 3:1 on the current page
-    static var dimOpacityLive: Double = dimOpacity
-    static var unsungOpacityLive: Double = unsungOpacity
-    static var manualOpacityLive: Double = manualOpacity
     static let idleReturn: Double = 5         // t302u/t303u: the one knob — no touch for this long after the finger lifts → auto-follow resumes
     /// t252u：换行上滚时，离当前行越远的行越晚起步（每步 28ms，最多 100ms）——瀑布式延迟，不是整块硬滚
     static let staggerStep: Double = 0.028
     static let staggerMax: Double = 0.100
     static func staggerDelay(_ distance: Int) -> Double {
         min(staggerMax, Double(max(0, distance)) * staggerStep)
+    }
+    // Delay only a single playback step. A seek or a tall wrapped row can
+    // travel farther in one delay interval than the gap between two rows.
+    static func canStagger(from: Int, to: Int, distance: CGFloat) -> Bool {
+        from >= 0 && to == from + 1 && distance < 0 && -distance <= 3 * lineGap
     }
     /// 未量到高度时，按当前字号估算行高。
     static var estimatedLineH: CGFloat { (32 * fontSize / 22).rounded() }   // t289u：22pt 粗体单行 ≈ 30
@@ -3482,6 +3423,8 @@ enum Lyrics {
     /// 上浮进度曲线：easeOut + 轻微过冲，再落回 1（灵动，不橡皮筋）
     static func liftProgress(_ k: Double) -> CGFloat {
         let t = max(0, min(1, k))
+        if t == 0 { return 0 }
+        if t == 1 { return 1 }
         let e = 1 - pow(1 - t, 3)                    // easeOut
         let bounce = 0.20
         let over = e + bounce * sin(.pi * e) * (1 - e) // 中后段略过冲再回落
@@ -3514,6 +3457,7 @@ final class LyricsStore {
     private var memory: [String: LyricsCacheEntry] = [:]
     private var memoryGeneration: UInt64 = 0
     private var upgradeObserver: NSObjectProtocol?
+    let wordTimingUpdated = PassthroughSubject<String, Never>()
     func clearMemory() { memoryGeneration &+= 1; memory = [:] }
     /// t309u: a NetEase YRC answer that arrived after line-level lyrics replaces the in-memory entry
     private init() {
@@ -3525,8 +3469,10 @@ final class LyricsStore {
             let d = info["duration"] as? Double
             let album = info["album"] as? String
             MainActor.assumeIsolated {
-                LyricsStore.shared.memory[LyricsStore.shared.keys(title, artist, album: album,
-                                                                    duration: d.flatMap { $0 > 0 ? $0 : nil })[0]] = entry
+                let store = LyricsStore.shared
+                let key = store.keys(title, artist, album: album, duration: d.flatMap { $0 > 0 ? $0 : nil })[0]
+                store.memory[key] = entry
+                store.wordTimingUpdated.send(key)
             }
         }
     }
@@ -3558,6 +3504,14 @@ final class LyricsStore {
         return nil
     }
 
+    func upgradedFetch(key: String, title: String, artist: String, album: String?, duration: Double?) -> LyricsFetch? {
+        guard keys(title, artist, album: album, duration: duration).contains(key),
+              let entry = memory[key], entry.valid(at: Date()), LyricsRepository.hasWordTiming(entry.value) else { return nil }
+        if let duration, let matched = entry.value.matchedDuration,
+           abs(matched - duration) > LyricsRecord.durationTolerance { return nil }
+        return entry.value
+    }
+
     /// foreground = the lyrics panel is waiting on it (never queues behind prefetch)
     func lyrics(title: String, artist: String, album: String?, duration: Double?,
                 foreground: Bool = true) async throws -> LyricsResult {
@@ -3587,7 +3541,9 @@ final class LyricsStore {
 
     /// t169u：后台预取（已缓存的跳过，最多 3 个并发）；列表顺序 = 优先级
     func prefetch(_ songs: [Song], reason: String) {
-        let todo = songs.filter { peek($0.title, $0.artistName, album: $0.albumTitle, duration: $0.duration) == nil }
+        let todo = songs.filter {
+            peek($0.title, $0.artistName, album: $0.albumTitle, duration: DemoLibrary.lyricsDuration(for: $0)) == nil
+        }
         guard !todo.isEmpty else { return }
         let skipped = songs.count - todo.count
         Task(priority: .utility) { @MainActor in
@@ -3598,7 +3554,8 @@ final class LyricsStore {
                     let s = todo[next]; next += 1
                     group.addTask { @MainActor in
                         _ = try? await LyricsStore.shared.lyrics(title: s.title, artist: s.artistName,
-                                                                album: s.albumTitle, duration: s.duration,
+                                                                album: s.albumTitle,
+                                                                duration: DemoLibrary.lyricsDuration(for: s),
                                                                 foreground: false)
                     }
                 }
@@ -3752,12 +3709,13 @@ private struct LyricTouchBoundsKey: PreferenceKey {
 private struct LyricsBlankHitShape: Shape {
     let textFrames: [CGRect]
     func path(in rect: CGRect) -> Path {
-        var path = Path(rect)
+        var protected = Path()
         for frame in textFrames {
-            let protected = frame.insetBy(dx: -6, dy: -4).intersection(rect)
-            if !protected.isNull { path = path.subtracting(Path(protected)) }
+            let area = frame.insetBy(dx: -6, dy: -4).intersection(rect)
+            if !area.isEmpty { protected.addRect(area) }
         }
-        return path
+        // Non-zero winding keeps overlaps protected while two rows move past each other.
+        return protected.isEmpty ? Path(rect) : Path(rect).subtracting(protected, eoFill: false)
     }
     static func isBlank(_ point: CGPoint, bounds: CGRect, textFrames: [CGRect]) -> Bool {
         bounds.contains(point) && !textFrames.contains {
@@ -3816,17 +3774,27 @@ private struct LyricsBlankPullArea: View {
     }
 }
 
-/// 歌词面板：统一 16pt；普通行和逐字填色使用相同字体与居中排版。
+/// 歌词面板：普通行和逐字填色使用相同字体与居中排版。
 struct LyricsPanel: View {
+    /// A sleeve may show a browsable song before playback has started.
+    enum Presentation { case detail, sleeve, sleevePreview }
+
     @EnvironmentObject private var music: AppleMusicStore
     @EnvironmentObject private var timeline: PlaybackTimeline
     @Environment(\.detailTheme) private var theme
+    @Environment(\.lyricsFontSizeOverride) private var fontSizeOverride
+    private var lyricFont: Font { fontSizeOverride.map { .system(size: $0, weight: .bold) } ?? Lyrics.font }
+    private var lyricEstimatedLineH: CGFloat {
+        fontSizeOverride.map { (32 * $0 / 22).rounded() } ?? Lyrics.estimatedLineH
+    }
     let song: Song
     let songs: [Song]
     let collection: MusicCollection
     let albumTitle: String
     let fromCatalog: Bool
+    var presentation: Presentation = .detail
     var onPlayedAlbum: (MusicCollection) -> Void = { _ in }
+    var onReady: () -> Void = {}
     /// t247u：歌词区向上延伸到封面下缘的高度（内容顶部留白 + alpha 渐变带同步加高）
     var topExtend: CGFloat = 0
     var blankPullEnabled = false
@@ -3839,12 +3807,13 @@ struct LyricsPanel: View {
     @State private var manual = false
     @State private var dragging = false
     @State private var dragBase: CGFloat = 0
-    /// 342: true while the manual drag is live; resets by itself when the system CANCELS the drag (no onEnded then)
-    @GestureState private var dragLive = false
+    /// Resets even if the system cancels the drag without calling onEnded.
+    @GestureState private var dragAxis: Axis?
     /// t280u: bar visibility follows finger direction (up = hide, down = show), 8pt hysteresis
     @State private var barHidden = false
     @State private var dirRef: CGFloat = 0
     @State private var loadedFetch: LyricsFetch?
+    @State private var pendingTiming: LyricsFetch?
     @State private var loadedID: MusicItemID?
     @State private var loadFailed = false
     @State private var retryID = UUID()
@@ -3860,7 +3829,11 @@ struct LyricsPanel: View {
     @State private var idleToken = 0
     /// t252u：自绘跟随偏移（替代 ScrollViewReader.scrollTo 的整块硬滚）；各行用不同 delay 追同一目标 → 瀑布延迟
     @State private var followY: CGFloat = 0
+    // Only short, adjacent advances contribute to per-row motion. All other
+    // movement is a single translation of the complete, measured lyric stack.
+    @State private var cascadeY: CGFloat = 0
     @State private var lineHeights: [Int: CGFloat] = [:]
+    @State private var measuredContent: (count: Int, height: CGFloat)?
     @State private var viewportH: CGFloat = 0
     @State private var followRecovery = LyricsFollowRecovery()
     /// A replacement group remains hidden until its own current-line layout is committed.
@@ -3874,12 +3847,20 @@ struct LyricsPanel: View {
     }
 
     private func lineEnd(_ lines: [LyricLine], _ i: Int) -> Double {
-        let start = lines[i].time
-        let next = i + 1 < lines.count ? lines[i + 1].time : start + Karaoke.maxLine
-        return start + max(0.3, min(Karaoke.maxLine, next - start))
+        lines[i].endTime(next: i + 1 < lines.count ? lines[i + 1].time : nil)
     }
 
     static var emptyText: some View { EmptyLyrics() }
+
+    private static var retryLabel: AttributedString {
+        var label = AttributedString(L("歌词加载失败\n点击重试"))
+        if let newline = label.characters.firstIndex(of: "\n") {
+            let actionStart = label.characters.index(after: newline)
+            label[actionStart...].swiftUI.underlineStyle = .single
+        }
+        return label
+    }
+
     struct EmptyLyrics: View {
         @Environment(\.detailTheme) private var theme
         var body: some View {
@@ -3894,7 +3875,7 @@ struct LyricsPanel: View {
     /// 342: an instrumental placeholder cached before 342 ("纯音乐，请欣赏" as a synced line) shows the no-lyrics state
     private static func display(_ r: LyricsResult?) -> LyricsResult? {
         switch r {
-        case .synced(let lines)? where InstrumentalLyrics.isPlaceholder(lines.map(\.text)): return LyricsResult.none
+        case .synced(let lines)? where InstrumentalLyrics.isPlaceholder(lines.lazy.map(\.text)): return LyricsResult.none
         case .plain(let text)? where InstrumentalLyrics.isPlaceholder(text.components(separatedBy: .newlines)): return LyricsResult.none
         default: return r
         }
@@ -3903,7 +3884,8 @@ struct LyricsPanel: View {
     private var lyricFetch: LyricsFetch? {
         if loadedID == song.id { return loadedFetch }
         return LyricsStore.shared.peekFetch(song.title, song.artistName, album: song.albumTitle ?? albumTitle,
-                                            duration: song.duration)
+                                            duration: DemoLibrary.lyricsDuration(for: song))
+            .map { DemoLibrary.playbackLyrics($0, for: song) }
     }
 
     var body: some View {
@@ -3915,7 +3897,7 @@ struct LyricsPanel: View {
             case .plain(let text)?:
                 ScrollView(showsIndicators: false) {
                     Text(text)
-                        .font(Lyrics.font)
+                        .font(lyricFont)
                         .foregroundStyle(theme.ink.opacity(0.85))
                         .lineSpacing(Lyrics.lineGap)
                         .multilineTextAlignment(.center)
@@ -3935,9 +3917,11 @@ struct LyricsPanel: View {
                         _ = contentReadiness.begin()
                         loadFailed = false
                         loadedFetch = nil
+                        loadedID = nil
+                        pendingTiming = nil
                         retryID = UUID()
                     } label: {
-                        Text(L("歌词加载失败\n点击重试。"))
+                        Text(Self.retryLabel)
                             .font(.system(size: 14))   // 310: match the 14pt empty state
                             .foregroundStyle(theme.dim)
                             .anchorPreference(key: LyricTouchBoundsKey.self, value: .bounds) { [$0] }
@@ -3957,22 +3941,33 @@ struct LyricsPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlayPreferenceValue(LyricTouchBoundsKey.self) { anchors in
             GeometryReader { geometry in
-                LyricsBlankPullArea(textFrames: anchors.map { geometry[$0] },
-                                    enabled: blankPullEnabled && exitState.snapshot == nil,
+                let enabled = blankPullEnabled && exitState.snapshot == nil
+                LyricsBlankPullArea(textFrames: enabled ? anchors.map { geometry[$0] } : [],
+                                    enabled: enabled,
                                     onPull: onBlankPull, onCancel: onBlankPullCancel,
                                     onClose: onBlankPullClose)
             }
         }
         .modifier(LyricsViewportMask(height: Lyrics.topViewportFade))
+        // Notify the sleeve after the unanimated layout transaction has committed.
+        .onChange(of: contentReadiness.isVisible) { _, ready in
+            if ready { onReady() }
+        }
         // t401u: anchor at the sample's read time (was Date() at delivery / appearance → up to one 250ms sample late,
         // then a forward correction at the next sample)
         .onChange(of: timeline.position) { _, p in
             guard exitState.snapshot == nil else { return }
             // A queued pre-resume sample must not overwrite the fresh player read.
             guard timeline.sampledAt >= anchorDate else { return }
+            // A real player sample moving backwards is a seek, not the small
+            // correction between a forward sample and its extrapolated time.
+            if p < anchorPos { lineHold.reset() }
             anchorPos = p
             anchorDate = timeline.sampledAt
-            if let tappedLine, p >= tappedLine.end { self.tappedLine = nil }
+            if let tappedLine, !tappedLine.contains(p) {
+                self.tappedLine = nil
+                lineHold.reset()
+            }
         }
         .onAppear { readPlaybackAnchor() }
         .onDisappear { suspendFollow() }
@@ -3986,10 +3981,36 @@ struct LyricsPanel: View {
             guard exitState.snapshot == nil else { return }
             readPlaybackAnchor()
         }
+        .onChange(of: timeline.isAdvancing) { _, _ in
+            readPlaybackAnchor()
+        }
+        .onReceive(LyricsStore.shared.wordTimingUpdated) { key in
+            guard let full = LyricsStore.shared.upgradedFetch(key: key, title: song.title, artist: song.artistName,
+                        album: song.albumTitle ?? albumTitle, duration: DemoLibrary.lyricsDuration(for: song)) else { return }
+            let improved = DemoLibrary.playbackLyrics(full, for: song)
+            offerTiming(improved)
+        }
+        .onChange(of: canApplyTiming) { _, canApply in
+            if canApply { applyPendingTiming() }
+        }
+        .task(id: timingRequestID.map { "\($0.rawValue):\(retryID)" }) {
+            guard let requestID = timingRequestID,
+                  let catalogID = Self.appleTrackID(song) else { return }
+            do {
+                let extra = try await AMLLTiming.load(catalogID: catalogID, duration: song.duration)
+                guard !Task.isCancelled, timingRequestID == requestID, let extra else { return }
+                LyricsTrace.log("AMLL hit \(catalogID)")
+                offerTiming(extra)
+            } catch {
+                if !Task.isCancelled { LyricsTrace.log("AMLL unavailable: \(error.localizedDescription)") }
+            }
+        }
         // t319u: new track → old lyrics cleared at once, clock re-anchored; the .task below restarts (old one cancelled)
         .onChange(of: song.id) { _, _ in
+            pendingTiming = nil
             loadedFetch = nil; loadedID = nil; loadFailed = false
             lineHeights = [:]
+            measuredContent = nil
             _ = contentReadiness.begin()
             beginFollowRecovery()
         }
@@ -3997,7 +4018,7 @@ struct LyricsPanel: View {
             let requestID = song.id
             loadFailed = false
             LyricsTrace.log("panel task \(song.title)")
-            if FlipProbe.fakeLyrics {   // 350: simulator probe — a long synced lyric (demo tracks have none)
+            if FlipProbe.fakeLyrics {   // 350: simulator probe — long synced lyric when network lyrics are unavailable
                 loadedFetch = LyricsFetch(
                     result: .synced((0..<90).map { LyricLine(id: $0, time: Double($0) * 2.5, text: "第\($0)行 测试歌词 这是一行比较长的歌词用来测量") }),
                     source: "debug", recordID: nil, matchedDuration: song.duration
@@ -4005,7 +4026,7 @@ struct LyricsPanel: View {
                 loadedID = requestID; return
             }
             if let hit = LyricsStore.shared.peekFetch(song.title, song.artistName, album: song.albumTitle ?? albumTitle,
-                                                       duration: song.duration) {
+                                                       duration: DemoLibrary.lyricsDuration(for: song)) {
                 LyricsTrace.log("panel peek HIT \(song.title) → \(LyricsTrace.kind(hit.result))")
                 present(fetch: hit, for: requestID)
                 return
@@ -4013,16 +4034,14 @@ struct LyricsPanel: View {
             do {
                 let fetch = try await LyricsStore.shared.lyricsFetch(title: song.title, artist: song.artistName,
                                                                       album: song.albumTitle ?? albumTitle,
-                                                                      duration: song.duration)
+                                                                      duration: DemoLibrary.lyricsDuration(for: song))
                 guard !Task.isCancelled else { return }
                 LyricsTrace.log("panel result \(song.title) → \(LyricsTrace.kind(fetch.result)) source=\(fetch.source) recordID=\(fetch.recordID ?? "nil")")
                 present(fetch: fetch, for: requestID)
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, loadedID != requestID || loadedFetch == nil else { return }
                 LyricsTrace.log("panel FAILED \(song.title): \(error.localizedDescription)")
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
+                withoutAnimation {
                     loadedFetch = nil
                     loadedID = requestID
                     loadFailed = true
@@ -4032,14 +4051,69 @@ struct LyricsPanel: View {
         }
     }
 
+    // Never send a library, preview or queue ID. Requests are restricted to
+    // the current song while the lyrics panel is on screen, never prefetch.
+    private static func appleTrackID(_ song: Song) -> String? {
+        if DemoLibrary.isDemo(song) { return nil }
+        if AMLLTiming.isCatalogID(song.id.rawValue) { return song.id.rawValue }
+        guard let params = song.playParameters, let data = try? JSONEncoder().encode(params),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = object["catalogId"] as? String, AMLLTiming.isCatalogID(id) else { return nil }
+        return id
+    }
+
+    private var timingRequestID: MusicItemID? {
+        guard !FlipProbe.fakeLyrics, scenePhase == .active, exitState.snapshot == nil, music.isCurrent(song),
+              loadedID != song.id || loadedFetch?.source != AMLLTiming.source else { return nil }
+        return song.id
+    }
+
+    private var canApplyTiming: Bool {
+        exitState.snapshot == nil && music.isCurrent(song)
+            && !manual && !dragging && tappedLine == nil && scenePhase == .active
+    }
+
+    private func offerTiming(_ improved: LyricsFetch) {
+        guard exitState.snapshot == nil, music.isCurrent(song),
+              case .synced = improved.result else { return }
+        if let pendingTiming, !improved.improvesTiming(over: pendingTiming) { return }
+        pendingTiming = improved
+        applyPendingTiming()
+    }
+
+    private func applyPendingTiming() {
+        guard canApplyTiming, let improved = pendingTiming else { return }
+        pendingTiming = nil
+        if let current = lyricFetch, !improved.improvesTiming(over: current) { return }
+        // Providers can split a verse differently. Land directly on the
+        // audible position, including after a manual scroll or lyric seek.
+        withoutAnimation {
+            lineHold.reset()
+            lineHeights = [:]
+            measuredContent = nil
+            loadedFetch = improved
+            loadedID = song.id
+            loadFailed = false
+            readPlaybackAnchor()
+            followRecovery.begin()
+        }
+        LyricsTrace.log("applied word timing from \(improved.source)")
+    }
+
     private func present(fetch: LyricsFetch, for requestID: MusicItemID) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            loadedFetch = fetch
+        guard requestID == song.id else { return }
+        let playback = DemoLibrary.playbackLyrics(fetch, for: song)
+        // The exact-ID request can finish before the title search, including
+        // on retry. A later result must never downgrade visible word timing.
+        if loadedID == requestID, let current = loadedFetch {
+            if playback.improvesTiming(over: current) { offerTiming(playback) }
+            return
+        }
+        withoutAnimation {
+            loadedFetch = playback
             loadedID = requestID
         }
-        if case .synced = Self.display(fetch.result) { return }
+        if case .synced = Self.display(playback.result) { return }
         revealStaticContent()
     }
 
@@ -4050,12 +4124,14 @@ struct LyricsPanel: View {
                 FrameRamp.nextFrame { continuation.resume() }
             }
             guard !Task.isCancelled else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
+            withoutAnimation {
                 _ = contentReadiness.reveal(contentGeneration)
             }
         }
+    }
+
+    private var lyricClockRunning: Bool {
+        music.isPlaying && timeline.isAdvancing && scenePhase == .active
     }
 
     /// t297u: the line switch uses the extrapolated clock (not the raw 4 Hz sample) + `switchLead`;
@@ -4064,12 +4140,13 @@ struct LyricsPanel: View {
         guard music.isCurrent(song) else { return -1 }
         _ = boundaryTick
         let base = LyricsTiming.legacy ? timeline.position
-            : LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: Date(), playing: music.isPlaying)
+            : LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: Date(), playing: lyricClockRunning)
+        if !lyricClockRunning { lineHold.reset() }
+        if let tappedLine, tappedLine.contains(base) { return tappedLine.id }
         let t = base + LyricsTiming.switchLead
         guard let first = lines.first, t >= first.time else { return -1 }
         var lo = 0, hi = lines.count - 1
         while lo < hi { let mid = (lo + hi + 1) / 2; if lines[mid].time <= t { lo = mid } else { hi = mid - 1 } }
-        if let tappedLine, base < tappedLine.end { return tappedLine.id }
         return lineHold.monotonic(lo, time: t, song: song.id.rawValue)
     }
 
@@ -4082,16 +4159,15 @@ struct LyricsPanel: View {
         let liveCurrent = currentIndex(lines)
         // t400u: before the first line starts (intro) the playing song had current = -1 → followY 0 (lines stacked from the
         // top inset), no scale, no blur; at the first timestamp everything switched at once and the lyrics jumped down.
-        // `focus` pre-lays the intro exactly like "line 0 current, nothing sung yet": line 0 already at the 1/3 anchor,
-        // enlarged (KaraokeLine at n = 0 → all glyphs at the unsung 0.5), the rest dimmed + blurred by distance.
-        // When line 0's time arrives only the wipe starts. Timing (`current`) is unchanged.
+        // Keep the first row in place during the intro, dim until the first timestamp.
         let liveFocus = liveCurrent < 0 && music.isCurrent(song) && !lines.isEmpty ? 0 : liveCurrent
         // The player is shared, but an exiting group must not adopt the next song's timeline or scroll position.
-        let frozen = exitState.snapshot ?? (!music.isCurrent(song)
+        let frozen = exitState.snapshot ?? (!music.isCurrent(song) && presentation != .sleevePreview
             ? LyricsExitState.Snapshot(focus: lastVisibleFocus, followY: followY)
             : nil)
         let current = frozen?.focus ?? liveCurrent
         let focus = frozen?.focus ?? liveFocus
+        let reading = manual || presentation == .sleevePreview
         // During recovery every row shares its final displacement immediately. No per-row delayed animation
         // can replay the missed lines, even before onChange has reconciled followY.
         let renderedFollowY = frozen?.followY ?? (canAnimateFollow ? followY : followOffset(focus, lines: lines))
@@ -4105,12 +4181,12 @@ struct LyricsPanel: View {
                             if isCurrent {
                                 KaraokeLine(line: line, end: lineEnd(lines, line.id),
                                             anchorPos: anchorPos, anchorDate: anchorDate,
-                                            playing: frozen == nil && music.isPlaying && scenePhase == .active)
+                                            playing: frozen == nil && lyricClockRunning)
                                     .transition(.identity)
                             } else {
-                                Text(line.text)
-                                    .font(Lyrics.font)
+                                Text(verbatim: line.text)
                                     .foregroundStyle(theme.ink)
+                                    .transaction { $0.animation = nil }
                                     .transition(.identity)
                             }
                         }
@@ -4132,19 +4208,19 @@ struct LyricsPanel: View {
                         .onTapGesture { seek(to: line, in: lines) }
                         .scaleEffect(isCurrent ? Lyrics.activeScale : 1, anchor: .center)
                         .animation(frozen == nil && canAnimateFollow ? Lyrics.scaleSpring : nil, value: isCurrent)
-                        .opacity(isCurrent ? 1 : (manual ? Lyrics.manualOpacityLive : (focus < 0 ? Lyrics.unsungOpacityLive : Lyrics.dimOpacityLive)))
+                        .opacity(isCurrent ? 1 : (reading ? Lyrics.manualOpacity : (focus < 0 ? Lyrics.unsungOpacity : Lyrics.dimOpacity)))
                         .blur(radius: manual ? 0 : Lyrics.blur(distance: d))
-                        // t252u：同一 followY，离当前行越远 delay 越大 → 上滚时逐行迟一点跟上
-                        .offset(y: renderedFollowY)
-                        .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll.delay(Lyrics.staggerDelay(d)) : nil, value: renderedFollowY)
-                        .offset(y: manualY)
+                        .offset(y: cascadeY)
+                        .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll.delay(Lyrics.staggerDelay(d)) : nil, value: cascadeY)
                     }
                 }
+                .font(lyricFont)
                 .padding(.horizontal, DS.contentInset)
                 .padding(.top, Lyrics.topInset + topExtend)
                 .padding(.bottom, Lyrics.bottomGap)
                 .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll : nil, value: focus)
                 .frame(maxWidth: .infinity, alignment: .top)
+                .offset(y: renderedFollowY - cascadeY + manualY)
                 // Rebuild only the lyric rows to discard animations frozen mid-flight by scene suspension.
                 .id(followRecovery.generation)
                 .transaction { transaction in
@@ -4162,8 +4238,8 @@ struct LyricsPanel: View {
             // 342 (lyrics sometimes stop following): a drag the system cancels (another gesture — album swipe, edge
             // close — takes over, an alert, the app going inactive) never calls onEnded → `dragging` stayed true and the
             // idle return was never scheduled → the panel stayed in manual mode (no follow, no blur) until a track change
-            .onChange(of: dragLive) { _, live in
-                guard !live, dragging else { return }
+            .onChange(of: dragAxis) { _, axis in
+                guard axis == nil, dragging else { return }
                 dragging = false
                 idleToken &+= 1
                 let token = idleToken
@@ -4178,17 +4254,16 @@ struct LyricsPanel: View {
                 LyricsTrace.log("synced view on screen (\(lines.count) lines)")
             }
             .onChange(of: music.currentSongID) { _, _ in
-                guard !music.isCurrent(song) else { return }
+                guard presentation != .sleevePreview, !music.isCurrent(song) else { return }
                 exitState.freeze(focus: lastVisibleFocus, followY: followY)
             }
             .task(id: "\(anchorDate.timeIntervalSince1970)-\(current)") {
                 // t297u: wake exactly when the extrapolated clock crosses the next line's start
-                guard frozen == nil, scenePhase == .active, !LyricsTiming.legacy, music.isPlaying,
+                guard frozen == nil, lyricClockRunning, !LyricsTiming.legacy,
                       music.isCurrent(song), current + 1 < lines.count else { return }
-                let now = LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: Date(), playing: true)
-                let wait = lines[current + 1].time - (now + LyricsTiming.switchLead)
-                guard wait > 0, wait < LyricsTiming.maxExtrapolate else { return }
-                try? await Task.sleep(for: .seconds(wait))
+                guard let wait = LyricsTiming.boundaryDelay(next: lines[current + 1].time,
+                    anchorPos: anchorPos, anchorDate: anchorDate, at: Date()) else { return }
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
                 guard !Task.isCancelled else { return }
                 boundaryTick &+= 1
             }
@@ -4202,11 +4277,11 @@ struct LyricsPanel: View {
                                        i, live, lines[i].time, (live - lines[i].time) * 1000, LyricsTiming.switchLead,
                                        LyricsTiming.legacy ? ", LEGACY" : ""))
             }
-            .task(id: song.id) {
+            .task(id: "\(song.id.rawValue):\(followRecovery.generation):\(current)") {
                 // t289u diagnostic (--log-lyrics): is the panel song recognised as the playing one, and what drives the wipe
                 guard LyricsTrace.on else { return }
                 while !Task.isCancelled {
-                    let c = currentIndex(lines)
+                    let c = lines.indices.contains(current) ? current : -1
                     LyricsTrace.log("karaoke song=\(song.title)[\(song.id.rawValue)] isCurrent=\(music.isCurrent(song)) playing=\(music.isPlaying) pos=\(String(format: "%.2f", timeline.position)) line=\(c) manual=\(manual) marks=\(c >= 0 ? (lines[c].marks?.count ?? 0) : -1) nowID=\(music.currentSongID?.rawValue ?? "nil") nowCat=\(music.currentSongCatalogID?.rawValue ?? "nil")")
                     try? await Task.sleep(for: .seconds(1))
                 }
@@ -4237,9 +4312,7 @@ struct LyricsPanel: View {
                     guard !Task.isCancelled, scenePhase == .active,
                           generation == followRecovery.generation else { return }
                 }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
+                withoutAnimation {
                     snapFollow(focusIndex(lines), lines: lines, animated: false)
                     _ = followRecovery.finish(generation)
                     _ = contentReadiness.reveal(contentGeneration)
@@ -4250,24 +4323,18 @@ struct LyricsPanel: View {
                 viewportH = h
                 snapFollow(focusIndex(lines), lines: lines, animated: false)
             }
-            .onPreferenceChange(LyricHeightKey.self) {
+            .onPreferenceChange(LyricHeightKey.self) { heights in
                 guard frozen == nil else { return }
-                lineHeights.merge($0) { _, n in n }
+                lineHeights.merge(heights) { _, n in n }
+                // An incomplete layout still depends on the current font size.
+                // Only keep a total when every height came from this layout.
+                measuredContent = heights.count == lines.count
+                    ? (lines.count, contentHeight(lines, heights: heights)) : nil
                 snapFollow(focusIndex(lines), lines: lines, animated: false)
             }
-            .onChange(of: focus) { _, _ in
+            .onChange(of: focus) { previous, i in
                 guard frozen == nil else { return }
-                let i = focusIndex(lines)
-                // t269u: while scrolling by hand keep the view still (manualY absorbs the follow change)
-                if manual {
-                    let before = followY
-                    snapFollow(i, lines: lines, animated: false)
-                    var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { manualY += before - followY }
-                    dragBase += before - followY
-                } else {
-                    snapFollow(i, lines: lines, animated: i >= 0 && canAnimateFollow)
-                }
+                snapFollow(i, lines: lines, animated: !manual && i >= 0 && canAnimateFollow, previous: previous)
             }
         }
     }
@@ -4285,9 +4352,7 @@ struct LyricsPanel: View {
     }
 
     private func suspendFollow() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        withoutAnimation {
             followRecovery.suspend()
             idleToken &+= 1
             seekGeneration &+= 1
@@ -4298,9 +4363,7 @@ struct LyricsPanel: View {
     private func beginFollowRecovery() {
         guard exitState.snapshot == nil else { return }
         guard scenePhase == .active else { suspendFollow(); return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        withoutAnimation {
             music.refreshPlaybackState()
             followRecovery.begin()
             idleToken &+= 1
@@ -4309,6 +4372,7 @@ struct LyricsPanel: View {
             lineHold.reset()
             dragging = false
             manualY = 0; dragBase = 0; manual = false
+            cascadeY = 0
             if barHidden { barHidden = false; onManual(false) }
             readPlaybackAnchor()
             if case .synced(let lines)? = lyricFetch?.result {
@@ -4322,9 +4386,13 @@ struct LyricsPanel: View {
     /// Bar: finger moving up (content forward) slides it out, finger moving down brings it back (8pt hysteresis).
     /// Auto-follow resumes after the idle return, a track change, or reopening the lyrics.
     private func manualDrag(_ lines: [LyricLine]) -> some Gesture {
-        DragGesture(minimumDistance: 6)
-            .updating($dragLive) { _, live, _ in live = true }
+        DragGesture(minimumDistance: Lyrics.dragDistance, coordinateSpace: presentation == .detail ? .local : .global)
+            .updating($dragAxis) { value, axis, _ in
+                guard axis == nil else { return }
+                axis = presentation != .detail && Lyrics.isHorizontalDrag(value.translation) ? .horizontal : .vertical
+            }
             .onChanged { v in
+                guard presentation == .detail || dragAxis == .vertical else { return }
                 let ty = v.translation.height
                 if !dragging {
                     dragging = true
@@ -4344,6 +4412,7 @@ struct LyricsPanel: View {
                 withTransaction(t) { manualY = clampManual(dragBase + ty, lines: lines) }
             }
             .onEnded { v in
+                guard dragging else { return }
                 dragging = false
                 let target = clampManual(dragBase + v.predictedEndTranslation.height, lines: lines)
                 withAnimation(.spring(duration: Lyrics.fling, bounce: 0)) { manualY = target }
@@ -4371,13 +4440,21 @@ struct LyricsPanel: View {
 
     private struct TappedLine {
         let id: Int
+        let start: Double
         let end: Double
+
+        func contains(_ position: Double) -> Bool {
+            position >= start - LyricsSeek.tolerance && position < end
+        }
     }
 
     private func seek(to line: LyricLine, in lines: [LyricLine]) {
+        // A cancelled sleeve pan can deliver a line tap before its drag state resets.
+        guard presentation == .detail || (dragAxis == nil && !dragging) else { return }
         guard line.time.isFinite else { return }
         let target = LyricsTiming.audibleTime(for: line.time, duration: song.duration)
-        let tappedLine = TappedLine(id: line.id, end: LyricsTiming.audibleTime(for: lineEnd(lines, line.id), duration: song.duration))
+        let tappedLine = TappedLine(id: line.id, start: target,
+                                    end: LyricsTiming.audibleTime(for: lineEnd(lines, line.id), duration: song.duration))
         let fetch = lyricFetch
         let source = fetch?.source ?? "unknown"
         let recordID = fetch?.recordID ?? "nil"
@@ -4392,10 +4469,12 @@ struct LyricsPanel: View {
         let generation = seekGeneration
         let request = music.reservePlaybackRequest()
         Task { @MainActor in
-            onPlayedAlbum(collection)
+            // Detail starts its disc animation on tap. A sleeve updates the mini player only on acceptance.
+            if presentation == .detail { onPlayedAlbum(collection) }
             let accepted = await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)
-            guard accepted, music.isCurrentPlaybackRequest(request),
-                  generation == seekGeneration, music.isCurrent(song) else { return }
+            guard accepted, music.isCurrentPlaybackRequest(request) else { return }
+            if presentation != .detail { onPlayedAlbum(collection) }
+            guard generation == seekGeneration, music.isCurrent(song) else { return }
             requestSeek(to: target, tappedLine: tappedLine, line: line, source: source, recordID: recordID)
         }
     }
@@ -4409,6 +4488,14 @@ struct LyricsPanel: View {
         Task { @MainActor in
             let actual = await music.seekAndConfirm(to: target)
             guard generation == seekGeneration, music.isCurrent(song) else { return }
+            // A word-timed upgrade may have changed the line indices during
+            // the seek. Retain the player's time without pinning a stale row.
+            guard case .synced(let displayed)? = lyricFetch?.result,
+                  displayed.indices.contains(line.id), displayed[line.id] == line else {
+                readPlaybackAnchor()
+                resumeFollow()
+                return
+            }
             guard let actual else {
                 self.tappedLine = nil
                 LyricsTrace.log(String(format: "tap seek timeout line=%d lineTime=%.3f offset=%+.3f target=%.3f playerActual=%.3f source=%@ recordID=%@",
@@ -4430,9 +4517,14 @@ struct LyricsPanel: View {
         resumeFollow()
     }
 
-    private func clampManual(_ y: CGFloat, lines: [LyricLine]) -> CGFloat {
-        let contentH = lines.reduce(CGFloat(0)) { $0 + (lineHeights[$1.id] ?? Lyrics.estimatedLineH) }
+    private func contentHeight(_ lines: [LyricLine], heights: [Int: CGFloat]) -> CGFloat {
+        return lines.reduce(CGFloat(0)) { $0 + (heights[$1.id] ?? lyricEstimatedLineH) }
             + Lyrics.lineGap * CGFloat(max(0, lines.count - 1))
+    }
+
+    private func clampManual(_ y: CGFloat, lines: [LyricLine]) -> CGFloat {
+        let contentH = measuredContent.flatMap { $0.count == lines.count ? $0.height : nil }
+            ?? contentHeight(lines, heights: lineHeights)
         let top = viewportH / 3                       // first line can come down to 1/3 of the viewport
         let bottom = -(contentH - viewportH / 3)      // last line can go up to 1/3 of the viewport
         let total = min(top, max(bottom, followY + y))
@@ -4443,23 +4535,31 @@ struct LyricsPanel: View {
         guard lines.indices.contains(current), viewportH > 0 else { return 0 }
         var y = Lyrics.topInset + topExtend
         for i in 0..<current {
-            y += (lineHeights[i] ?? Lyrics.estimatedLineH) + Lyrics.lineGap
+            y += (lineHeights[i] ?? lyricEstimatedLineH) + Lyrics.lineGap
         }
-        y += (lineHeights[current] ?? Lyrics.estimatedLineH) / 2
+        y += (lineHeights[current] ?? lyricEstimatedLineH) / 2
         return viewportH * Lyrics.anchor.y - y
     }
 
-    /// 把当前行中心放到统一的歌词焦点位置。
-    /// animated=true：裸改 followY，让各行自己的 `.animation(scroll.delay(stagger))` 接力追（外层 withAnimation 会吞掉 delay）。
-    /// animated=false：瞬间到位（首帧 / 改尺寸 / 量到高度）。
-    private func snapFollow(_ current: Int, lines: [LyricLine], animated: Bool) {
+    private func snapFollow(_ current: Int, lines: [LyricLine], animated: Bool, previous: Int = -1) {
         let target = followOffset(current, lines: lines)
-        if abs(target - followY) < 0.5 { return }
-        if animated {
+        let delta = target - followY
+        guard abs(delta) >= 0.5 else { return }
+        if animated && tappedLine == nil && Lyrics.canStagger(from: previous, to: current, distance: delta) {
+            cascadeY += delta
             followY = target
+        } else if animated {
+            withAnimation(Lyrics.scroll) { followY = target }
         } else {
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { followY = target }
+            withTransaction(t) {
+                followY = target
+                if manual {
+                    // Keep the finger over the same line while the clock or measured heights change.
+                    manualY -= delta
+                    dragBase -= delta
+                }
+            }
         }
     }
 
@@ -4536,24 +4636,17 @@ private struct LyricHeightKey: PreferenceKey {
 
 // MARK: - t165u 逐字变黑（卡拉 OK）
 
-enum Karaoke {
-    static let maxLine: Double = 8          // 没有下一行 / 间隔过长时，一行最多填 8s
-}
-
 /// t297u: every lyric-timing knob and the time source in one place.
 /// Time source: the 4 Hz `PlaybackTimeline.position` sample (ApplicationMusicPlayer.playbackTime) extrapolated with
-/// wall-clock time since the sample (rate 1, capped at `maxExtrapolate`, 0 while paused). Callers add `lead`
-/// (wipe) or `lead + lineLead` (line switch: highlight / scale / follow scroll).
+/// elapsed time since the sample. Highlight and line changes share one offset so
+/// the last syllable can finish before the new line becomes active.
 enum LyricsTiming {
-    /// global lead: lyrics run this far ahead of the reported playback time
+    /// Use the audio timestamps by default, with an optional diagnostic override.
     static var lead: Double = {
         if let a = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--lyrics-lead=") }),
            let v = Double(a.dropFirst("--lyrics-lead=".count)) { return v }
-        return 0.20
+        return 0
     }()
-    /// extra lead for the line switch so the scale spring (0.55s) / follow scroll (0.45s) *land* on the timestamp
-    /// instead of starting at it (both reach ~90% after ≈ 0.6 × duration)
-    static var lineLead: Double = 0.15
     static let maxExtrapolate: Double = 0.5
     /// `--lyrics-timing-legacy`: Build 180 behaviour (line switch on the raw 4 Hz sample + 0.15s, wipe with no lead)
     static let legacy = ProcessInfo.processInfo.arguments.contains("--lyrics-timing-legacy")
@@ -4561,6 +4654,15 @@ enum LyricsTiming {
     static func playbackTime(anchorPos: Double, anchorDate: Date, at date: Date, playing: Bool) -> Double {
         guard playing else { return anchorPos }
         return anchorPos + min(maxExtrapolate, max(0, date.timeIntervalSince(anchorDate)))
+    }
+
+    /// A task can start after its line boundary on a busy frame. Wake immediately
+    /// in that case, but never advance past the clock's buffering limit.
+    static func boundaryDelay(next: Double, anchorPos: Double, anchorDate: Date, at date: Date) -> Double? {
+        let boundary = next - switchLead
+        guard boundary <= anchorPos + maxExtrapolate else { return nil }
+        let now = playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: date, playing: true)
+        return max(0, boundary - now)
     }
     /// t309u: user offset (更多 › 歌词 › 歌词偏移), ±1000ms in 50ms steps, UserDefaults; + = lyrics earlier
     static let offsetKey = "lyricsOffsetMs"
@@ -4574,31 +4676,9 @@ enum LyricsTiming {
     }
 
     static var wipeLead: Double { legacy ? 0 : lead + userOffset }
-    static var switchLead: Double { legacy ? 0.15 : lead + lineLead + userOffset }
+    static var switchLead: Double { legacy ? 0.15 : wipeLead }
     static func audibleTime(for lineTime: Double, duration: Double?) -> Double {
         min(max(0, lineTime - userOffset), duration ?? .greatestFiniteMagnitude)
-    }
-}
-
-/// t309u: global lyrics offset control. Self-contained (own @AppStorage) so it can move into the Settings sheet as is.
-struct LyricsOffsetMenu: View {
-    @AppStorage(LyricsTiming.offsetKey) private var ms = 0
-    var body: some View {
-        Menu {
-            Section(LyricsTiming.offsetLabel(ms)) {
-                Button(String(format: L("提前 %lld ms"), Int64(LyricsTiming.offsetStep)), systemImage: "plus") { ms = LyricsTiming.clampOffset(ms + LyricsTiming.offsetStep) }
-                    .disabled(ms >= LyricsTiming.offsetRange.upperBound)
-                    .menuActionDismissBehavior(.disabled)
-                Button(String(format: L("延后 %lld ms"), Int64(LyricsTiming.offsetStep)), systemImage: "minus") { ms = LyricsTiming.clampOffset(ms - LyricsTiming.offsetStep) }
-                    .disabled(ms <= LyricsTiming.offsetRange.lowerBound)
-                    .menuActionDismissBehavior(.disabled)
-            }
-            Section {
-                Button(L("恢复为 0"), systemImage: "arrow.counterclockwise") { ms = 0 }.disabled(ms == 0)
-            }
-        } label: {
-            Label { Text(L("歌词偏移")); Text(LyricsTiming.offsetLabel(ms)) } icon: { Image(systemName: "timer") }
-        }
     }
 }
 
@@ -4619,51 +4699,27 @@ struct KaraokeLine: View {
     @State private var clock = KaraokeClock()
     @Environment(\.detailLive) private var live   // 343 perf
 
-    /// 有效字：CJK / 字母 / 数字记 1，空格与标点记 0
-    private static func weight(_ c: Character) -> Double {
-        c.isLetter || c.isNumber ? 1 : 0
+    /// Finish each glyph inside its own sung interval. A trailing 2.5-glyph
+    /// ramp left a finished syllable dim until the next syllable was sung.
+    static func highlight(progress: Double, start: Double, glyphWidth: Double = 1) -> Double {
+        let u = max(0, min(1, (progress - start) / glyphWidth))
+        return u * u * (3 - 2 * u)
     }
-
-    /// 已唱字数（含小数）
-    private func filled(at t: Double) -> Double {
-        let cs = chars
-        if let marks = line.marks, !marks.isEmpty {
-            // 词级时间戳：在相邻两个标记之间按字线性插值
-            let pts = [LyricLine.Mark(char: 0, time: line.time)] + marks + [LyricLine.Mark(char: cs.count, time: end)]
-            for k in 0..<(pts.count - 1) where t < pts[k + 1].time {
-                let a = pts[k], b = pts[k + 1]
-                let f = b.time > a.time ? max(0, (t - a.time) / (b.time - a.time)) : 1
-                return Double(a.char) + f * Double(b.char - a.char)
-            }
-            return Double(cs.count)
-        }
-        let total = cs.reduce(0) { $0 + Self.weight($1) }
-        guard total > 0 else { return Double(cs.count) }
-        var target = max(0, min(1, (t - line.time) / max(0.01, end - line.time))) * total
-        for (i, c) in cs.enumerated() {
-            let w = Self.weight(c)
-            if w == 0 { continue }
-            if target < w { return Double(i) + target / w }
-            target -= w
-        }
-        return Double(cs.count)
-    }
-
-    /// t240u：已唱 → 1.0，未唱 → 0.5；边界是约 2.5 个字宽的柔和渐变带，随进度由左到右线性推进（无回弹）。
-    /// 逐字着色（而非整块蒙版），多行折行时也是一行一行擦亮。
-    static let softWidth: Double = 2.5
 
     var body: some View {
+        let highlight = LyricHighlight(line: line, end: end)
+        let lead = LyricsTiming.wipeLead
+        let count = line.text.count
         // 343 perf: 60 Hz cap (the wipe band moves a few px per frame; 120 Hz doubled the work while lyrics play)
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !playing || !live)) { tl in
             let t = LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: tl.date, playing: playing)
-            let n = clock.monotonic(filled(at: t + LyricsTiming.wipeLead), line: line.id)
+            let filled = highlight.progress(at: t + lead)
+            let n = clock.monotonic(filled, line: line.id,
+                                    sample: anchorPos, playing: playing)
             if #available(iOS 18.0, *) {
-                // t244u：TextRenderer 逐字绘制 —— 擦亮 0.5 → 1.0、已唱字上浮 2pt、正在唱的字柔光（只这一行逐帧）
                 Text(verbatim: line.text)
-                    .font(Lyrics.font)
                     .foregroundStyle(theme.ink)
-                    .textRenderer(KaraokeRenderer(n: n, count: chars.count, soft: Self.softWidth, glow: theme.ink))
+                    .textRenderer(KaraokeRenderer(n: n, count: count))
             } else {
                 legacy(n)
             }
@@ -4673,22 +4729,19 @@ struct KaraokeLine: View {
     private func legacy(_ n: Double) -> Text {
         do {
             let cs = chars
-            let w = Self.softWidth
-            // [0, lit) 全亮；[lit, dim) 渐变带；[dim, end) 未唱
-            let lit = max(0, min(cs.count, Int(floor(n - w))))
+            let lit = max(0, min(cs.count, Int(floor(n))))
             let dimStart = max(lit, min(cs.count, Int(ceil(n))))
-            let hi = theme.ink, lo = theme.ink.opacity(Lyrics.unsungOpacityLive)
+            let hi = theme.ink, lo = theme.ink.opacity(Lyrics.unsungOpacity)
             var text = Text(verbatim: String(cs[0..<lit])).foregroundColor(hi)
             for i in lit..<dimStart {
-                let u = max(0, min(1, (n - Double(i)) / w))
-                let k = u * u * (3 - 2 * u)
-                let o = Lyrics.unsungOpacityLive + (1 - Lyrics.unsungOpacityLive) * k
+                let k = Self.highlight(progress: n, start: Double(i))
+                let o = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * k
                 text = Text("\(text)\(Text(verbatim: String(cs[i])).foregroundColor(theme.ink.opacity(o)))")
             }
             if dimStart < cs.count {
                 text = Text("\(text)\(Text(verbatim: String(cs[dimStart...])).foregroundColor(lo))")
             }
-            return text.font(Lyrics.font)
+            return text
         }
     }
 }
@@ -4714,8 +4767,14 @@ final class LineHold {
 final class KaraokeClock {
     private var last: Double = -1
     private var lineID: Int = -1
-    func monotonic(_ n: Double, line: Int) -> Double {
-        if line != lineID { lineID = line; last = n; return n }
+    private var lastSample: Double = 0
+    func monotonic(_ n: Double, line: Int, sample: Double, playing: Bool) -> Double {
+        defer { lastSample = sample }
+        if line != lineID || !playing || sample < lastSample {
+            lineID = line
+            last = n
+            return n
+        }
         if n < last && last - n < 1 { return last }
         last = n
         return n
@@ -4727,73 +4786,33 @@ final class KaraokeClock {
 struct KaraokeRenderer: TextRenderer {
     var n: Double
     var count: Int
-    var soft: Double
-    var glow: Color   // t253u：保留参数；浮动不再用阴影发光
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        _ = glow
-        let slices = layout.flatMap { $0 }.flatMap { $0 }
-        let scale = Double(max(1, count)) / Double(max(1, slices.count))
-        for (g, slice) in slices.enumerated() {
+        let runs = layout.joined()
+        let glyphs = runs.reduce(0) { $0 + $1.count }
+        let scale = Double(max(1, count)) / Double(max(1, glyphs))
+        for (g, slice) in runs.joined().enumerated() {
             let i = Double(g) * scale
-            let u = max(0, min(1, (n - i) / soft))
-            let k = u * u * (3 - 2 * u)
+            let k = KaraokeLine.highlight(progress: n, start: i, glyphWidth: scale)
             var c = ctx
             // t253u：上浮用曲线进度；不做 shadow（避免字形视觉中心与浮动错位）
             let rise = Lyrics.liftProgress(k)
-            c.opacity = Lyrics.unsungOpacityLive + (1 - Lyrics.unsungOpacityLive) * k
+            c.opacity = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * k
             c.translateBy(x: 0, y: -Lyrics.lift * rise)
             c.draw(slice)
         }
     }
 }
 
-extension Color {
-    /// 线性 RGB 插值（用于边界字的灰 → 黑过渡）
-    static func mix(_ a: Color, _ b: Color, _ t: Double) -> Color {
-        let ua = UIColor(a), ub = UIColor(b)
-        var (r1, g1, b1, a1): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        var (r2, g2, b2, a2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        ua.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
-        ub.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-        let k = CGFloat(max(0, min(1, t)))
-        return Color(red: r1 + (r2 - r1) * k, green: g1 + (g2 - g1) * k, blue: b1 + (b2 - b1) * k,
-                     opacity: a1 + (a2 - a1) * k)
-    }
-}
-
-
 /// t343u: pager peek + one-time swipe hint values
 struct PagerPeek {
     let coverName: String
     let artwork: Artwork?
     let official: OfficialCoverQuery?
+    var collectionID: String? = nil
     var hasCollection = false   // t363u: has a play button slot
     var discPulled = false
 }
-enum SwipeHint {
-    static let swing: CGFloat = 0.22   // t373u: 22% of the page width (~88pt) each way (was 0.15; t357u 0.4 → 0.15)
-    static let hold: Double = 0.15     // t357u: s held at each side (was 0.25)
-    static let spring: Double = 0.45   // t357u: swing spring response (was 0.55 left / 0.7 right / 0.55 centre)
-    static let log = ProcessInfo.processInfo.arguments.contains("--log-hints")
-        || ProcessInfo.processInfo.arguments.contains("--log-prefetch")
-    static let opens = DetailHintHistory.maxAttempts
-    static let nudge: CGFloat = 30     // pt the pager shifts left once
-    static let delay: Double = 0.6     // s after the cover lands
-    static let gap: Double = 2         // t372u: s between the last return to centre and the lyrics press (was 0.5)
-    static let midPause: Double = 0.5  // t372u: s at centre between the left and the right swing
-    static let lyricsHold: Double = 1  // s the demo stays on the lyrics side
-    static let playbackHold: Double = 1
-    static let pressScale: CGFloat = 0.85   // t369u: simulated lyrics-button press
-    static let pressBrighten: Double = 0.08
-    static let pressDown: Double = 0.15     // s held down
-    static let pressGap: Double = 0.1       // s after release before the flip
-    static let coverPressScale: CGFloat = 0.97   // t371u: simulated cover press (visual only)
-    static let coverPressDown: Double = 0.12
-    static let coverPressGap: Double = 0.25
-    @MainActor static var resetRequested = ProcessInfo.processInfo.arguments.contains("--reset-swipe-hint")
-}
-
 /// t352u: cover button row (bottom-left of the sleeve/vinyl frame)
 enum CoverButtons {
     static let spacing: CGFloat = 8
@@ -4831,10 +4850,6 @@ struct AlbumColorBackdrop: View {
     /// 339 (t1143u): [] for the mini-bar sheet (its page ignores every edge → the backdrop is a plain child that moves
     /// with the content in the same frame); .all elsewhere (unchanged)
     var ignoreEdges: Edge.Set = .all
-    /// 491: crate preview only. Lighter black veil and a less-dark grey
-    /// fallback, applied at display time so the shared render cache (and
-    /// the playback-page / old-home backdrops) stay unchanged.
-    var crateWash: Bool = false
     @State private var image: UIImage?
     @State private var imageKey = ""
     @State private var veil: Double = 0.35
@@ -4870,7 +4885,7 @@ struct AlbumColorBackdrop: View {
                 }
             }
             .overlay { MotionArtworkLayer(collection: collection, active: videoActive) }   // 301
-            .overlay { Color.black.opacity(image == nil ? emptyVeil : displayVeil) }
+            .overlay { Color.black.opacity(image == nil ? 0.45 : veil) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .ignoresSafeArea(.container, edges: ignoreEdges)
@@ -4886,13 +4901,8 @@ struct AlbumColorBackdrop: View {
 
     private var fallback: Color {
         if let bg = collection?.artwork?.backgroundColor { return Color(cgColor: bg) }
-        return Color(white: crateWash ? 0.22 : 0.16)
+        return Color(white: 0.16)
     }
-
-    /// Playback page keeps the cached veil; crate wash only lightens the
-    /// on-screen overlay so scrolling still holds one colour, then fades once.
-    private var displayVeil: Double { crateWash ? min(veil * 0.55, 0.28) : veil }
-    private var emptyVeil: Double { crateWash ? 0.18 : 0.45 }
 
     private func load() async {
         let k = key
@@ -4915,6 +4925,8 @@ struct AlbumColorBackdrop: View {
     /// 342: the backdrop for this album is ready (the mini-bar open waits for it, bounded, with the track list)
     @MainActor static func isReady(_ c: MusicCollection) -> Bool { cache[c.id] != nil }
     @MainActor static func isPending(_ c: MusicCollection) -> Bool { inflight[c.id] != nil }
+    /// The one-cover wall keeps its own bitmap but uses the detail's contrast for white lyrics.
+    @MainActor static func dimming(for key: String) -> Double { max(0.3, cache[key]?.1 ?? 0.45) }
     @MainActor static func prefetch(_ c: MusicCollection, seed: UIImage? = nil) {
         guard cache[c.id] == nil, inflight[c.id] == nil else { return }
         Task { _ = await compute(key: c.id, collection: c, coverName: "", seed: seed) }
@@ -4932,7 +4944,7 @@ struct AlbumColorBackdrop: View {
                 source = OfficialCoverStore.shared.cachedImage(for: c.officialQuery.id)
                 if source == nil, let art = c.artwork, let url = art.url(width: 160, height: 160) {
                     source = ArtworkCache.shared.preview(for: art)
-                    if source == nil, url.scheme?.hasPrefix("http") == true {
+                    if source == nil, url.scheme?.hasPrefix("http") == true || url.scheme == "vinyl-demo" {
                         source = await ArtworkCache.shared.image(for: url, pixelSize: 160)
                     }
                 }
@@ -4990,7 +5002,36 @@ struct AlbumColorBackdrop: View {
     /// 333: every variant the album has (key → HLS url); [] = none / failed
     private static var cache: [String: [String: URL]] = [:]
     private static var inflight: [String: Task<[String: URL], Never>] = [:]
+    private static var catalogPages: [String: (storefront: String, id: String)] = [:]
+    private static var wallCache: [String: (until: Date, artwork: AlbumMotionPage.Artwork?)] = [:]
     static var loggedKeys = false
+
+    /// Only the settled full-screen wall uses the page fallback. Never perform
+    /// web lookups for the library survey, the shelf or adjacent scroll targets.
+    static func wallArtwork(for c: MusicCollection) async -> AlbumMotionPage.Artwork? {
+        guard case .album = c else { return nil }
+        if let cached = wallCache[c.id], cached.until > Date() { return cached.artwork }
+        let page: (storefront: String, id: String)?
+        if let track = DemoLibrary.songs(for: c)?.first {
+            // Bundled preview IDs are local, not Apple Music catalog IDs.
+            let sf = Locale.current.region?.identifier.lowercased() ?? "us"
+            let id = await AlbumMotionPage.previewID(album: c.title, track: track.title, artist: track.artistName)
+            page = id.map { (sf, $0) }
+        } else {
+            if let official = await url(for: c) { return .init(url: official, lightBackground: false) }
+            page = catalogPages[c.id]
+        }
+        guard !Task.isCancelled, let page else { return nil }
+        do {
+            let result = try await AlbumMotionPage.fetch(storefront: page.storefront, albumID: page.id)
+            guard !Task.isCancelled else { return nil }
+            wallCache[c.id] = (Date().addingTimeInterval(1800), result)
+            return result
+        } catch {
+            // Don't cache a network failure as a missing video.
+            return nil
+        }
+    }
 
     /// 301: the page background — tall cut first
     static func url(for c: MusicCollection) async -> URL? {
@@ -5011,7 +5052,7 @@ struct AlbumColorBackdrop: View {
         if let t = inflight[k] { return await t.value }
         let t = Task<[String: URL], Never> { @MainActor in
             var catalogID: String? = catalog ? album.id.rawValue : nil
-            if catalogID == nil,
+            if catalogID == nil, !DemoLibrary.isDemo(c),
                let rel = URL(string: "https://api.music.apple.com/v1/me/library/albums/\(album.id.rawValue)/catalog"),
                let r = try? await MusicDataRequest(urlRequest: URLRequest(url: rel)).response(),
                let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
@@ -5023,6 +5064,7 @@ struct AlbumColorBackdrop: View {
             if catalogID == nil { catalogID = await catalogMatch(album) }
             guard let catalogID else { MotionLog.write("\(album.title): no catalog id (relationship + search)"); return [:] }
             let sf = (try? await MusicDataRequest.currentCountryCode) ?? "us"
+            catalogPages[k] = (sf, catalogID)
             guard let u = URL(string: "https://api.music.apple.com/v1/catalog/\(sf)/albums/\(catalogID)?extend=editorialVideo"),
                   let r = try? await MusicDataRequest(urlRequest: URLRequest(url: u)).response(),
                   let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
@@ -5067,11 +5109,95 @@ struct AlbumColorBackdrop: View {
 
 }
 
+/// The public album header can contain motion art when the catalog omits it.
+/// Read only the requested album's own header. Missing fields mean static art.
+enum AlbumMotionPage {
+    struct Artwork: Sendable {
+        let url: URL
+        let lightBackground: Bool
+    }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 10
+        return URLSession(configuration: config)
+    }()
+
+    // Match the English preview metadata in its source catalog. The actual
+    // motion page always uses the listener's storefront.
+    static func previewID(album: String, track: String, artist: String) async -> String? {
+        var query = URLComponents(string: "https://itunes.apple.com/search")
+        query?.queryItems = [
+            .init(name: "term", value: "\(track) \(artist)"), .init(name: "country", value: "us"),
+            .init(name: "entity", value: "song"), .init(name: "media", value: "music"), .init(name: "limit", value: "12")
+        ]
+        guard let url = query?.url, let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host == "itunes.apple.com",
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let songs = json["results"] as? [[String: Any]] else { return nil }
+        let match = songs.first {
+            $0["collectionName"] as? String == album && $0["trackName"] as? String == track
+                && $0["artistName"] as? String == artist
+        }
+        return (match?["collectionId"] as? Int).map(String.init)
+    }
+
+    static func fetch(storefront: String, albumID: String, followStorefront: Bool = true) async throws -> Artwork? {
+        guard storefront.count == 2, storefront.allSatisfy(\.isLetter),
+              !albumID.isEmpty, albumID.allSatisfy(\.isNumber),
+              let url = URL(string: "https://music.apple.com/\(storefront)/album/\(albumID)") else { return nil }
+        let (data, response) = try await session.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              response.url?.host == "music.apple.com", response.url?.scheme == "https" else {
+            throw URLError(.badServerResponse)
+        }
+        try Task.checkCancellation()
+        // When locale and storefront differ Apple can redirect to /<country>/new.
+        // Retry the same ID once in that storefront, never read the landing page.
+        if followStorefront, let path = response.url?.pathComponents, path.count == 3,
+           path[2] == "new", path[1] != storefront {
+            return try await fetch(storefront: path[1], albumID: albumID, followStorefront: false)
+        }
+        guard response.url?.lastPathComponent == albumID else { throw URLError(.badServerResponse) }
+        return video(in: data, albumID: albumID)
+    }
+
+    static func video(in data: Data, albumID: String) -> Artwork? {
+        typealias Object = [String: Any]
+        guard data.count < 4_000_000, let html = String(data: data, encoding: .utf8),
+              let marker = html.range(of: #"id="serialized-server-data""#),
+              let start = html[marker.upperBound...].firstIndex(of: ">"),
+              let end = html[start...].range(of: "</script>")?.lowerBound else { return nil }
+        let body = Data(html[html.index(after: start)..<end].utf8)
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? Object,
+              let page = (json["data"] as? [Object])?.first?["data"] as? Object,
+              let sections = page["sections"] as? [Object],
+              let header = sections.lazy.compactMap({ $0["items"] as? [Object] }).joined()
+                .first(where: { $0["id"] as? String == "album-detail-header - \(albumID)" }) else { return nil }
+        for field in ["tallVideoArtwork", "videoArtwork"] {
+            guard let artwork = header[field] as? Object,
+                  let variants = artwork["dictionary"] as? [String: Object] else { continue }
+            for key in ["motionDetailTall", "motionTallVideo3x4", "motionDetailSquare", "motionSquareVideo1x1"] {
+                guard let path = variants[key]?["video"] as? String,
+                      let url = URL(string: path), url.scheme == "https", url.pathExtension == "m3u8",
+                      let host = url.host, host.hasSuffix(".itunes.apple.com") || host.hasSuffix(".mzstatic.com")
+                else { continue }
+                let preview = variants[key]?["previewFrame"] as? Object
+                return Artwork(url: url, lightBackground: preview?["textColor1"] as? String == "000000")
+            }
+        }
+        return nil
+    }
+}
+
 /// muted, looping AVPlayerLayer; `active` false → paused and the item released
 struct MotionArtworkVideo: UIViewRepresentable {
     let url: URL
     let active: Bool
-    var onReady: () -> Void
+    var onReady: (() -> Void)? = nil
 
     final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -5080,6 +5206,17 @@ struct MotionArtworkVideo: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         var readyObs: NSKeyValueObservation?
+
+        func clear() {
+            readyObs = nil
+            player?.pause()
+            looper?.disableLooping()
+            player?.removeAllItems()
+            playerLayer.player = nil
+            player = nil
+            looper = nil
+            url = nil
+        }
     }
 
     func makeUIView(context: Context) -> PlayerView {
@@ -5093,7 +5230,7 @@ struct MotionArtworkVideo: UIViewRepresentable {
     func updateUIView(_ v: PlayerView, context: Context) {
         if active {
             if v.url != url || v.player == nil {
-                teardown(v)
+                v.clear()
                 let item = AVPlayerItem(url: url)
                 item.preferredPeakBitRate = 2_500_000   // it is blurred anyway
                 let p = AVQueuePlayer()
@@ -5105,14 +5242,22 @@ struct MotionArtworkVideo: UIViewRepresentable {
                 v.player = p
                 v.url = url
                 v.playerLayer.player = p
+                // Local scenes already display their first frame. Observe only for a fade or diagnostics.
                 let ready = onReady
-                v.readyObs = v.playerLayer.observe(\.isReadyForDisplay, options: [.new]) { layer, _ in
-                    guard layer.isReadyForDisplay else { return }
-                    DispatchQueue.main.async { ZoomLog.log("VIDEO ready \(url.lastPathComponent)"); ready() }
+                if ready != nil || ZoomLog.enabled {
+                    v.readyObs = v.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak v] layer, _ in
+                        guard layer.isReadyForDisplay else { return }
+                        DispatchQueue.main.async { [weak v] in
+                            guard let v, v.url == url, v.readyObs != nil else { return }
+                            v.readyObs = nil
+                            ZoomLog.log("VIDEO ready \(url.lastPathComponent)")
+                            ready?()
+                        }
+                    }
                 }
                 ZoomLog.log("VIDEO start \(url.lastPathComponent)")
             }
-            if v.player?.timeControlStatus != .playing { v.player?.play() }
+            if v.player?.timeControlStatus == .paused { v.player?.play() }
         } else if let p = v.player, p.timeControlStatus != .paused {
             ZoomLog.log("VIDEO pause")
             p.pause()   // released when the layer leaves the hierarchy (dismantleUIView)
@@ -5120,20 +5265,7 @@ struct MotionArtworkVideo: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ v: PlayerView, coordinator: ()) {
-        v.readyObs = nil
-        v.player?.pause()
-        v.looper?.disableLooping()
-        v.playerLayer.player = nil
-        v.player = nil; v.looper = nil; v.url = nil
-    }
-
-    private func teardown(_ v: PlayerView) {
-        v.readyObs = nil
-        v.player?.pause()
-        v.looper?.disableLooping()
-        v.player?.removeAllItems()
-        v.playerLayer.player = nil
-        v.player = nil; v.looper = nil; v.url = nil
+        v.clear()
     }
 }
 
@@ -5172,7 +5304,9 @@ struct MotionArtworkLayer: View {
             guard !Task.isCancelled, collection?.id == c.id else { return }
             url = u
         }
-        .onChange(of: on) { _, now in
+        // t1868u: only leave the page (active) clears the layer. scenePhase inactive
+        // pauses the player via active: on; keep shown so resume does not fade in again.
+        .onChange(of: active) { _, now in
             if !now { withAnimation(.easeOut(duration: 0.25)) { shown = false } }
         }
         .onChange(of: collection?.id) { _, _ in
@@ -5183,12 +5317,30 @@ struct MotionArtworkLayer: View {
 }
 
 
+/// Center the CD in the wide column and keep pager peeks out of the track list.
+private struct DetailArtworkColumn: ViewModifier {
+    let width: CGFloat?
+    let topInset: CGFloat
+
+    func body(content: Content) -> some View {
+        if let width {
+            content
+                .frame(width: width)
+                .padding(.vertical, DS.contentInset)
+                .clipped()
+        } else {
+            content.padding(.top, topInset)
+        }
+    }
+}
+
 /// the cover buttons' placement — 320: with the jewel case, a static spot at the track list's top-left: the content
-/// inset on the left, 12 pt under the case's lowest point closed or open (JewelCaseOpen.lowestY), above the list;
+/// inset on the left, 32 pt under the lower of the open and closed case edges, above the list;
 /// otherwise the old sleeve's bottom-left
 private struct CaseOrSleeveAnchor: ViewModifier {
     let caseMode: Bool
     let pageWidth: CGFloat
+    let caseControlsY: CGFloat
     /// 343 perf: the sleeve rect follows the live lid progress (observed here only); nil → `pull`
     let lid: LidProgress?
     let pull: CGFloat
@@ -5206,7 +5358,7 @@ private struct CaseOrSleeveAnchor: ViewModifier {
         content
             .frame(width: max(1, pageWidth - 2 * DS.contentInset), alignment: .leading)
             .offset(x: DS.contentInset - (pageWidth - DS.sleeve) / 2,
-                    y: JewelCaseOpen<EmptyView, EmptyView>.lowestY(pageWidth: pageWidth) + 32)
+                    y: caseControlsY)
     }
     private func sleeveBody(_ content: Content, _ sleeve: CGRect) -> some View {
         content
@@ -5230,10 +5382,20 @@ struct LiveSleeve: View {
     let pageWidth: CGFloat
     let hold: Bool
     var onCoverResolved: ((UIImage?) -> Void)? = nil
+    var backTracks: CaseTrackPage? = nil
+    var backInlayAccent: Color = .white
+    var backInlaySeed: String = ""
+    var backInlayFooter: [String] = []
+    var discLettering: DiscLettering = .init()
     var body: some View {
         SleeveArtwork(coverName: coverName, artwork: artwork, official: official, snapshot: snapshot,
                       pull: lid.value, flip: flip, spin: .zero, spinClock: spinClock, pageWidth: pageWidth,
-                      holdPulledScale: hold, onCoverResolved: onCoverResolved)
+                      holdPulledScale: hold, onCoverResolved: onCoverResolved,
+                      backTracks: backTracks,
+                      backInlayAccent: backInlayAccent,
+                      backInlaySeed: backInlaySeed,
+                      backInlayFooter: backInlayFooter,
+                      discLettering: discLettering)
     }
 }
 
@@ -5289,15 +5451,20 @@ struct ColorBlobBackdrop: View {
 
     var body: some View {
         // 343 perf: 20 fps (was 30) — 20–40 s Lissajous drift moves < 2 pt per frame; full-screen Canvas while the
-        // detail page sits open playing
-        Group {
-            if isPaused {
-                surface(at: phase.time(at: Date().timeIntervalSince(Self.t0)))
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
-                    surface(at: phase.time(at: tl.date.timeIntervalSince(Self.t0)))
-                }
-            }
+        // detail page sits open playing.
+        // t1868u: keep one TimelineView and pause it. Swapping the TimelineView out for a static surface on
+        // scenePhase != .active (background) and back in on foreground rebuilt the opaque async Canvas for a
+        // blank frame — the whole wash flashed. Disc/mini TimelineViews already use paused:; match them.
+        let base = baseColor ?? colors.min { lum($0) < lum($1) } ?? SIMD3(0.1, 0.1, 0.1)
+        let fill = color(base * 0.7)
+        let gradients = colors.map { rgb in
+            let c = color(rgb)
+            return Gradient(stops: [.init(color: c.opacity(0.9), location: 0),
+                                    .init(color: c.opacity(0.45), location: 0.45),
+                                    .init(color: c.opacity(0), location: 1)])
+        }
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: isPaused)) { tl in
+            surface(at: phase.time(at: tl.date.timeIntervalSince(Self.t0)), fill: fill, gradients: gradients)
         }
         .onAppear {
             phase.setPaused(isPaused, at: Date().timeIntervalSince(Self.t0))
@@ -5307,20 +5474,16 @@ struct ColorBlobBackdrop: View {
         }
     }
 
-    private func surface(at t: TimeInterval) -> some View {
+    private func surface(at t: TimeInterval, fill: Color, gradients: [Gradient]) -> some View {
         Canvas(opaque: true, rendersAsynchronously: true) { ctx, size in
-                let base = baseColor ?? colors.min { lum($0) < lum($1) } ?? SIMD3(0.1, 0.1, 0.1)
-                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(color(base * 0.7)))
+                ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(fill))
                 let R = max(size.width, size.height)
-                for (i, c) in colors.enumerated() {
+                for (i, g) in gradients.enumerated() {
                     let fi = Double(i)
                     let px = 0.5 + 0.38 * sin(t * (0.16 + 0.03 * fi) + fi * 1.9)
                     let py = 0.45 + 0.36 * cos(t * (0.12 + 0.025 * fi) + fi * 2.7)
                     let center = CGPoint(x: px * size.width, y: py * size.height)
                     let r = R * (0.55 + 0.12 * sin(t * 0.09 + fi))
-                    let g = Gradient(stops: [.init(color: color(c).opacity(0.9), location: 0),
-                                             .init(color: color(c).opacity(0.45), location: 0.45),
-                                             .init(color: color(c).opacity(0), location: 1)])
                     ctx.fill(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)),
                              with: .radialGradient(g, center: center, startRadius: 0, endRadius: r))
                 }
@@ -5376,53 +5539,34 @@ private struct DetailPlaybackGlassButton: View {
     @Binding var feedback: PlaybackButtonFeedback
     let isPlaying: Bool
     let ink: Color
+    let iconOnly: Bool
     var rowRequestPending = false
-    var swipePlaybackPending = false
+    var autoplayPending = false
     let action: () -> Void
-    private struct Observation: Equatable {
-        let generation: Int
-        let target: Bool?
-        let actual: Bool
-        let accepted: Bool
-        let preparing: Bool
-    }
     var body: some View {
         let displayed = feedback.displayed(actual: isPlaying)
-        let observation = Observation(generation: feedback.generation, target: feedback.target,
-                                      actual: isPlaying, accepted: feedback.accepted,
-                                      preparing: music.isPreparing)
+        let disabled = autoplayPending || feedback.target != nil
         GlassCircleButton(systemImage: displayed ? "pause.fill" : "play.fill",
                           accessibilityText: displayed ? L("暂停") : L("播放"),
                           ink: ink, replaceSymbol: true,
-                          caption: displayed ? L("暂停") : L("播放"),
+                          caption: iconOnly ? nil : (displayed ? L("暂停") : L("播放")),
                           dimsContentWithOpacity: true) {
             // The page captures this intent and updates feedback synchronously before starting its worker.
             action()
         }
-        .disabled(swipePlaybackPending || feedback.target != nil)
+        .disabled(disabled)
+        .overlay {
+            // The button is offset below the sleeve. Keep taps inside its
+            // visible bounds, even when the native control is disabled.
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { if !disabled { action() } }
+                .accessibilityHidden(true)
+        }
         .accessibilityLabel(displayed ? L("暂停") : L("播放"))
         .onChange(of: music.playbackRequestRevision) { _, _ in
             guard !rowRequestPending else { return }
             feedback.finish(accepted: music.playbackRequestAccepted)
         }
-        .onChange(of: music.demoUnavailable) { _, unavailable in
-            if unavailable { feedback.finish(accepted: false) }
-        }
-        .task(id: observation) {
-            guard observation.target == observation.actual, observation.accepted,
-                  !observation.preparing else { return }
-            do { try await Task.sleep(for: .milliseconds(650)) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            feedback.confirm(actual: observation.actual, generation: observation.generation)
-        }
-        .task(id: feedback.generation) {
-            guard feedback.target != nil else { return }
-            let generation = feedback.generation
-            do { try await Task.sleep(for: .seconds(12)) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            feedback.expire(generation: generation)
-        }
+        .modifier(PlaybackFeedbackLifecycle(feedback: $feedback, isPlaying: isPlaying))
     }
 }

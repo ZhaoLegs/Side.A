@@ -38,7 +38,8 @@ checks = {
     and "if music.isCurrent(song)" in panel
     and "let request = music.reservePlaybackRequest()" in panel
     and "await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)" in panel
-    and "guard accepted, music.isCurrentPlaybackRequest(request)," in panel
+    and "guard accepted, music.isCurrentPlaybackRequest(request)" in panel
+    and "generation == seekGeneration, music.isCurrent(song)" in panel
     and "private func requestSeek(to target: Double, tappedLine: TappedLine, line: LyricLine," in panel
     and "await music.seekAndConfirm(to: target)" in panel,
     # Reproduced in native SwiftUI: after -174pt offset, tapping visible row 5 hit row 2.
@@ -46,11 +47,13 @@ checks = {
     "lyric_hit_region_moves_with_the_visible_row": row.index(".contentShape(Rectangle())")
     < row.index(".onTapGesture { seek(to: line, in: lines) }")
     < row.index(".scaleEffect(")
-    < row.index(".offset(y: renderedFollowY)")
-    < row.index(".offset(y: manualY)"),
+    < row.index(".offset(y: cascadeY)")
+    and ".offset(y: renderedFollowY - cascadeY + manualY)" in panel,
     "tapped_line_stays_active_until_its_next_boundary": "@State private var tappedLine: TappedLine?" in panel
-    and "if let tappedLine, base < tappedLine.end { return tappedLine.id }" in panel
-    and "let tappedLine = TappedLine(id: line.id, end: LyricsTiming.audibleTime(for: lineEnd(lines, line.id), duration: song.duration))" in panel
+    and "if let tappedLine, tappedLine.contains(base) { return tappedLine.id }" in panel
+    and "let tappedLine = TappedLine(id: line.id, start: target," in panel
+    and "end: LyricsTiming.audibleTime(for: lineEnd(lines, line.id), duration: song.duration))" in panel
+    and "if let tappedLine, !tappedLine.contains(p)" in panel
     and "lineHold.reset()" in panel,
     "seek_updates_timeline_without_a_stale_player_read": "player.playbackTime = target" in store
     and "position = target" in store,
@@ -75,7 +78,7 @@ checks = {
     and "recordID=" in panel,
     "lyrics_source_prefers_exact_album_and_tighter_duration": "let exactAlbum = candidates.filter" in lyrics_data
     and "static var searchTolerance: Double { LyricsTrace.legacy ? 3 : 2 }" in lyrics_data
-    and "static let current = 7" in lyrics_data,
+    and "static let current = 8" in lyrics_data,
     "lyrics_cache_is_scoped_to_album": 'let albumKey = Self.albumIdentity(Self.simplified(album ?? ""))' in lyrics_data
     and "let albumKey = LyricsQuery.albumIdentity(album)" in source
     and "func peekFetch(_ title: String, _ artist: String, album: String?, duration: Double?)" in source

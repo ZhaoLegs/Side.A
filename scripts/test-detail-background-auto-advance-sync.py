@@ -7,6 +7,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
 library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
 
 detail_start = library.index("private func followAutoAdvance")
 detail_end = library.index("\n    private func jumpToAlbum", detail_start)
@@ -15,7 +16,10 @@ follow = library[detail_start:detail_end]
 checks = {
     "store_can_sync_immediately": "func refreshPlaybackState()" in store
     and "syncPlayback()" in store[store.index("func refreshPlaybackState()"):store.index("private func syncPlayback")],
-    "foreground_syncs_player_before_following": "music.refreshPlaybackState()\n                    followAutoAdvance(\"foreground\")" in library,
+    "foreground_syncs_player_before_following": "UIApplication.willEnterForegroundNotification" in app
+    and "withTransaction(quiet) { music.refreshPlaybackState() }" in app
+    and 'followAutoAdvance("foreground")' in library
+    and "music.refreshPlaybackState()" not in library,
     "foreground_uses_direct_detail_sync": 'if why == "foreground"' in follow
     and "jumpToAlbum(to)" in follow,
     "foreground_restores_playing_disc": "ensureDiscOutIfPlaying(after: 0)" in follow,

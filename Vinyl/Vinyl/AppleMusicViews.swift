@@ -4,288 +4,6 @@ import ImageIO
 import CoreImage
 import UniformTypeIdentifiers
 
-struct MusicArtwork: View {
-    let artwork: Artwork?
-    var size: CGFloat = 72
-
-    var body: some View {
-        Group {
-            if let artwork {
-                ArtworkImage(artwork, width: size, height: size)
-            } else {
-                ZStack {
-                    Color.secondary.opacity(0.1)
-                    Image(systemName: "music.note").foregroundStyle(.secondary)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .accessibilityHidden(true)
-    }
-}
-
-struct MusicAccessView: View {
-    @EnvironmentObject private var music: AppleMusicStore
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(L("连接 Apple Music"), systemImage: "music.note")
-        } description: {
-            Text(music.authorization == .denied
-                 ? L("访问已关闭。请在系统设置中允许 Vinyl 访问媒体与 Apple Music。")
-                 : music.authorization == .restricted
-                 ? L("此设备限制了音乐访问，请检查屏幕使用时间或设备管理设置。")
-                 : L("浏览你的专辑和歌单，搜索音乐并在 Vinyl 中播放。"))
-        } actions: {
-            if music.authorization == .denied {
-                Button(L("打开设置")) {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                }.buttonStyle(.borderedProminent)
-            } else if music.authorization != .restricted {
-                Button(L("连接 Apple Music")) { Task { await music.connect() } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(music.isConnecting)
-            }
-        }
-    }
-}
-
-struct MusicSearchView: View {
-    @EnvironmentObject private var music: AppleMusicStore
-    @State private var query = ""
-    @State private var albums: [Album] = []
-    @State private var songs: [Song] = []
-    @State private var loading = false
-    @State private var failure: String?
-    @State private var selected: MusicCollection?
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if !music.authorized {
-                    MusicAccessView()
-                } else {
-                    List {
-                        if loading { ProgressView(L("正在搜索")) }
-                        if let failure { Text(failure).foregroundStyle(.secondary) }
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            ContentUnavailableView(L("搜索 Apple Music"), systemImage: "magnifyingglass",
-                                                   description: Text(L("输入歌曲、艺人或专辑名称。")))
-                        } else if !loading && failure == nil && albums.isEmpty && songs.isEmpty {
-                            ContentUnavailableView.search(text: query)
-                        }
-                        if !albums.isEmpty {
-                            Section(L("专辑")) {
-                                ForEach(albums) { album in
-                                    Button {
-                                        selected = .album(album, catalog: true)
-                                    } label: {
-                                        HStack {
-                                            MusicArtwork(artwork: album.artwork, size: 48)
-                                            VStack(alignment: .leading) {
-                                                Text(album.title)
-                                                Text(album.artistName).font(.caption).foregroundStyle(.secondary)
-                                            }
-                                        }
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        if !songs.isEmpty {
-                            Section(L("歌曲")) {
-                                ForEach(songs) { song in
-                                    MusicSongRow(song: song) {
-                                        await music.play(song, in: songs, fromCatalog: true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .searchable(text: $query, prompt: L("歌曲、艺人、专辑"))
-                }
-            }
-            .navigationTitle(L("搜索"))
-            .background { AuroraBackground() }
-            .modifier(MiniPlayerBar())
-            .sheet(item: $selected) { MusicCollectionView(collection: $0) }
-            .task(id: "\(music.authorized)-\(query)") { await search() }
-            .onChange(of: music.authorized) { _, authorized in
-                if !authorized {
-                    selected = nil
-                    albums = []
-                    songs = []
-                }
-            }
-        }
-        .tint(.blue)
-    }
-
-    private func search() async {
-        albums = []
-        songs = []
-        failure = nil
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard music.authorized, !term.isEmpty else { loading = false; return }
-        loading = true
-        do {
-            try await Task.sleep(for: .milliseconds(350))
-            var request = MusicCatalogSearchRequest(term: term, types: [Album.self, Song.self])
-            request.limit = 20
-            let response = try await request.response()
-            try Task.checkCancellation()
-            albums = Array(response.albums).filter { !ConfirmedEmptyAlbums.contains(albumID: $0.id.rawValue) }
-            songs = Array(response.songs)
-            loading = false
-            SideATelemetry.signal(.searchCompleted, parameters: [
-                "source": "catalog", "result": "completed",
-                "count_bucket": SideATelemetry.countBucket(albums.count + songs.count),
-            ])
-        } catch is CancellationError {
-            // A newer query owns the loading/results state.
-        } catch {
-            guard !Task.isCancelled else { return }
-            failure = String(format: L("搜索失败：%@"), error.localizedDescription)
-            loading = false
-            SideATelemetry.signal(.searchCompleted, parameters: ["source": "catalog", "result": "failed"])
-        }
-    }
-}
-
-struct MusicSongRow: View {
-    @EnvironmentObject private var music: AppleMusicStore
-    let song: Song
-    let play: () async -> Void
-
-    var body: some View {
-        Button { Task { await play() } } label: {
-            HStack {
-                MusicArtwork(artwork: song.artwork, size: 40)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(song.title).foregroundStyle(.primary)
-                    Text(song.artistName).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if music.isCurrent(song) {
-                    PlaybackSymbol(isPlaying: music.isPlaying)
-                }
-                if song.playParameters == nil {
-                    Text(L("不可播放")).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text(musicTime(song.duration ?? 0)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(music.isPreparing || song.playParameters == nil)
-        .accessibilityLabel(String(format: L("播放 %@，%@"), song.title, song.artistName))
-    }
-}
-
-struct MusicCollectionView: View {
-    @EnvironmentObject private var music: AppleMusicStore
-    @Environment(\.dismiss) private var dismiss
-    let collection: MusicCollection
-    @State private var songs: [Song] = []
-    @State private var loading = true
-    @State private var failure: String?
-    @State private var attempt = 0
-
-    var body: some View {
-        NavigationStack {
-            List {
-                VStack(spacing: 12) {
-                    MusicArtwork(artwork: collection.artwork, size: 230)
-                    Text(collection.title).font(.title2.bold())
-                    Text(collection.artist).foregroundStyle(.secondary)
-                    Button(L("播放"), systemImage: "play.fill") {
-                        if let first = songs.first(where: { $0.playParameters != nil }) {
-                            Task { await music.play(first, in: songs, fromCatalog: collection.isCatalog, collection: collection) }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(loading || music.isPreparing || !songs.contains { $0.playParameters != nil })
-                }
-                .frame(maxWidth: .infinity)
-                .listRowBackground(Color.clear)
-                if loading { ProgressView(L("正在读取曲目")) }
-                if let failure {
-                    Text(failure)
-                    Button(L("重试")) { attempt += 1 }
-                } else if !loading && songs.isEmpty {
-                    Text(L("暂无可显示的歌曲\n此列表可能为空，或仅包含音乐视频。")).foregroundStyle(.secondary)
-                }
-                ForEach(Array(songs.enumerated()), id: \.offset) { _, song in
-                    MusicSongRow(song: song) {
-                        await music.play(song, in: songs, fromCatalog: collection.isCatalog, collection: collection)
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background { AuroraBackground() }
-            .navigationTitle("Apple Music")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(L("完成")) { dismiss() } }
-            .onChange(of: music.authorized) { _, authorized in
-                if !authorized { songs = []; dismiss() }
-            }
-            .task(id: attempt) {
-                loading = true
-                failure = nil
-                do {
-                    let loaded = try await collection.songs()
-                    try Task.checkCancellation()
-                    songs = loaded
-                    loading = false
-                } catch is CancellationError {
-                } catch {
-                    failure = String(format: L("读取曲目失败：%@"), error.localizedDescription)
-                    loading = false
-                }
-            }
-        }
-        .tint(.blue)
-    }
-}
-
-struct MusicAccountView: View {
-    @EnvironmentObject private var music: AppleMusicStore
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Apple Music") {
-                    if music.authorized {
-                        Label(L("已允许访问音乐"), systemImage: "checkmark.circle")
-                        Text(music.subscriptionKnown
-                             ? (music.canPlayCatalog ? L("订阅可播放 Apple Music 曲库") : L("当前订阅不可播放曲库"))
-                             : L("订阅状态暂时无法获取"))
-                        Button(L("刷新连接状态")) { Task { await music.refreshAccess() } }
-                        Text(music.recommendationSource.isEmpty ? L("推荐：暂无") : String(format: L("推荐来源：%@"), music.recommendationSource))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        MusicAccessView()
-                    }
-                }
-                Section {
-                    Text(L("首页按最近播放、最近添加、推荐、资料库歌曲、歌单和专辑排列；滑到底部继续加载，点封面即开始播放。未授权时显示内置演示封面。"))
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle(L("我的"))
-            .modifier(MiniPlayerBar())
-        }
-        .tint(.blue)
-    }
-}
-
-func musicTime(_ seconds: TimeInterval) -> String {
-    let value = seconds.isFinite ? Int(max(0, seconds)) : 0
-    return String(format: "%d:%02d", value / 60, value % 60)
-}
-
 /// One native alert presenter follows the topmost page, including player and settings sheets.
 struct MusicErrorAlertHost: UIViewControllerRepresentable {
     @EnvironmentObject private var music: AppleMusicStore
@@ -373,34 +91,14 @@ final class MusicErrorAlertController: UIViewController {
     }
 }
 
-/// 其它 tab 也挂同一个 mini player（与首页同一套宽度 / 12pt 间距 token）。
-struct MiniPlayerBar: ViewModifier {
-    @EnvironmentObject private var music: AppleMusicStore
-    private var show: Bool { music.hasCurrentTrack || DemoMode.enabled }   // t158u
-    /// t528u: tap opens the now-playing album
-    var open: () -> Void = {}
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0) {
-                if show {
-                    MiniPlayer(open: open)
-                        .padding(.horizontal, DS.tabBarSideInset)
-                        .padding(.bottom, DS.miniPlayerBottomPadding)
-                        .modifier(ExternalBarPushAway())   // t530u
-                }
-            }
-        } else {
-            content.safeAreaInset(edge: .bottom) {
-                if show { MiniPlayer(open: open).padding(.horizontal, DS.tabBarSideInset).padding(.bottom, 10) }
-            }
-        }
-    }
-}
-
 /// 用固定渲染尺寸取 MusicKit 封面，再按容器缩放：转场每帧改 frame 时不会反复重新请求图片。
 struct ArtworkFill: View {
+    static let detailSide: CGFloat = 320
+    static func pixels(side: CGFloat, scale: CGFloat) -> Int {
+        max(1, Int((side * scale).rounded(.up)))
+    }
     let artwork: Artwork?
-    var render: CGFloat = 320
+    var render: CGFloat = Self.detailSide
     /// t197u：有值时后台查 MusicBrainz Cover Art Archive；命中后平滑换成官方封面
     var official: OfficialCoverQuery? = nil
     var useDisplaySize = false
@@ -450,6 +148,14 @@ struct MiniArtworkSnapshot: Equatable {
         lhs.cacheKey == rhs.cacheKey && lhs.image === rhs.image && lhs.artwork == rhs.artwork
     }
 
+    init(coverName: String, artwork: Artwork?, homeURL: URL, image: UIImage) {
+        self.coverName = coverName
+        self.artwork = artwork
+        self.image = image
+        cacheKey = ArtworkCache.key(for: homeURL, pixelSize: ArtworkCache.homeCrateCoverPixelSize)
+        remote = true
+    }
+
     init(coverName: String, artwork: Artwork?, official: OfficialCoverQuery?, scale: CGFloat) {
         self.coverName = coverName
         self.artwork = artwork
@@ -464,7 +170,8 @@ struct MiniArtworkSnapshot: Equatable {
                 image = ArtworkCache.shared.cached(for: url, pixelSize: px)
                     ?? DemoLibrary.decodedCover(for: url)
             } else {
-                image = ArtworkCache.shared.cached(url.absoluteString)
+                image = ArtworkCache.shared.cached(for: url, pixelSize: px)
+                    ?? ArtworkCache.shared.cached(url.absoluteString)
             }
             cacheKey = url.absoluteString
         } else {
@@ -525,8 +232,11 @@ struct MiniArtworkSnapshot: Equatable {
 final class ArtworkCache: @unchecked Sendable {
     static let shared = ArtworkCache()
     private let memory = NSCache<NSString, UIImage>()
+    // Keep a small version of the same cover available after the 448px
+    // image is evicted. It must never satisfy a full-size cache lookup.
+    private let wallThumbnails = NSCache<NSString, UIImage>()
     /// 335: `--handoff-probe` only — drop the memory cache so a cell keeps its loaded @State image while a fresh view misses
-    func purgeMemoryForProbe() { memory.removeAllObjects() }
+    func purgeMemoryForProbe() { memory.removeAllObjects(); wallThumbnails.removeAllObjects() }
     private let dir: URL
     private let io = DispatchQueue(label: "vinyl.artwork.io", qos: .utility)
     private let decoder = DispatchQueue(label: "vinyl.artwork.decode", qos: .userInitiated)
@@ -550,6 +260,8 @@ final class ArtworkCache: @unchecked Sendable {
 
     private init() {
         memory.totalCostLimit = Self.memoryLimit
+        wallThumbnails.countLimit = 384
+        wallThumbnails.totalCostLimit = 6 * 1024 * 1024
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("artwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         io.asyncAfter(deadline: .now() + 5) { [weak self] in self?.trim() }
@@ -576,6 +288,14 @@ final class ArtworkCache: @unchecked Sendable {
         cached(Self.key(for: url, pixelSize: pixelSize))
     }
 
+    func cachedHomeCover(for url: URL) -> UIImage? {
+        cached(for: url, pixelSize: Self.homeCrateCoverPixelSize) ?? cachedPreview(for: url)
+    }
+
+    func wallThumbnail(for url: URL) -> UIImage? {
+        wallThumbnails.object(forKey: url.absoluteString as NSString)
+    }
+
     func cachedPreview(for url: URL) -> UIImage? {
         if let full = cached(url.absoluteString) { return full }
         let keys = lock.withLock { variants[url.absoluteString] ?? [] }
@@ -594,10 +314,25 @@ final class ArtworkCache: @unchecked Sendable {
         return cached(key)
     }
 
+    /// The wall and shelf can load a 448 px bitmap without registering a preview.
+    /// Keep this lookup memory-only, scoped to the incoming album, even mid-drag.
+    @MainActor
+    func detailPreview(for artwork: Artwork?, official: OfficialCoverQuery?, pixels: Int) -> UIImage? {
+        let home = Self.homeCrateCoverPixelSize
+        if let url = artwork?.url(width: home, height: home), let hit = cachedHomeCover(for: url) {
+            return hit
+        }
+        return ShownCover.image(artwork: artwork, official: official, pixels: [pixels, home])
+            ?? preview(for: artwork)
+    }
+
     /// Hydrate a known disk entry without joining a network request. Home uses
     /// this before it builds the CD stack, so a cover's first visible bitmap is
     /// final for that visit.
     func warmCachedImage(for url: URL, pixelSize: Int? = nil) async -> UIImage? {
+        if url.scheme == "vinyl-demo" {
+            return await image(for: url, pixelSize: pixelSize, priority: .utility)
+        }
         let key = Self.key(for: url, pixelSize: pixelSize)
         if let image = cached(key) { return image }
         let f = file(url.absoluteString)
@@ -616,6 +351,14 @@ final class ArtworkCache: @unchecked Sendable {
         let (task, created) = lock.withLock { () -> (Task<UIImage?, Never>, Bool) in
             if let existing = inflight[key] { return (existing, false) }
             let task = Task.detached(priority: priority) { [self] () -> UIImage? in
+                // DemoLibrary caches the original JPEG. Share the decode, without
+                // copying each size into the network cache or triggering eviction.
+                if url.scheme == "vinyl-demo" {
+                    guard let data = downloadedData ?? DemoLibrary.coverData(url),
+                          let img = await decode(data, pixelSize: pixelSize) else { return nil }
+                    store(img, key: key, source: 1, url: url)
+                    return img
+                }
                 let f = file(url.absoluteString)
                 if let data = try? Data(contentsOf: f), let img = await decode(data, pixelSize: pixelSize) {
                     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
@@ -626,9 +369,6 @@ final class ArtworkCache: @unchecked Sendable {
                 let data: Data
                 if let downloadedData {
                     data = downloadedData
-                } else if url.scheme == "vinyl-demo" {   // 343: bundled demo album cover
-                    guard let bytes = DemoLibrary.coverData(url) else { return nil }
-                    data = bytes
                 } else if official {
                     guard let (bytes, response) = try? await OfficialCoverHTTPClient.shared.request(url, accept: "image/*"),
                           response.statusCode == 200 else { return nil }
@@ -678,7 +418,11 @@ final class ArtworkCache: @unchecked Sendable {
         Task.detached(priority: .utility) { [self] in
             let compacted = await compactDiskData(data)
             guard compacted.count < data.count else { return }
-            try? compacted.write(to: file, options: .atomic)
+            io.async {
+                // A trim may have evicted the original while the encoder was busy.
+                guard FileManager.default.fileExists(atPath: file.path) else { return }
+                try? compacted.write(to: file, options: .atomic)
+            }
         }
     }
 
@@ -769,6 +513,14 @@ final class ArtworkCache: @unchecked Sendable {
         let cost = img.cgImage.map { $0.bytesPerRow * $0.height }
             ?? Int(img.size.width * img.size.height * img.scale * img.scale * 4)
         memory.setObject(img, forKey: key as NSString, cost: cost)
+        if key.hasSuffix("#pixels=\(Self.homeCrateCoverPixelSize)"), wallThumbnail(for: url) == nil {
+            encoder.async { [weak img, self] in
+                guard let small = img?.preparingThumbnail(of: CGSize(width: 64, height: 64)),
+                      let pixels = small.cgImage else { return }
+                wallThumbnails.setObject(small, forKey: url.absoluteString as NSString,
+                                         cost: pixels.bytesPerRow * pixels.height)
+            }
+        }
         lock.lock()
         var keys = variants[url.absoluteString] ?? []
         keys.removeAll { $0 == key }
@@ -790,10 +542,12 @@ final class ArtworkCache: @unchecked Sendable {
             return true
         }
         guard shouldSchedule else { return }
-        io.async { [weak self] in
+        // One scan per burst. Clear the gate before scanning so writes that
+        // land during enumeration schedule a final pass on the same queue.
+        io.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
             guard let self else { return }
-            self.trim()
             self.lock.withLock { self.trimScheduled = false }
+            self.trim()
         }
     }
 
@@ -801,16 +555,18 @@ final class ArtworkCache: @unchecked Sendable {
     private func trim() {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) else { return }
+        var total = 0
         var items = files.compactMap { u -> (URL, Int, Date)? in
             guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
-            return (u, v.fileSize ?? 0, v.contentModificationDate ?? .distantPast)
+            let size = v.fileSize ?? 0
+            total += size
+            return (u, size, v.contentModificationDate ?? .distantPast)
         }
-        var total = items.reduce(0) { $0 + $1.1 }
-        print("[t193u] artwork disk cache: \(items.count) files, \(total / 1024 / 1024) MB")
         guard total > Self.diskLimit else { return }
         items.sort { $0.2 < $1.2 }
-        for (u, size, _) in items where total > Self.diskLimit {
-            try? fm.removeItem(at: u); total -= size
+        for (u, size, _) in items {
+            guard total > Self.diskLimit else { break }
+            do { try fm.removeItem(at: u); total -= size } catch { continue }
         }
     }
 
@@ -852,19 +608,33 @@ final class ArtworkCache: @unchecked Sendable {
     /// Restore Apple Music artwork in priority order in bounded batches.
     func warmHomeAppleArtwork(_ collections: [MusicCollection],
                               pixelSize: Int = ArtworkCache.homeCrateCoverPixelSize) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        let requests = collections.compactMap { collection -> (url: URL, source: String)? in
-            guard let artwork = collection.artwork,
-                  let url = artwork.url(width: pixelSize, height: pixelSize),
-                  ["http", "https", "vinyl-demo"].contains(url.scheme ?? ""),
-                  let source = artwork.url(width: 1, height: 1)?.absoluteString else { return nil }
-            return (url, source)
-        }
+        var index = collections.startIndex
+        var pending: [(url: URL, source: String)] = []
+        pending.reserveCapacity(8)
         var allPrepared = true
-        for start in stride(from: 0, to: requests.count, by: 8) {
-            guard !Task.isCancelled else { return false }
+        while index < collections.endIndex {
+            // Build only the next batch. Rapid scrolling often cancels the
+            // window while these first covers are still in flight.
+            pending.removeAll(keepingCapacity: true)
+            var batchSize = 0
+            while index < collections.endIndex && batchSize < 8 {
+                guard !Task.isCancelled else { return false }
+                let collection = collections[index]
+                index += 1
+                guard let artwork = collection.artwork,
+                      let url = artwork.url(width: pixelSize, height: pixelSize),
+                      url.scheme == "http" || url.scheme == "https" || url.scheme == "vinyl-demo",
+                      let source = artwork.url(width: 1, height: 1)?.absoluteString else { continue }
+                batchSize += 1
+                if cached(for: url, pixelSize: pixelSize) != nil {
+                    rememberPreview(url, pixelSize: pixelSize, source: source)
+                } else {
+                    pending.append((url, source))
+                }
+            }
+            guard !pending.isEmpty else { continue }
             let batchPrepared = await withTaskGroup(of: Bool.self) { group in
-                for request in requests[start..<min(requests.count, start + 8)] {
+                for request in pending {
                     group.addTask {
                         guard !Task.isCancelled else { return false }
                         if await self.homeCrateImage(for: request.url, pixelSize: pixelSize) != nil {
@@ -881,6 +651,29 @@ final class ArtworkCache: @unchecked Sendable {
             allPrepared = batchPrepared && allPrepared
         }
         return allPrepared && !Task.isCancelled
+    }
+
+    /// Only the current page and its two neighbours on each side. The booklet
+    /// and the CD join these exact requests when a drag mounts the incoming page.
+    func warmDetailArtwork(_ window: [MusicCollection], pixelSize: Int) async {
+        guard !Task.isCancelled else { return }
+        async let covers = warmHomeAppleArtwork(window, pixelSize: pixelSize)
+        async let official: Void = OfficialCoverStore.shared.warmCached(
+            window.map(\.officialQuery), pixelSize: pixelSize)
+        // A previous home visit may have left only the small file on disk.
+        // Restore it without a second download while the detail size is in flight.
+        let home = Self.homeCrateCoverPixelSize
+        for item in window {
+            guard !Task.isCancelled else { return }
+            guard let art = item.artwork,
+                  let url = art.url(width: home, height: home),
+                  url.scheme == "https" || url.scheme == "http",
+                  let full = art.url(width: pixelSize, height: pixelSize), full != url,
+                  cached(for: full, pixelSize: pixelSize) == nil,
+                  cachedHomeCover(for: url) == nil else { continue }
+            _ = await warmCachedImage(for: url, pixelSize: home)
+        }
+        _ = await (covers, official)
     }
 }
 
@@ -933,10 +726,12 @@ struct CachedArtwork: View {
     var animatesOfficial = true
     var onResolved: ((UIImage?) -> Void)? = nil
     @Environment(\.displayScale) private var scale
+    @Environment(\.crateCase) private var inCase
+    private var isCasePrint: Bool { inCase && side == ArtworkFill.detailSide }
     // t211u：图片带上来源 key，输入变了旧图立即失效（不会把上一个专辑的封面留在格子里）
     @State private var appleLoaded: (key: String, image: UIImage)?
     @State private var officialLoaded: (key: String, image: UIImage)?
-    private var pixels: Int { max(1, Int((side * scale).rounded(.up))) }
+    private var pixels: Int { ArtworkFill.pixels(side: side, scale: scale) }
     private var appleKey: String? { appleURL.map { ArtworkCache.key(for: $0, pixelSize: pixels) } }
     private var officialKey: String? { official.map { "\($0.id)#pixels=\(pixels)" } }
     private var appleImage: UIImage? { appleLoaded.flatMap { $0.key == appleKey ? $0.image : nil } }
@@ -952,10 +747,7 @@ struct CachedArtwork: View {
     var body: some View {
         // t204u：同步读官方封面内存缓存 → 新建的视图（飞行封面 / 封套 / 标签）第一帧就和格子是同一张图，不会中途交叉淡入成「两个封面」
         let _ = GridScrollProfile.recordUpdate("CachedArtwork")
-        let shown = officialImage
-            ?? official.flatMap { OfficialCoverStore.shared.cachedImage(for: $0.id, pixelSize: pixels) }
-            ?? (appleURL.flatMap { appleImage ?? ArtworkCache.shared.cached(for: $0, pixelSize: pixels) })
-            ?? ArtworkCache.shared.preview(for: artwork)
+        let shown = resolvedImage
         ZStack {
             if let shown {
                 // 321: aspect-FILL the square, centred crop — a non-square source (official / CAA covers, some Apple
@@ -985,7 +777,13 @@ struct CachedArtwork: View {
 
         .task(id: appleKey) {
             guard let appleURL, let appleKey else { return }
-            if let i = await ArtworkCache.shared.image(for: appleURL, pixelSize: pixels), !Task.isCancelled {
+            let image: UIImage?
+            if isCasePrint {
+                image = await ArtworkCache.shared.homeCrateImage(for: appleURL, pixelSize: pixels)
+            } else {
+                image = await ArtworkCache.shared.image(for: appleURL, pixelSize: pixels)
+            }
+            if let i = image, !Task.isCancelled {
                 if let source = artwork?.url(width: 1, height: 1)?.absoluteString {
                     ArtworkCache.shared.rememberPreview(appleURL, pixelSize: pixels, source: source)
                 }
@@ -1005,6 +803,19 @@ struct CachedArtwork: View {
                 else { withAnimation(animatesOfficial ? .easeInOut(duration: 0.25) : nil) { officialLoaded = (officialKey, img) } }
             }
         }
+    }
+
+    private var resolvedImage: UIImage? {
+        if let hit = officialImage ?? official.flatMap({ OfficialCoverStore.shared.cachedImage(for: $0.id, pixelSize: pixels) }) {
+            return hit
+        }
+        if let url = appleURL, let hit = appleImage ?? ArtworkCache.shared.cached(for: url, pixelSize: pixels) {
+            return hit
+        }
+        if isCasePrint {
+            return ArtworkCache.shared.detailPreview(for: artwork, official: official, pixels: pixels)
+        }
+        return ArtworkCache.shared.preview(for: artwork)
     }
 }
 
@@ -1077,29 +888,12 @@ final class OfficialCoverStore: Sendable {
         }
     }
 
-    /// Search work is queued by OfficialCoverLookup; UIKit image decoding stays off the main thread.
-    func prefetch(_ items: [OfficialCoverQuery], pixelSize: Int = ArtworkCache.homeCoverPixelSize) {
-        guard !GridScrollProfile.enabled else { return }
-        let immediate = items.prefix(Self.initialHomePrefetchCount)
-        let deferred = items.dropFirst(Self.initialHomePrefetchCount)
-        Task.detached(priority: .utility) {
-            for query in immediate {
-                guard !Task.isCancelled else { return }
-                _ = await self.image(for: query, pixelSize: pixelSize)
-            }
-            for query in deferred {
-                try? await Task.sleep(for: Self.deferredHomePrefetchDelay)
-                guard !Task.isCancelled else { return }
-                _ = await self.image(for: query, pixelSize: pixelSize)
-            }
-        }
-    }
-
     /// New official matches must never race the first home CD rendering. They
     /// are fetched after the crate settles and become eligible on the next visit.
     func prefetchAfterHomeSettles(_ items: [OfficialCoverQuery],
                                   pixelSize: Int = ArtworkCache.homeCoverPixelSize) -> Task<Void, Never> {
         Task.detached(priority: .background) {
+            guard !items.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(1)) }
             catch { return }
             guard !Task.isCancelled else { return }
@@ -1145,10 +939,10 @@ enum CoverTrim {
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         // bar line = near-black and flat along its whole length
         func colBar(_ x: Int) -> Bool {
-            var mx: UInt8 = 0; for y in 0..<h { mx = max(mx, px[y * w + x]) }; return mx < 30
+            (0..<h).allSatisfy { px[$0 * w + x] < 30 }
         }
         func rowBar(_ y: Int) -> Bool {
-            var mx: UInt8 = 0; for x in 0..<w { mx = max(mx, px[y * w + x]) }; return mx < 30
+            (0..<w).allSatisfy { px[y * w + $0] < 30 }
         }
         var l = 0; while l < w / 3 && colBar(l) { l += 1 }
         var rr = 0; while rr < w / 3 && colBar(w - 1 - rr) { rr += 1 }

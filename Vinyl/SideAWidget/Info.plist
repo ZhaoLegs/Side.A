@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>Side A</string>
+    <key>UIUserInterfaceStyle</key>
+    <string>Dark</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key>

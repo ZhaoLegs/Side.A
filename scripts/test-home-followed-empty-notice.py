@@ -5,7 +5,7 @@ import sys
 
 source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 start = source.index("private var homeNotice")
-end = source.index("\n    /// 屏幕锚点", start)
+end = source.index("\n    }", start)
 notice = source[start:end]
 
 checks = {

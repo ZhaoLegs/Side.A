@@ -26,6 +26,14 @@ cascade = source[cascade_start:cascade_end]
 assert "caseStack(eager: CascadeMaterializationPolicy.rendersAllInitially(itemCount: rowItems.count)" in cascade
 assert "VStack(spacing: spacing" in cascade and "LazyVStack(spacing: spacing" in cascade
 
+# A tap can share a nonanimated transaction with the scroll view. Only the
+# pull should use the selection spring. Reordering must continue to track dragY.
+row = cascade.split("let lifting = draggingID == c.id", 1)[1].split(".modifier(CascadeProbe.Row", 1)[0]
+assert "let selectedID = displayedPulled" in cascade and "let tapped = selectedID.flatMap" in cascade
+assert "straight: tapped == i || lifting" in row
+spring = row.index(".animation(reduceMotion ? nil : CascadeTuning.pullAnim, value: selectedID)")
+assert row.index(".offset(y: dy)") < spring < row.index("+ shift)") < row.index(".animation(nil)")
+
 checks = r"""
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fatalError(message) }

@@ -19,7 +19,21 @@ def callback(source, marker):
 
 stack = library[library.index("HomeCrateStackView(items:"):]
 crate_focus = callback(stack, "onFocus:")
-activation = callback(crate, ".onChange(of: isActive)") if ".onChange(of: isActive)" in crate else ""
+assert "initialFocusID: focusCrateID" in stack and "vertical: homeLayout == .vertical" in stack
+shelf = motion.block(crate, "struct HomeCrateStackView")
+# The free-rotation overlay has its own activity/orientation callbacks.
+engine_callbacks = shelf[shelf.index(".onChange(of: g.size)"):]
+activation = callback(engine_callbacks, ".onChange(of: isActive)")
+assert "openingStack && didLayout && shouldRunEngine && launchScreenCleared" in shelf
+assert "private var shouldRunEngine: Bool { isActive && scenePhase == .active }" in shelf
+assert "CrateEntrance.delay(for: pose, focus: current)" in shelf and "WallEntrance(" not in shelf
+assert "guard didLayout, shouldRunEngine, launchScreenCleared else { return }" in shelf
+orientation = motion.block(engine_callbacks, ".onChange(of: vertical)")
+assert "revealAxis = nil" in orientation and "clearPreview()" in orientation and "cancelCrateDrag()" in orientation
+assert "engine.vertical = vertical" in orientation and "engine.positionInitially(on: index)" in orientation
+assert "poses.first(where: { $0.contains(v.startLocation) })" in shelf
+assert "onOpen(items[hit.index])" in shelf and "onOpen(items[current])" in shelf
+assert "CrateFocusFrameKey" not in shelf and "CrateOpenQuad" not in shelf
 assert "@State private var cratePlaybackFollow = CratePlaybackFollowState()" in library, (
     "Playback-follow history must survive a HomeCrateStackView rebuild"
 )
@@ -36,6 +50,7 @@ production = (
     motion.block(crate, "struct CratePlaybackSelection")
     + "\n" + motion.block(crate, "struct CratePlaybackFollowState")
     + "\n" + motion.extract(crate, "New")
+    + "\nfunc L(_ s: String) -> String { s }\n" + motion.block(library, "enum HomeLayout:")
 )
 support = motion.SUPPORT.replace(
     "if !ok() { fatalError(message) }",
@@ -49,21 +64,37 @@ struct MusicCollection {
 }
 final class Music {
     var collections: [MusicCollection] = []
+    var authorized = true
+    var homeLoadedOnce = true
+    var isConnecting = false
+    var isLoading = false
 }
+enum DemoMode { static let enabled = false }
 final class Zoom {
     let homeCratePreview = true
 }
 """
 harness = r"""
 final class LibraryHarness {
+    var homeLayout = HomeLayout.shelf
+    var homeSortTimelineCollection: MusicCollection?
     let music = Music()
     let zm = Zoom()
     var focusHomeID: String?
     var focusCrateID: String?
     var crateWashPaused = false
+    var homeCrateSnapshotReady = true
+    var homeCrateFadingOut = false
+    struct Snapshot { let firstIndexByID: [String: Int] }
+    var homeCrateDisplayedSnapshot: Snapshot?
     var homeItems: [MusicCollection] { music.collections }
     func warmCrateAlbum(_ c: MusicCollection) {}
-""" + motion.block(library, "private var suggestedCollection:") + f"""
+""" + "\n".join(motion.block(library, marker) for marker in [
+    "private var homeCrateHasVisibleSnapshot:",
+    "private var homeHoldsDemoWhileLoading:",
+    "private func homeIndex(",
+    "private var suggestedCollection:",
+]) + f"""
     func crateReports(_ c: MusicCollection) {{ {crate_focus} }}
     var miniAlbumID: String? {{ suggestedCollection?.id }}
 }}
@@ -71,7 +102,10 @@ final class LibraryHarness {
 final class CrateHarness {
     let engine = NewVinyleCrateEngine()
     var items: [MusicCollection] = []
+    var itemIDs: [String] { items.map(\.id) }
     var isActive = true
+    var launchSelectionOpen = false, launchScreenCleared = true
+    var revealAxis: Int?
     var didLayout = true
     var dragging = false
     var timelineScrubbing = false
@@ -97,15 +131,55 @@ let albums = [
 ]
 let library = LibraryHarness()
 library.music.collections = albums
+library.homeSortTimelineCollection = albums[1]
+check(library.miniAlbumID == "b", "use the shelf's initial selection before the first focus callback")
+library.homeLayout = .wall
+check(library.miniAlbumID == "a", "a wall starts with the first album in the top band")
+library.homeLayout = .vertical
+check(library.miniAlbumID == "b", "The vertical shelf must use the focused shelf CD before the first callback")
+library.crateReports(albums[2])
+check(library.miniAlbumID == "c", "the mini player must follow a vertical swipe")
+library.homeLayout = .wall
+check(library.homeLayout == .wall && library.miniAlbumID == "c", "returning to the wall keeps the selected CD")
+library.homeLayout = .shelf
+check(library.miniAlbumID == "c", "changing the shelf orientation must keep the selected CD")
+library.crateReports(albums[1])
+check(library.miniAlbumID == "b", "the original shelf must still respond to selection")
 library.crateReports(albums[2])
 check(library.miniAlbumID == "c", "mini player must follow the selected home CD")
 library.crateReports(albums[0])
 check(library.miniAlbumID == "a", "manual browsing must update the sole home mini cover")
+library.homeCrateSnapshotReady = false
+library.music.isLoading = true
+check(library.miniAlbumID == nil, "loading must not publish a placeholder album")
+library.homeCrateSnapshotReady = true
+check(library.miniAlbumID == "a", "a ready snapshot restores focused album identity")
 
 func song(_ id: String, _ album: String) -> CratePlaybackSelection {
     CratePlaybackSelection(trackID: id, collectionID: album, albumTitle: "", artist: "")
 }
 let home = CrateHarness()
+let camera = NewVinyleCamera(width: 402, height: 700)
+let rig = NewVinyleCrateEngine()
+rig.prepare(count: 40)
+rig.sFocal = camera.sampleFocal()
+rig.positionInitially(on: 20)
+for _ in 0..<240 { rig.step() }
+let poses = NewCrateLayout(camera: camera, engine: rig, count: 40).poses(in: CGSize(width: 402, height: 700))
+check(poses.count > 2, "several overlapping CDs required for hit testing")
+var hitIndices = Set<Int>()
+for pose in poses {
+    let t = CATransform3DGetAffineTransform(pose.face)
+    let center = CGPoint(x: pose.caseW / 2, y: pose.caseH / 2).applying(t)
+    check(pose.contains(center), "transformed cover center missed")
+    check(!pose.contains(CGPoint(x: pose.bounds.maxX - 1, y: pose.bounds.minY + 1)),
+          "slanted covers must not steal taps in their bounding-box corners")
+    let exposed = CGPoint(x: pose.caseW / 2, y: 3).applying(t)
+    if let hit = poses.first(where: { $0.contains(exposed) }) {
+        hitIndices.insert(hit.index)
+    }
+}
+check(hitIndices.count > 2, "an exposed neighboring cover must be tappable independently")
 home.items = albums
 home.engine.prepare(count: albums.count)
 home.engine.recenterOnMiddle()

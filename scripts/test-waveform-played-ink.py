@@ -5,7 +5,7 @@ import sys
 
 source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
 start = source.index("struct WaveformBar: View")
-end = source.index("\n    /// 与 Canvas 相同", start)
+end = source.index("\n}\n", start)
 waveform = source[start:end]
 
 checks = {

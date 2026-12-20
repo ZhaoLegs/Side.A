@@ -33,6 +33,12 @@ cache = cache.replace(
 resolver = motion.block(source, "func resolveLovedItems() async")
 commit_guard = motion.block(source, "private func canApply(_ generation: Int)").replace("private ", "")
 refresh = motion.block(source, "func refreshAccess() async")
+assert "if currentAuthorization != previousAuthorization" in refresh, \
+    "An unchanged foreground authorization must not invalidate the home view"
+assert refresh.index("guard !clearedUnauthorizedLibrary") < refresh.index("HomeCache.clear()"), \
+    "An unchanged denial must not clear and republish the demo shelf on each foreground visit"
+assert "guard generation == accessGeneration, !authorized" in refresh, \
+    "Revocation cleanup must stop if access was restored during cache reset"
 assert refresh.index("HomeCache.clear()") < refresh.index("lovedItems = GridScrollProfile"), \
     "Revocation must erase personal storage before choosing an empty/preview display"
 assert "demoDisplayStash = nil" in refresh and "Self.lovedCache = []" in refresh, \
@@ -159,6 +165,15 @@ checks = r"""
     check(HomeCache.hasPersonalData, "migration detects existing real caches")
     check(HomeCache.loadLoved().count == 1 && HomeCache.loadTopPins().count == 1
           && HomeCache.loadFavPins().count == 1, "authorized cache round trip")
+    let mixed: [MusicCollection] = [real, .playlist(Playlist()), .librarySongs(Array(repeating: Song(), count: 207)), demo]
+    HomeCache.saveTopPins(mixed)
+    HomeCache.saveLoved(mixed)
+    HomeCache.saveFavPins(mixed)
+    let restored = HomeCache.loadTopPins()
+    guard restored.count == 3, case .playlist = restored[1], case .librarySongs(let tracks) = restored[2],
+          tracks.count == 200, HomeCache.loadLoved().count == 1, HomeCache.loadFavPins().count == 1 else {
+        fatalError("Only home pins keep playlists and at most 200 library tracks")
+    }
     MusicAuthorization.currentStatus = .denied
     check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty
           && HomeCache.loadFavPins().isEmpty, "revoked launch cannot display any personal cache")

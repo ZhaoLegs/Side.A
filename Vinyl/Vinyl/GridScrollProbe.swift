@@ -124,8 +124,7 @@ struct GridScrollProbe: UIViewRepresentable {
                 guard !self.started,
                       FileManager.default.fileExists(atPath: self.documents.appendingPathComponent("profile-start").path),
                       let window = self.view?.window,
-                      let scroll = self.findScroll(window),
-                      scroll.contentSize.height > scroll.bounds.height else { return }
+                      let scroll = self.findScroll(window) else { return }
                 self.started = true; self.scroll = scroll
                 self.contentHeight = scroll.contentSize.height
                 scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
@@ -137,11 +136,19 @@ struct GridScrollProbe: UIViewRepresentable {
             }
         }
 
-        private func findScroll(_ root: UIView) -> UIScrollView? {
-            if let scroll = root as? UIScrollView,
-               scroll.contentSize.height > scroll.bounds.height + 100 { return scroll }
-            for child in root.subviews {
-                if let found = findScroll(child) { return found }
+        private func findScroll(_ window: UIWindow) -> UIScrollView? {
+            // Both tabs stay mounted. Only profile the list that would receive a
+            // drag at the centre, sampling either side of a possible overlay.
+            let bounds = window.bounds
+            let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+            for y in [centre.y, centre.y - bounds.height / 6, centre.y + bounds.height / 6] {
+                var hit = window.hitTest(CGPoint(x: centre.x, y: y), with: nil)
+                while let view = hit {
+                    if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
+                       scroll.bounds.contains(scroll.convert(centre, from: window)),
+                       scroll.contentSize.height > scroll.bounds.height + 100 { return scroll }
+                    hit = view.superview
+                }
             }
             return nil
         }
@@ -150,7 +157,7 @@ struct GridScrollProbe: UIViewRepresentable {
             let now = CACurrentMediaTime()
             if start == 0 {
                 start = now; previous = now
-                startingCPU = mainThreadCPU()
+                startingCPU = DiscProfile.threadCPU(onFailure: .nan)
                 GridScrollProfile.viewUpdates = [:]
                 GridScrollProfile.measuring = true
                 return
@@ -170,7 +177,7 @@ struct GridScrollProbe: UIViewRepresentable {
         }
 
         private func finish(_ elapsed: Double) {
-            let cpu = mainThreadCPU() - startingCPU
+            let cpu = DiscProfile.threadCPU(onFailure: .nan) - startingCPU
             GridScrollProfile.measuring = false
             os_signpost(.end, log: log, name: "GridScroll")
             link?.invalidate(); link = nil
@@ -197,19 +204,6 @@ struct GridScrollProbe: UIViewRepresentable {
                 try? data.write(to: documents.appendingPathComponent("profile-result.json"), options: .atomic)
                 print("[perf-grid] \(String(decoding: data, as: UTF8.self))")
             }
-        }
-
-        private func mainThreadCPU() -> Double {
-            var info = thread_basic_info()
-            var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) {
-                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    thread_info(pthread_mach_thread_np(pthread_self()), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
-                }
-            }
-            guard result == KERN_SUCCESS else { return .nan }
-            return Double(info.user_time.seconds + info.system_time.seconds)
-                + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
         }
 
         func stop() {
@@ -243,7 +237,7 @@ enum DiscProfile {
         return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
     }
     /// call on the main thread
-    static func threadCPU() -> Double {
+    static func threadCPU(onFailure fallback: Double = 0) -> Double {
         var info = thread_basic_info()
         var n = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
         let port = mach_thread_self()
@@ -251,7 +245,7 @@ enum DiscProfile {
         let kr = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &n) }
         }
-        guard kr == KERN_SUCCESS else { return 0 }
+        guard kr == KERN_SUCCESS else { return fallback }
         return Double(info.user_time.seconds + info.system_time.seconds)
             + Double(info.user_time.microseconds + info.system_time.microseconds) / 1e6
     }

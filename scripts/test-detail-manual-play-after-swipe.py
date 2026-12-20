@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
 detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
@@ -27,7 +28,7 @@ struct Song: Equatable { let id: String; var playParameters: Bool? = true }
 struct MusicCollection { let id: String; var isCatalog = true }
 """ + blocks.block(bars, "struct PlaybackButtonFeedback") + r"""
 @MainActor final class Music {
-    var isPreparing = false
+""" + playback_gate_swift(blocks.block) + r"""
     var isPlaying = true
     var current = Song(id: "a")
     var playbackRequestAccepted = false
@@ -35,18 +36,16 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var rejected = 0
     var toggleCount = 0
     var waiting: CheckedContinuation<Bool, Never>?
-    private var playbackRequest = 0
     private(set) var pendingRequest: Int?
     func isCurrent(_ song: Song) -> Bool { current == song }
     func reservePlaybackRequest() -> Int {
-        playbackRequest += 1
-        pendingRequest = playbackRequest
-        return playbackRequest
+        playbackErrorRequest += 1
+        pendingRequest = playbackErrorRequest
+        return playbackErrorRequest
     }
     func releasePlaybackRequest(_ request: Int) {
         if pendingRequest == request { pendingRequest = nil }
     }
-    func isCurrentPlaybackRequest(_ request: Int) -> Bool { request == playbackRequest }
     @discardableResult
     func play(_ song: Song, in songs: [Song], fromCatalog: Bool,
               collection: MusicCollection?, tappedAt: TimeInterval? = nil, request: Int) async -> Bool {
@@ -75,6 +74,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var songs: [Song]? = [Song(id: "b"), Song(id: "b2")]
     var coverPlaybackFeedback = PlaybackButtonFeedback()
     var pendingRowRequest: RowPlaybackRequest?
+    var acceptedRow: (song: Song, request: Int)?
     var rowWorkerRunning = false
     var coverPlayTick = 0
     var albumIsPlaying: Bool { songs?.contains(where: music.isCurrent) == true }
@@ -85,6 +85,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     func browse(_ id: String) {
         collection = .init(id: id)
         songs = [Song(id: id), Song(id: id + "2")]
+        if let pendingRowRequest { music.cancelPlaybackWait(for: pendingRowRequest.playbackRequest) }
         pendingRowRequest = nil
         coverPlaybackFeedback = PlaybackButtonFeedback()
     }
@@ -134,9 +135,11 @@ struct MusicCollection { let id: String; var isCatalog = true }
     let cancelled = Page()
     cancelled.music.isPreparing = true
     cancelled.coverTap()
+    precondition(await until({ !cancelled.music.playbackWaiters.isEmpty }))
     cancelled.browse("c")
-    cancelled.music.isPreparing = false
     precondition(await until({ !cancelled.rowWorkerRunning }))
+    precondition(cancelled.music.playbackWaiters.isEmpty && cancelled.music.pendingRequest == nil)
+    cancelled.music.isPreparing = false
     precondition(cancelled.music.started.isEmpty, "Browsing with autoplay off never starts a queued old album")
 
     let failed = Page()

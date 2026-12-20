@@ -23,19 +23,26 @@ play = block("func play(_ song: Song, in songs:")
 queue = block("private func startPlaybackQueue")
 retry = block("private func retryQueuePreparation")
 
+submit = block("private func playSubmittedSong")
 checks = {
-    "classifies_only_queue_preparation_error": "private func isQueuePreparationFailure(_ error: Error) -> Bool" in source
+    "classifies_only_queue_preparation_error": "private func isQueuePreparationFailure(_ error: Error," in source
     and 'nsError.domain == "MPMusicPlayerControllerErrorDomain"' in source
     and "nsError.code == 6" in source,
     "centralizes_queue_setup": "private func startPlaybackQueue" in source
-    and "player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: song)" in queue
-    and "try await player.play()" in queue,
+    and "let initial = timedOut ? [song] : songs" in queue
+    and "let submitted = ApplicationMusicPlayer.Queue(for: initial, startingAt: initial.first?.id == song.id ? nil : song)" in queue
+    and "player.queue = submitted" in queue
+    and "try await player.play()" in submit
+    and submit.index("try await player.prepareToPlay()") < submit.index("try await player.play()")
+    and queue.index("player.queue = submitted") < queue.index("try await playSubmittedSong(")
+    and "player.queue.entries" not in queue.split("try await playSubmittedSong(")[0],
     "retries_once_after_rebuilding_queue": "private func retryQueuePreparation" in source
     and "player.stop()" in retry
-    and "await Task.yield()" in retry
-    and "try await startPlaybackQueue(songs, startingAt: song)" in retry,
-    "play_only_retries_error_six": "if isQueuePreparationFailure(error)" in play
-    and "try await retryQueuePreparation(songs, startingAt: song)" in play,
+    and "guard isCurrentPlaybackRequest(request)" in retry
+    and "try await startPlaybackQueue(songs, startingAt: song, prepareFirst: true, timedOut: timedOut)" in retry,
+    "play_only_retries_error_six": "guard submitted, isQueuePreparationFailure(error)" in play
+    and "let timedOut = isQueuePreparationFailure(error, requiringTimeout: true)" in play
+    and "try await retryQueuePreparation(songs, startingAt: song, timedOut: timedOut)" in play,
 }
 
 failed = [name for name, passed in checks.items() if not passed]

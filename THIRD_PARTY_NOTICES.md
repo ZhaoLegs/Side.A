@@ -1,12 +1,24 @@
 # Third-party notices
 
-## TelemetryDeck
+## Animated album backgrounds
 
-Anonymous product analytics uses TelemetryDeck SwiftSDK 2.14.2:
-https://github.com/TelemetryDeck/SwiftSDK.
-Copyright (c) 2020 Daniel Jilg. Distributed under its modified MIT license,
-which removes the attribution requirement. Its privacy manifest is bundled
-with the app.
+The single-album view incorporates the following creator-published clips and
+poster frames under the [Pixabay Content License](https://pixabay.com/service/license-summary/).
+The creators marked the source material as AI-generated. Side.A uses silent,
+resized loops within the player. The numbers match the bundled media filenames.
+
+| Creator | Source videos |
+| --- | --- |
+| Turning_Pages | [376433 · Headphones in the rain](https://pixabay.com/videos/anime-woman-headphones-rain-window-376433/), [373718 · Bus stop](https://pixabay.com/videos/anime-anime-girl-bus-stop-373718/), [377710 · Laundromat](https://pixabay.com/videos/laundromat-anime-man-resting-377710/), [376434 · Tea by the window](https://pixabay.com/videos/anime-illustration-woman-tea-376434/) |
+| generationai | [214481 · Blue meadow](https://pixabay.com/videos/anime-girl-meadow-blue-flower-214481/), [212326 · City overlook](https://pixabay.com/videos/anime-boy-cliff-grass-river-city-212326/) |
+
+## AMLL TTML Database
+
+Side.A uses the [AMLL TTML Database](https://github.com/amll-dev/amll-ttml-db)
+as an optional source of synchronized lyrics. The visible song is matched by
+Apple Music catalog ID using the database’s YRC export. The app renders it in SwiftUI.
+The database describes contributor-authored material as CC0 1.0. Material from
+other sources remains subject to the respective providers’ terms.
 
 ## Podium
 

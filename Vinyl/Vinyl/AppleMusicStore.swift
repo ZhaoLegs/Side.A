@@ -38,7 +38,9 @@ enum HomeFollowFilter {
         guard onlyFollowed else { return collections }
         let followedIDs = Set(followedArtistNames.keys)
         guard !followedIDs.isEmpty else { return [] }
-        let names = Array(followedArtistNames.values)
+        // Only library albums without catalog ownership need Unicode folding.
+        lazy var names = Set(followedArtistNames.values.map(normalized))
+        var matches: [String: Bool] = [:]
         return collections.filter { collection in
             if let owners = artistOwnership[collection.id], !owners.isEmpty {
                 return !owners.isDisjoint(with: followedIDs)
@@ -46,7 +48,11 @@ enum HomeFollowFilter {
             if let artistID = collection.catalogArtistID, !artistID.isEmpty {
                 return followedIDs.contains(artistID)
             }
-            return allows(collection, followedArtistNames: names)
+            let artist = collection.artist
+            if let match = matches[artist] { return match }
+            let match = names.contains(normalized(artist))
+            matches[artist] = match
+            return match
         }
     }
 }
@@ -130,9 +136,13 @@ enum DemoPresentationPolicy {
     }
 
     static func shouldShow(isAuthorized: Bool, preferred: Bool?,
+                           canPlayCatalog: Bool? = nil,
                            defaults: UserDefaults = .standard) -> Bool {
+        if let preferred { return preferred }
+        // No paid membership → keep bundled ~30s previews even after a live-library flag.
+        if canPlayCatalog == false { return true }
         // Bundled preview does not require Apple Music consent or a subscription.
-        return preferred ?? (!isAuthorized || !defaults.bool(forKey: liveLibraryKey))
+        return !isAuthorized || !defaults.bool(forKey: liveLibraryKey)
     }
 }
 
@@ -141,11 +151,17 @@ enum MusicAccessPromptPolicy {
     enum Kind { case unauthorized, noSubscription }
 
     static func kind(authorization: MusicAuthorization.Status, showingDemo: Bool,
-                     subscriptionKnown: Bool, isChecking: Bool,
-                     canPlayCatalog: Bool, canBecomeSubscriber: Bool) -> Kind? {
-        guard !showingDemo else { return nil }
-        if authorization == .denied || authorization == .restricted { return .unauthorized }
-        guard authorization == .authorized, subscriptionKnown, !isChecking,
+                     subscriptionKnown: Bool,
+                     canPlayCatalog: Bool, canBecomeSubscriber: Bool,
+                     defaults: UserDefaults = .standard) -> Kind? {
+        if !showingDemo {
+            if authorization == .denied || authorization == .restricted { return .unauthorized }
+            if authorization == .notDetermined {
+                return defaults.bool(forKey: DemoPresentationPolicy.liveLibraryKey) ? nil : .unauthorized
+            }
+        }
+        // Keep the last known layout while a subscription request is in flight.
+        guard authorization == .authorized, subscriptionKnown,
               !canPlayCatalog, canBecomeSubscriber else { return nil }
         return .noSubscription
     }
@@ -182,10 +198,19 @@ enum PlaybackAlbumHistory {
 @MainActor
 final class PlaybackTimeline: ObservableObject {
     @Published var position: TimeInterval = 0
+    /// Playback intent can stay on while audio is buffering. Only extrapolate a running clock.
+    @Published private(set) var isAdvancing = false
     /// t401u: wall-clock time the current `position` sample was read from the player (not published). Lyrics anchor
     /// their extrapolation here instead of at the later SwiftUI onChange delivery / view appearance.
     var sampledAt = Date()
     @Published var demoElapsed: Double = 0.18 * AppleMusicStore.demoDuration
+
+    func setAdvancing(_ advancing: Bool) {
+        guard isAdvancing != advancing else { return }
+        // A resume can have the same position as the last paused sample.
+        sampledAt = Date()
+        isAdvancing = advancing
+    }
 }
 
 enum LyricsSeek {
@@ -261,7 +286,10 @@ private final class EmptyVerifyGate: @unchecked Sendable {
 /// One player for the entire app. Authorization is requested only after a tap.
 @MainActor
 final class AppleMusicStore: ObservableObject {
-    @Published private(set) var authorization: MusicAuthorization.Status = .notDetermined
+    let actionFeedback = CollectionActionFeedback()
+    @Published private(set) var authorization: MusicAuthorization.Status =
+        UserDefaults.standard.bool(forKey: AppleMusicStore.connectionKey)
+        ? MusicAuthorization.currentStatus : .notDetermined
     @Published private(set) var albums: [Album] = []
     @Published private(set) var playlists: [Playlist] = []
     @Published private(set) var songs: [Song] = []
@@ -273,13 +301,29 @@ final class AppleMusicStore: ObservableObject {
     /// 仅在数据变化时合并首页，避免播放时钟每次更新都重新排序整个资料库。
     /// t193u：启动时先用上次的首页（磁盘缓存）立即渲染，后台刷新后按 id 原位替换
     @Published private(set) var collections: [MusicCollection] = GridScrollProfile.collections()
-        ?? (DemoLibrary.shouldShow ? DemoLibrary.homeCollections : HomeCache.load()) { didSet { listRevision &+= 1 } }   // 343: demo albums until authorized; Settings toggle uses shouldShow
+        ?? (DemoLibrary.shouldShow ? DemoLibrary.homeCollections : HomeCache.load()) { didSet { listRevision &+= 1 } }
     /// Bumped when home / 收藏 items or followed-artist identity and ownership change.
     private var listRevision = 0
     /// The home presentation cache reads this without introducing another
     /// published update while the list itself is already notifying SwiftUI.
     var homeListRevision: Int { listRevision }
     private var nextAlbumMemo: (key: String, pick: MusicCollection?)?
+    private(set) var homeSingleGroups = [String: HomeSingleGroup]()
+
+    func groupHomeSingles(_ items: [MusicCollection]) -> [MusicCollection] {
+        let result = HomeSingleGroup.grouped(items)
+        var next = result.groups
+        for (id, group) in result.groups {
+            if let old = homeSingleGroups[id], old.releases.elementsEqual(group.releases, by: {
+                $0.id == $1.id && $0.isCatalog == $1.isCatalog && $0.title == $1.title && $0.artist == $1.artist
+            }) {
+                next[id] = old
+            }
+        }
+        homeSingleGroups = next
+        return result.visible
+    }
+
     private var homePlaybackItems: [MusicCollection]?
     private var homePlaybackRevision = 0
 
@@ -292,7 +336,7 @@ final class AppleMusicStore: ObservableObject {
     }
 
     func setHomePlaybackOrder(_ items: [MusicCollection]) {
-        let changed = homePlaybackItems?.map(\.id) != items.map(\.id)
+        let changed = homePlaybackItems?.elementsEqual(items, by: { $0.id == $1.id }) != true
         if let existingPlayer, !demoAudio.active { resolveAppendedAlbum(from: existingPlayer.queue) }
         homePlaybackItems = items
         guard changed else { return }
@@ -312,7 +356,13 @@ final class AppleMusicStore: ObservableObject {
     /// t600u: albums pinned to the top of home (newest pin first, ≤ maxTopPins), persisted with full item data
     @Published private(set) var topPins: [MusicCollection] = GridScrollProfile.enabled || DemoLibrary.shouldShow ? [] : HomeCache.loadTopPins()
     /// t283 收藏 tab: starred (☆, Apple Music rating "love") albums, newest star first, persisted with full item data
-    @Published private(set) var lovedItems: [MusicCollection] = GridScrollProfile.enabled ? Array((GridScrollProfile.collections() ?? []).prefix(30)) : (DemoLibrary.shouldShow ? DemoLibrary.collections : HomeCache.loadLoved()) { didSet { listRevision &+= 1 } }   // 332: simulator profiling fixture
+    @Published private(set) var lovedItems: [MusicCollection] = GridScrollProfile.enabled ? Array((GridScrollProfile.collections() ?? []).prefix(30)) : (DemoLibrary.shouldShow ? DemoLibrary.favoriteCollections : HomeCache.loadLoved()) {
+        didSet {
+            demoLovedIDs = nil
+            listRevision &+= 1
+        }
+    }
+    private var demoLovedIDs: Set<String>?
     /// t77u: bumped when the confirmed-empty display set changes so 收藏 can refresh without mutating loved storage.
     @Published private(set) var emptyAlbumRevision = 0
     /// 运行时实际成功的请求：MusicPersonalRecommendationsRequest / MusicCatalogChartsRequest / 空
@@ -324,12 +374,18 @@ final class AppleMusicStore: ObservableObject {
     @Published private(set) var canPlayCatalog = false
     @Published private(set) var subscriptionKnown = false
     @Published private(set) var canBecomeSubscriber = false
-    @Published private(set) var isCheckingSubscription = false
     private var subscriptionRevision = 0
     private var subscriptionRefreshRevision = 0
+    // Sampled with the isPlaying edge. Only a natural stop lets the detail CD coast.
+    private(set) var playbackEndedNaturally = false
     @Published private(set) var isPlaying = false
     @Published private(set) var isPreparing = false {
-        didSet { if !isPreparing { startPendingSkips() } }
+        didSet {
+            if !isPreparing {
+                startPendingSkips()
+                wakePlaybackWaiters()
+            }
+        }
     }
     @Published private(set) var currentTitle = ""
     @Published private(set) var currentArtist = ""
@@ -363,7 +419,9 @@ final class AppleMusicStore: ObservableObject {
     @Published private(set) var duration: TimeInterval = 0
     private var errorMessageRevision = 0
     @Published var errorMessage: String? { didSet { errorMessageRevision &+= 1 } }
-    private var playbackErrorRequest = 0
+    private var playbackErrorRequest = 0 {
+        didSet { wakePlaybackWaiters() }
+    }
     private var pendingUserPlaybackRequest: Int?
     private var playbackFailureNotice: PlaybackFailureNotice?
     @Published private(set) var playbackRequestRevision = 0
@@ -404,45 +462,42 @@ final class AppleMusicStore: ObservableObject {
         UserDefaults.standard.set(m, forKey: "vinyl.playMode")
         applyPlayMode()
     }
-    private func applyPlayMode() {
-        player.state.shuffleMode = playMode == 2 ? .songs : .off
+    private func applyPlayMode(deferShuffle: Bool = false) {
+        player.state.shuffleMode = playMode == 2 && !deferShuffle ? .songs : .off
         player.state.repeatMode = sleep.mode == .album ? MusicPlayer.RepeatMode.none
             : (playMode == 1 ? .one : (autoNextAlbum ? MusicPlayer.RepeatMode.none : .all))
-    }
-    /// t720u: 0 off · 1 all · 2 one (player repeat mode)
-    @Published private(set) var repeatState = 0
-    func cycleRepeat() {
-        guard sleep.mode != .album else { return }
-        let next = (repeatState + 1) % 3
-        player.state.repeatMode = next == 0 ? MusicPlayer.RepeatMode.none : (next == 1 ? .all : .one)
-        repeatState = next
     }
     private var queueHasNextEntry: Bool {
         let entries = player.queue.entries
         guard let cur = player.queue.currentEntry, let i = entries.firstIndex(where: { $0.id == cur.id }) else { return false }
         return i < entries.count - 1
     }
-    /// t692u: player shuffle state (detail bar shuffle button)
-    @Published private(set) var shuffleOn = false
-    /// t692u: shuffle within the current album — toggles the player's shuffle when this album is playing,
-    /// otherwise starts it shuffled
-    func toggleShuffle(_ c: MusicCollection?, albumIsPlaying: Bool) async {
-        if albumIsPlaying {
-            let on = player.state.shuffleMode != .songs
-            player.state.shuffleMode = on ? .songs : .off
-            shuffleOn = on
-        } else if let c {
-            await playCollection(c, shuffle: true)
-            shuffleOn = true
+    private static let autoNextAlbumKey = "vinyl.autoNextAlbum"
+    /// 未手动改过时：演示资料默认开，连接资料库后默认关。
+    private static func resolvedAutoNextAlbum() -> Bool {
+        if let stored = UserDefaults.standard.object(forKey: autoNextAlbumKey) as? Bool {
+            return stored
         }
+        return DemoLibrary.shouldShow
     }
-    @Published private(set) var autoNextAlbum: Bool = UserDefaults.standard.bool(forKey: "vinyl.autoNextAlbum")
-    func setAutoNextAlbum(_ on: Bool) {
-        if autoNextAlbum != on {
-            SideATelemetry.signal(.preferenceChanged, parameters: ["setting": "auto_next_album", "enabled": String(on)])
-        }
+    @Published private(set) var autoNextAlbum: Bool = resolvedAutoNextAlbum()
+    /// 仅在用户还没亲自开关过时，跟演示/已连接状态同步默认值。
+    private func syncAutoNextAlbumDefault() {
+        guard UserDefaults.standard.object(forKey: Self.autoNextAlbumKey) == nil else { return }
+        let on = DemoLibrary.shouldShow
+        guard autoNextAlbum != on else { return }
         autoNextAlbum = on
-        UserDefaults.standard.set(on, forKey: "vinyl.autoNextAlbum")
+        if !on {
+            endArmed = false
+            removeAutoAppendedAlbum()
+        }
+        applyPlayMode()
+        if on, resumeAutoNextAtQueueEnd() { return }
+        if on { trackAutoNextQueue() }
+    }
+    func setAutoNextAlbum(_ on: Bool) {
+        autoNextAlbum = on
+        UserDefaults.standard.set(on, forKey: Self.autoNextAlbumKey)
         if !on {
             endArmed = false
             removeAutoAppendedAlbum()
@@ -454,9 +509,6 @@ final class AppleMusicStore: ObservableObject {
     /// When browsing detail albums horizontally, optionally replace the queue with the new album's first track.
     @Published private(set) var playFirstTrackOnAlbumSwipe = UserDefaults.standard.bool(forKey: "vinyl.playFirstTrackOnAlbumSwipe")
     func setPlayFirstTrackOnAlbumSwipe(_ on: Bool) {
-        if playFirstTrackOnAlbumSwipe != on {
-            SideATelemetry.signal(.preferenceChanged, parameters: ["setting": "swipe_plays_first_track", "enabled": String(on)])
-        }
         playFirstTrackOnAlbumSwipe = on
         UserDefaults.standard.set(on, forKey: "vinyl.playFirstTrackOnAlbumSwipe")
     }
@@ -470,7 +522,9 @@ final class AppleMusicStore: ObservableObject {
     /// t646u: the last entry was seen playing within its final second (a natural finish, not a skip past the end)
     private var endArmed = false
     private var autoNextBusy = false
-    private var playbackPauseRequested = false
+    private var playbackPauseRequested = false {
+        didSet { if playbackPauseRequested { wakePlaybackWaiters() } }
+    }
     /// A hidden home album must not be republished from a stopped queue's
     /// current entry while the user has not explicitly started something new.
     private var playbackDisplayDismissed = false
@@ -532,6 +586,7 @@ final class AppleMusicStore: ObservableObject {
     private var playlistCursor = MusicPageCursor(pageSize: 50)
     private var songCursor = MusicPageCursor(pageSize: 200)
     private var accessGeneration = 0
+    private var clearedUnauthorizedLibrary = false
     private var nextHomeSource = 0
 
     private enum RecommendationPage {
@@ -541,10 +596,6 @@ final class AppleMusicStore: ObservableObject {
     }
     private var recommendationPages: [RecommendationPage] = []
     private static let connectionKey = "appleMusicConnectionRequested"
-    private static let firstConnectionPendingKey = "vinyl.firstConnectionGuidePending"
-    private static let firstConnectionCompleteKey = "vinyl.firstConnectionGuideComplete"
-    @Published private(set) var showingFirstConnectionGuide = !UserDefaults.standard.bool(forKey: firstConnectionCompleteKey)
-        && (!UserDefaults.standard.bool(forKey: connectionKey) || UserDefaults.standard.bool(forKey: firstConnectionPendingKey))
     var authorized: Bool { authorization == .authorized || GridScrollProfile.enabled }   // 332: profiling fixture (simulator only)
 
     init() {
@@ -574,7 +625,7 @@ final class AppleMusicStore: ObservableObject {
             return
         }
         let filtered = ConfirmedEmptyAlbums.displayed(collections)
-        if filtered.map(\.id) != collections.map(\.id) {
+        if filtered.count != collections.count {
             collections = filtered
             HomeCache.save(collections)
             homePageRevision += 1
@@ -654,53 +705,31 @@ final class AppleMusicStore: ObservableObject {
         }
     }
     var connectionRequested: Bool { UserDefaults.standard.bool(forKey: Self.connectionKey) }
-    var firstConnectionGuideStarted: Bool {
-        UserDefaults.standard.bool(forKey: Self.firstConnectionPendingKey)
-    }
-
-    func connectFromFirstConnectionGuide() async {
-        UserDefaults.standard.set(true, forKey: Self.firstConnectionPendingKey)
-        await connect()
-    }
-
-    func finishFirstConnectionGuide() {
-        UserDefaults.standard.set(true, forKey: Self.firstConnectionCompleteKey)
-        UserDefaults.standard.removeObject(forKey: Self.firstConnectionPendingKey)
-        showingFirstConnectionGuide = false
+    func markConnectionRequested() {
+        UserDefaults.standard.set(true, forKey: Self.connectionKey)
     }
     /// 343 (user): Apple Music not authorized (declined / not yet asked) → home and 收藏 show the bundled demo albums
     var showingDemo: Bool { collections.first.map(DemoLibrary.isDemo) ?? false }
-    /// Settings ▸ 演示数据. Automatic preview lasts until the first usable live connection.
+    /// Automatic preview lasts until the first usable live connection.
     var demoLibraryEnabled: Bool { DemoLibrary.shouldShow }
-    func setDemoLibraryEnabled(_ on: Bool) {
-        DemoLibrary.preferred = on
-        applyDemoLibraryPreference()
-    }
 
-    /// Demo hint bar above the mini player. Starts visible at the beginning of each demo session
-    /// (including a cold launch already on demo), then hides after 15s. Body refreshes do not
-    /// restart the clock; turning demo off and on again shows it once more. Hiding never exits demo.
+    /// Demo hint bar above the mini player. Stays visible for the whole demo session
+    /// (including a cold launch already on demo). Turning demo off hides it; turning
+    /// demo on again shows it once more. Hiding never exits demo.
     @Published private(set) var demoBannerVisible = DemoLibrary.shouldShow
     private var demoBannerSessionActive = false
     private var demoBannerHideTask: Task<Void, Never>?
 
     func beginDemoBannerIfNeeded() {
+        demoBannerHideTask?.cancel()
+        demoBannerHideTask = nil
         guard DemoLibrary.shouldShow else {
-            demoBannerHideTask?.cancel()
-            demoBannerHideTask = nil
             demoBannerSessionActive = false
             if demoBannerVisible { demoBannerVisible = false }
             return
         }
-        guard !demoBannerSessionActive else { return }
         demoBannerSessionActive = true
         if !demoBannerVisible { demoBannerVisible = true }
-        demoBannerHideTask?.cancel()
-        demoBannerHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(15))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.35)) { demoBannerVisible = false }
-        }
     }
     /// In-memory snapshot of the real on-screen state. Never written to HomeCache / UserDefaults.
     private var demoDisplayStash: DemoDisplayStash?
@@ -714,11 +743,12 @@ final class AppleMusicStore: ObservableObject {
 
     /// Full display isolation. HomeCache / lovedCollections / pins on disk are not written or cleared.
     private func applyDemoLibraryPreference() {
+        syncAutoNextAlbumDefault()
         if DemoLibrary.shouldShow {
             stashRealDisplayIfNeeded()
             if isPlaying, !demoAudio.active { player.pause() }
             collections = DemoLibrary.homeCollections
-            lovedItems = DemoLibrary.collections
+            lovedItems = DemoLibrary.favoriteCollections
             topPins = []
             favPins = []
             recentlyPlayed = []
@@ -745,7 +775,7 @@ final class AppleMusicStore: ObservableObject {
     private func stashRealDisplayIfNeeded() {
         guard demoDisplayStash == nil else { return }
         if collections.first.map(DemoLibrary.isDemo) == true,
-           lovedItems.first.map(DemoLibrary.isDemo) == true,
+           lovedItems.allSatisfy(DemoLibrary.isDemo),
            !hasCurrentTrack || demoAudio.active {
             // Already on bundled demo (typical unauthorized launch) — still stash empty real lists so a later
             // off-switch can restore cache, not leave demo on screen.
@@ -803,19 +833,27 @@ final class AppleMusicStore: ObservableObject {
     }
 
     func reorderLoved(_ items: [MusicCollection]) {
-        guard DemoLibrary.shouldShow || (authorized && MusicAuthorization.currentStatus == .authorized) else { return }
+        if DemoLibrary.shouldShow {
+            guard items.allSatisfy(DemoLibrary.isDemo) else { return }
+            lovedItems = items
+            DemoLibrary.favoriteCollections = items
+            return
+        }
+        guard authorized, MusicAuthorization.currentStatus == .authorized,
+              !items.contains(where: DemoLibrary.isDemo) else { return }
         // t77u: the displayed cascade omits confirmed-empty albums; splice them back so reorder is not a delete.
         let hiddenLoved = lovedItems.filter { hidden in
             ConfirmedEmptyAlbums.contains(hidden) && !items.contains { Self.sameItem(hidden, $0) }
         }
         let next = items + hiddenLoved
         lovedItems = next
-        // Demo albums are never stored; persist only real 收藏 so a later session (and turning demo off) stays consistent.
-        guard !next.allSatisfy(DemoLibrary.isDemo) else { return }
+        guard !next.isEmpty else { return }
         HomeCache.saveLoved(next)
     }
 
     private func clearPlaybackDisplay() {
+        playbackEndedNaturally = false
+        timeline.setAdvancing(false)
         if !currentTitle.isEmpty { currentTitle = "" }
         if !currentArtist.isEmpty { currentArtist = "" }
         if currentArtwork != nil { currentArtwork = nil }
@@ -854,27 +892,23 @@ final class AppleMusicStore: ObservableObject {
     }
     private var homeDirty = false
     /// Home is a release timeline. Rebuilds always return it to the same global newest-to-oldest order.
-    private func rebuildHome(bypassFreeze: Bool = false) {
+    @discardableResult
+    private func rebuildHome(bypassFreeze: Bool = false) -> Bool {
         // Keep both automatic and manual preview intact until live content is available.
         if DemoLibrary.shouldShow {
-            publishHomeDisplay(DemoLibrary.homeCollections, loved: DemoLibrary.collections)
+            let changed = publishHomeDisplay(DemoLibrary.homeCollections, loved: DemoLibrary.favoriteCollections)
             scheduleEmptyAlbumVerification()
-            return
+            return changed
         }
         guard authorized, MusicAuthorization.currentStatus == .authorized else {
-            publishHomeDisplay([], loved: [])
-            return
+            return publishHomeDisplay([], loved: [])
         }
-        if homeFrozen && !bypassFreeze { homeDirty = true; return }
+        if homeFrozen && !bypassFreeze { homeDirty = true; return false }
         let libraryAlbums = albums.map { MusicCollection.album($0, catalog: false) }
-        let libraryPlaylists = playlists.map { MusicCollection.playlist($0) }
-        let recentlyAdded = HomeFeed.latest(libraryAlbums + libraryPlaylists,
-                                            date: \.libraryAddedDate, limit: 24)
         let catalog = catalogHome
         let followedArtistIDs = Set(followedArtists.map(\.id))
         let followedReleases = HomeFollowFilter.filterCatalog(newReleases,
             artistIDsByCollection: followedReleaseArtistIDs, followedArtistIDs: followedArtistIDs)
-        _ = (recentlyAdded, libraryPlaylists)
         let pin: [MusicCollection] = pinnedFront.map { [$0] } ?? []
         // Apple Music discovery stays visible alongside followed artists. These
         // collections only feed the home shelf; they never change follow state.
@@ -886,30 +920,26 @@ final class AppleMusicStore: ObservableObject {
             groups: [topPins.filter(isAlbum), pin.filter(isAlbum), releases, libraryAlbums, recents, recs],
             identityKeys: { [$0.id] },
             // 每个 Apple Music 条目独立显示；同一个 ID 优先使用资料库记录。
-            preferredItems: libraryPlaylists + libraryAlbums
+            preferredItems: libraryAlbums
         ).filter { !hiddenHome.contains($0.id) }   // t192u：本地「从首页隐藏」
         // t77u: confirmed-empty albums only (successful zero-track load). Unknown / error stay.
         let mergedVisible = ConfirmedEmptyAlbums.displayed(merged)
         let fresh = HomeOrder.newestFirst(mergedVisible)
         // Explicitly pinned albums remain a user-controlled exception; every other entry follows release date.
-        publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))
+        let changed = publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))
         scheduleEmptyAlbumVerification()
+        return changed
     }
 
-    /// Skip no-op home publishes so a foreground refresh does not bump
-    /// `listRevision` when the visible shelf (order, titles, artwork) is unchanged.
-    @discardableResult
+    /// Only a changed shelf needs a new home page revision and disk snapshot.
+    /// Favorites-only changes still update the widget.
     private func publishHomeDisplay(_ items: [MusicCollection], loved: [MusicCollection]? = nil) -> Bool {
-        var changed = false
-        if !HomeDisplayIdentity.unchanged(collections, items) {
-            collections = items
-            changed = true
-        }
+        let changed = !HomeDisplayIdentity.unchanged(collections, items)
+        if changed { collections = items }
         if let loved, !HomeDisplayIdentity.unchanged(lovedItems, loved) {
             lovedItems = loved
-            changed = true
-        }
-        if changed { ArtistPileWidgetBridge.schedulePublish(from: self) }
+        } else if !changed { return false }
+        ArtistPileWidgetBridge.schedulePublish(from: self)
         return changed
     }
     /// t600u: pinned albums lead home in pin order (most recently pinned first)
@@ -1023,30 +1053,72 @@ final class AppleMusicStore: ObservableObject {
         let key = Self.followArtistNameKey(artistName)
         return followedArtists.contains { Self.followArtistNameKey($0.name) == key }
     }
-    /// Same identity as search: catalog artist ID first, then the followed-home
-    /// ownership map, then the localized display name.
+    // Collection ID differs between a saved record and its catalog release.
+    // Use the same resolved artist for the visible state and the menu action.
     func isFollowing(_ collection: MusicCollection) -> Bool {
-        if let id = followCatalogArtistID(for: collection),
-           followedArtists.contains(where: { $0.id == id }) {
-            return true
-        }
-        if let owned = followedReleaseArtistIDs[collection.id],
-           followedArtists.contains(where: { owned.contains($0.id) }) {
-            return true
-        }
-        return isFollowing(collection.artist)
+        followedArtistForRelease(collection) != nil
     }
+
     func followCatalogArtistID(for collection: MusicCollection) -> String? {
-        if let id = collection.catalogArtistID, !id.isEmpty { return id }
-        guard let owned = followedReleaseArtistIDs[collection.id] else { return nil }
-        let hits = followedArtists.map(\.id).filter(owned.contains)
-        return hits.count == 1 ? hits[0] : hits.first
+        followedArtistForRelease(collection)?.id ?? collection.catalogArtistID
     }
+
+    private func followedArtistForRelease(_ collection: MusicCollection) -> FollowedArtist? {
+        guard !followedArtists.isEmpty else { return nil }
+        if let id = collection.catalogArtistID, !id.isEmpty {
+            return followedArtists.first { $0.id == id }
+        }
+        let owners = collection.searchReleaseIdentityKeys.reduce(into: Set<String>()) { result, key in
+            if let ids = followedReleaseArtistIDs[key] { result.formUnion(ids) }
+        }
+        if let owner = followedArtists.first(where: { owners.contains($0.id) }) { return owner }
+
+        let name = Self.followArtistNameKey(collection.artist)
+        guard !name.isEmpty else { return nil }
+        if let exact = followedArtists.first(where: { Self.followArtistNameKey($0.name) == name }) {
+            return exact
+        }
+        guard !collection.searchHasMultipleArtists,
+              let ids = releaseArtistAliases()[name], ids.count == 1 else { return nil }
+        return followedArtists.first { ids.contains($0.id) }
+    }
+
+    private var followAliasCache: (revision: Int, aliases: [String: Set<String>])?
+
+    /// Infer bilingual credits from linked releases before the shelf removes duplicates.
+    /// Reuse search's collaboration exclusions. A shared alias must resolve to one artist.
+    private func releaseArtistAliases() -> [String: Set<String>] {
+        if let cache = followAliasCache, cache.revision == listRevision { return cache.aliases }
+        let names = followedArtists.reduce(into: [String: String]()) { $0[$1.id] = $1.name }
+        let solo = (collections + lovedItems).filter { !$0.searchHasMultipleArtists }
+        let groups = SearchSoloAlbums.artistAliases(in: solo, query: "",
+            followedArtistNames: names, artistIDsByCollection: followedReleaseArtistIDs)
+        var idsByGroup = [String: Set<String>]()
+        for artist in followedArtists {
+            let key = Self.followArtistNameKey(artist.name)
+            if let group = groups[key] { idsByGroup[group, default: []].insert(artist.id) }
+        }
+        let aliases = groups.compactMapValues { idsByGroup[$0] }
+        followAliasCache = (listRevision, aliases)
+        return aliases
+    }
+
     nonisolated private static func followArtistNameKey(_ raw: String) -> String {
+        enum ArtistNames {
+            static let cache: NSCache<NSString, NSString> = {
+                let cache = NSCache<NSString, NSString>()
+                cache.countLimit = 512
+                return cache
+            }()
+        }
+        let key = raw as NSString
+        if let hit = ArtistNames.cache.object(forKey: key) { return hit as String }
         let simplified = raw.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? raw
-        return simplified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                                  locale: Locale(identifier: "en_US_POSIX"))
+        let result = simplified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                        locale: Locale(identifier: "en_US_POSIX"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        ArtistNames.cache.setObject(result as NSString, forKey: key)
+        return result
     }
     func isNewRelease(_ c: MusicCollection) -> Bool { newReleaseIDs.contains(c.id) }
     func markNewReleaseSeen(_ c: MusicCollection) {
@@ -1057,68 +1129,6 @@ final class AppleMusicStore: ObservableObject {
     }
     private func saveFollowed() {
         UserDefaults.standard.set(try? JSONEncoder().encode(followedArtists), forKey: "vinyl.followedArtists")
-    }
-
-    struct RecentArtistChoice: Identifiable, Sendable {
-        let id: String
-        let name: String
-        let artwork: Artwork?
-    }
-
-    func loadFirstConnectionArtists() async -> [RecentArtistChoice] {
-        let generation = accessGeneration
-        guard canApply(generation) else { return [] }
-        var request = MusicRecentlyPlayedRequest<Song>()
-        request.limit = 10
-        let tracks = (try? await request.response()).map { Array($0.items) } ?? []
-        guard canApply(generation) else { return [] }
-
-        var sources = tracks.map { (name: $0.artistName, artists: $0.artists, artwork: $0.artwork) }
-        for case .album(let album, _) in recentlyPlayed {
-            sources.append((name: album.artistName, artists: album.artists, artwork: album.artwork))
-        }
-        var seenNames = Set<String>()
-        let unique = sources.filter { source in
-            let key = Self.followArtistNameKey(source.name)
-            return !key.isEmpty && seenNames.insert(key).inserted
-        }.prefix(18)
-        let choices = await withTaskGroup(of: (Int, RecentArtistChoice?).self) { group in
-            for (index, source) in unique.enumerated() {
-                group.addTask {
-                    let key = Self.followArtistNameKey(source.name)
-                    let artist: Artist?
-                    if let match = source.artists?.first(where: { Self.followArtistNameKey($0.name) == key }) {
-                        artist = match
-                    } else {
-                        var search = MusicCatalogSearchRequest(term: source.name, types: [Artist.self])
-                        search.limit = 5
-                        artist = (try? await search.response())?.artists.first {
-                            Self.followArtistNameKey($0.name) == key
-                        }
-                    }
-                    guard let artist else { return (index, nil) }
-                    return (index, RecentArtistChoice(id: artist.id.rawValue, name: artist.name,
-                                                      artwork: artist.artwork ?? source.artwork))
-                }
-            }
-            var ordered: [(Int, RecentArtistChoice?)] = []
-            for await result in group { ordered.append(result) }
-            return ordered.sorted { $0.0 < $1.0 }.compactMap(\.1)
-        }
-        guard canApply(generation) else { return [] }
-        var seenIDs = Set<String>()
-        return choices.filter { seenIDs.insert($0.id).inserted && !isFollowing($0.name, catalogArtistID: $0.id) }
-    }
-
-    func followFirstConnectionArtists(_ artists: [RecentArtistChoice]) {
-        guard canApply(accessGeneration) else { return }
-        var existingIDs = Set(followedArtists.map(\.id))
-        let additions = artists.filter { existingIDs.insert($0.id).inserted }
-        guard !additions.isEmpty else { return }
-        followedArtists.append(contentsOf: additions.map { .init(id: $0.id, name: $0.name) })
-        saveFollowed()
-        SideATelemetry.signal(.artistFollowChanged, parameters: ["enabled": "true"])
-        Task { await refreshNewReleases() }
     }
 
     /// Remove unfollowed artists from the visible home feed before the catalog
@@ -1140,7 +1150,7 @@ final class AppleMusicStore: ObservableObject {
                 return Self.followArtistNameKey($0.name) == Self.followArtistNameKey(artistName)
             }
             saveFollowed()
-            SideATelemetry.signal(.artistFollowChanged, parameters: ["enabled": "false"])
+            actionFeedback.show(L("已取消关注"))
             applyUnfollowToHome(forceVisibleUpdate: forceVisibleUpdate)
             if followedArtists.isEmpty {
                 // Re-enter discovery mode with fresh Apple Music history and recommendations.
@@ -1183,7 +1193,7 @@ final class AppleMusicStore: ObservableObject {
               !followedArtists.contains(where: { $0.id == resolvedID }) else { return }
         followedArtists.append(.init(id: resolvedID, name: artistName))
         saveFollowed()
-        SideATelemetry.signal(.artistFollowChanged, parameters: ["enabled": "true"])
+        actionFeedback.show(L("关注成功"))
         await refreshNewReleases()
     }
 
@@ -1196,6 +1206,13 @@ final class AppleMusicStore: ObservableObject {
     }
 
     func refreshNewReleases() async {
+        let refreshToken = UUID()
+        followedHomeRefreshTokens.insert(refreshToken)
+        isRefreshingFollowedHome = true
+        defer {
+            followedHomeRefreshTokens.remove(refreshToken)
+            isRefreshingFollowedHome = !followedHomeRefreshTokens.isEmpty
+        }
         guard authorized, !followedArtists.isEmpty else {
             newReleases = []
             followedReleaseArtistIDs = [:]
@@ -1207,13 +1224,6 @@ final class AppleMusicStore: ObservableObject {
         }
         let generation = accessGeneration
         guard canApply(generation) else { return }
-        let refreshToken = UUID()
-        followedHomeRefreshTokens.insert(refreshToken)
-        isRefreshingFollowedHome = true
-        defer {
-            followedHomeRefreshTokens.remove(refreshToken)
-            isRefreshingFollowedHome = !followedHomeRefreshTokens.isEmpty
-        }
         followedHomeRequestRevision &+= 1
         if let followedHomeRefreshTask {
             await followedHomeRefreshTask.value
@@ -1312,24 +1322,28 @@ final class AppleMusicStore: ObservableObject {
     /// t477u: a song played from search → its album is retained in the chronological home feed.
     @discardableResult
     func pinAlbumToFront(of song: Song, fromCatalog: Bool) async -> MusicCollection? {
+        let request = playbackErrorRequest
         // t478u: library songs often come back without the albums relationship → fall back to the home / library
         // album with the same title, then a catalog album search.
         var entry: MusicCollection?
         if let album = (try? await song.with([.albums]))?.albums?.first { entry = .album(album, catalog: fromCatalog) }
         if entry == nil, let title = song.albumTitle, !title.isEmpty {
-            func same(_ a: Album) -> Bool { a.title == title }
+            func same(_ a: Album) -> Bool {
+                a.title.caseInsensitiveCompare(title) == .orderedSame &&
+                    a.artistName.caseInsensitiveCompare(song.artistName) == .orderedSame
+            }
             entry = collections.first { if case let .album(a, _) = $0 { return same(a) }; return false }
             if entry == nil, let a = albums.first(where: same) { entry = .album(a, catalog: false) }
             if entry == nil {
                 var req = MusicCatalogSearchRequest(term: "\(title) \(song.artistName)", types: [Album.self])
                 req.limit = 5
-                if let r = try? await req.response(), let a = r.albums.first(where: same) ?? r.albums.first {
+                if let r = try? await req.response(), let a = r.albums.first(where: same) {
                     entry = .album(a, catalog: true)
                 }
             }
         }
         PinLog.write("pin song=\(song.title) albumTitle=\(song.albumTitle ?? "nil") fromCatalog=\(fromCatalog) → \(entry?.title ?? "nil")")
-        guard let entry else { return nil }
+        guard let entry, request == playbackErrorRequest, !Task.isCancelled else { return nil }
         pinnedFront = entry
         rebuildHome()
         let homeEntry = collections.first { $0.id == entry.id }
@@ -1343,6 +1357,34 @@ final class AppleMusicStore: ObservableObject {
             && MusicAuthorization.currentStatus == .authorized && !Task.isCancelled
     }
     var hasCurrentTrack: Bool { !currentTitle.isEmpty }
+
+    /// The confirmed queue owner, including grouped singles and appended albums.
+    /// A pending request or an unrelated system entry cannot move the lyric reader.
+    var currentQueueCollection: MusicCollection? {
+        guard let owner = queueOwnerCollection, owner.id == queueOwner?.id else { return nil }
+        if let currentSongID {
+            if queueOwnerSongIDs.contains(currentSongID) ||
+                currentSongCatalogID.map(queueOwnerSongIDs.contains) == true { return owner }
+        }
+        // MusicKit may expose the queue entry before its library/catalog Song.
+        guard !demoAudio.active, let entryID = currentCatalogID?.rawValue,
+              queueOwnerEntryIDs.contains(entryID) else { return nil }
+        return owner
+    }
+
+    var currentQueueAlbumID: String? { currentQueueCollection?.id }
+
+    /// A playlist entry may not have loaded its album relationship. Resolve it
+    /// without replacing the playlist queue, and discard late song responses.
+    func loadQueueSongAlbum() async {
+        guard authorized, let owner = currentQueueCollection, let song = currentSong,
+              song.albums?.first == nil, !DemoLibrary.isDemo(song) else { return }
+        if case .album = owner { return }
+        guard let resolved = try? await song.with([.albums]), resolved.albums?.first != nil,
+              !Task.isCancelled, authorized, currentSongID == song.id,
+              currentQueueCollection?.id == owner.id else { return }
+        currentSong = resolved
+    }
 
     /// 这首歌是否为正在播放（或暂停中的）当前曲目。
     /// 资料库 Song 与播放队列条目的 ID 可能不同（资料库 ID vs 曲库 ID），
@@ -1366,9 +1408,6 @@ final class AppleMusicStore: ObservableObject {
 
     /// iOS 18+ 可通过 `ApplicationMusicPlayer.transition` 打开或关闭交叉淡入淡出。
     func setCrossfadeEnabled(_ on: Bool) {
-        if crossfadeEnabled != on {
-            SideATelemetry.signal(.preferenceChanged, parameters: ["setting": "crossfade", "enabled": String(on)])
-        }
         crossfadeEnabled = on
         UserDefaults.standard.set(on, forKey: "vinyl.crossfadeEnabled")
         applyCrossfade()
@@ -1384,50 +1423,12 @@ final class AppleMusicStore: ObservableObject {
         }
     }
 
-    /// 295: bumps once when Apple Music authorization newly succeeds (ConfettiOverlay at the app root)
-    @Published var confettiToken = 0
-
-    static let firstAuthConfettiKey = "vinyl.firstAuthConfettiShown"   // UserDefaults: wiped with the app → once per install
-    /// 307: the first time this install sees `.authorized`, play the window-level confetti once. Logs every decision.
-    @discardableResult
-    func fireFirstAuthConfettiIfNeeded(source: String) -> Bool {
-        let shown = UserDefaults.standard.bool(forKey: Self.firstAuthConfettiKey)
-        guard authorization == .authorized else {
-            ZoomLog.log("CONFETTI first-auth skip (\(source)): status=\(authorization)"); return false
-        }
-        guard !shown else { ZoomLog.log("CONFETTI first-auth skip (\(source)): already shown this install"); return false }
-        guard !DemoMode.enabled else { ZoomLog.log("CONFETTI first-auth skip (\(source)): demo mode"); return false }
-        UserDefaults.standard.set(true, forKey: Self.firstAuthConfettiKey)
-        ZoomLog.log("CONFETTI first authorization → fire (\(source)) reduceMotion=\(UIAccessibility.isReduceMotionEnabled)")
-        ConfettiCenter.fire()
-        return true
-    }
-
     func connect() async {
         guard !isConnecting else { return }
         isConnecting = true
         defer { isConnecting = false }
         UserDefaults.standard.set(true, forKey: Self.connectionKey)
-        let before = MusicAuthorization.currentStatus
-        ZoomLog.log("CONFETTI connect: status before=\(before) shownThisInstall=\(UserDefaults.standard.bool(forKey: Self.firstAuthConfettiKey)) reduceMotion=\(UIAccessibility.isReduceMotionEnabled)")
         authorization = await MusicAuthorization.request()
-        let telemetryAuthorization: String
-        switch authorization {
-        case .authorized: telemetryAuthorization = "authorized"
-        case .denied: telemetryAuthorization = "denied"
-        case .restricted: telemetryAuthorization = "restricted"
-        case .notDetermined: telemetryAuthorization = "not_determined"
-        @unknown default: telemetryAuthorization = "not_determined"
-        }
-        SideATelemetry.signal(.musicAuthorizationCompleted, parameters: ["authorization": telemetryAuthorization])
-        ZoomLog.log("CONFETTI connect: status after=\(authorization)")
-        // 295: first successful authorization → confetti on the current page first (~1.3s), then the covers load
-        // 307: was `before != .authorized && !reduceMotion` — silently skipped when the permission was already granted
-        // at launch (survived the reinstall) or Reduce Motion is on. Now: once per install, the first time we see authorized.
-        // 332 (user): only the real first grant — the system prompt went notDetermined → authorized (flag: once ever)
-        if before == .notDetermined, fireFirstAuthConfettiIfNeeded(source: "connect") {
-            try? await Task.sleep(for: .seconds(1.3))
-        }
         await refreshAccess()
     }
 
@@ -1436,6 +1437,7 @@ final class AppleMusicStore: ObservableObject {
         if canPlayCatalog != subscription.canPlayCatalogContent { canPlayCatalog = subscription.canPlayCatalogContent }
         if canBecomeSubscriber != subscription.canBecomeSubscriber { canBecomeSubscriber = subscription.canBecomeSubscriber }
         if !subscriptionKnown { subscriptionKnown = true }
+        reconcileDemoForCatalogPlayability()
     }
 
     private func resetSubscriptionState() {
@@ -1444,7 +1446,32 @@ final class AppleMusicStore: ObservableObject {
         canPlayCatalog = false
         canBecomeSubscriber = false
         subscriptionKnown = false
-        isCheckingSubscription = false
+        reconcileDemoForCatalogPlayability()
+    }
+
+    /// Without a paid membership, automatic preview stays available so home is not an empty follow list.
+    private func reconcileDemoForCatalogPlayability() {
+        let before = DemoLibrary.shouldShow
+        DemoLibrary.updateCatalogPlayability(subscriptionKnown ? canPlayCatalog : nil)
+        guard DemoLibrary.shouldShow != before else { return }
+        applyDemoLibraryPreference()
+        beginDemoBannerIfNeeded()
+    }
+
+    var accessPrompt: MusicAccessPromptPolicy.Kind? {
+        MusicAccessPromptPolicy.kind(authorization: authorization, showingDemo: showingDemo,
+            subscriptionKnown: subscriptionKnown, canPlayCatalog: canPlayCatalog,
+            canBecomeSubscriber: canBecomeSubscriber)
+    }
+
+    /// True when there is no membership and bundled preview is not on — freeze play / next.
+    var freezesTransportWithoutMembership: Bool {
+        freezesCatalogSearchWithoutMembership && !showingDemo
+    }
+
+    /// Catalog search is useless without membership; hide the bottom search button so the mini bar can expand.
+    var freezesCatalogSearchWithoutMembership: Bool {
+        accessPrompt == .noSubscription
     }
 
     /// An older foreground/play check cannot replace a newer system update.
@@ -1454,10 +1481,6 @@ final class AppleMusicStore: ObservableObject {
         subscriptionRefreshRevision &+= 1
         let request = subscriptionRefreshRevision
         let revision = subscriptionRevision
-        if !isCheckingSubscription { isCheckingSubscription = true }
-        defer {
-            if request == subscriptionRefreshRevision { isCheckingSubscription = false }
-        }
         do {
             let subscription = try await MusicSubscription.current
             guard canApply(generation), request == subscriptionRefreshRevision,
@@ -1466,9 +1489,7 @@ final class AppleMusicStore: ObservableObject {
         } catch {
             guard canApply(generation), request == subscriptionRefreshRevision,
                   revision == subscriptionRevision else { return }
-            subscriptionRevision &+= 1
-            subscriptionKnown = false
-            canBecomeSubscriber = false
+            // A network error does not change the system's last known entitlement.
             throw error
         }
     }
@@ -1488,11 +1509,14 @@ final class AppleMusicStore: ObservableObject {
         // connection, always consult the system again; this flag is not consent.
         guard connectionRequested else { return }
         let previousAuthorization = authorization
-        authorization = MusicAuthorization.currentStatus
+        let currentAuthorization = MusicAuthorization.currentStatus
+        if currentAuthorization != previousAuthorization { authorization = currentAuthorization }
         DemoPresentationPolicy.recordAuthorization(isAuthorized: authorized)
-        // 332: no confetti here any more — only connect()'s notDetermined → authorized grant fires it
         guard authorized else {
+            guard !clearedUnauthorizedLibrary else { return }
+            clearedUnauthorizedLibrary = true
             accessGeneration += 1
+            let generation = accessGeneration
             ArtistPileWidgetBridge.clearOnAuthorizationLoss()
             clearPlaybackMemory()
             resetSubscriptionState()
@@ -1502,6 +1526,7 @@ final class AppleMusicStore: ObservableObject {
             sleepManualBoundary = nil
             invalidatePlaybackQueue()
             await TrackPrefetch.shared.reset()
+            guard generation == accessGeneration, !authorized else { return }
             demoDisplayStash = nil
             emptyVerificationGeneration &+= 1
             emptyVerificationTask?.cancel()
@@ -1532,7 +1557,7 @@ final class AppleMusicStore: ObservableObject {
             homeFollowAdditionTokens = [:]
             isAddingHomeFollows = false
             collections = GridScrollProfile.enabled ? [] : (DemoLibrary.shouldShow ? DemoLibrary.homeCollections : [])
-            lovedItems = GridScrollProfile.enabled ? [] : (DemoLibrary.shouldShow ? DemoLibrary.collections : [])
+            lovedItems = GridScrollProfile.enabled ? [] : (DemoLibrary.shouldShow ? DemoLibrary.favoriteCollections : [])
             recommendationPages = []
             recommendationSource = ""
             libraryLoaded = false
@@ -1555,6 +1580,7 @@ final class AppleMusicStore: ObservableObject {
             if showingDemo { ArtistPileWidgetBridge.schedulePublish(from: self) }
             return
         }
+        clearedUnauthorizedLibrary = false
         if previousAuthorization != .authorized { accessGeneration += 1 }
         let generation = accessGeneration
         Task { [weak self] in await self?.loadPlaybackMemory() }
@@ -1593,6 +1619,7 @@ final class AppleMusicStore: ObservableObject {
             || collections.contains(where: DemoLibrary.isDemo)
         DemoPresentationPolicy.recordLiveLibrary(
             available: catalog || !albums.isEmpty || !playlists.isEmpty || !songs.isEmpty)
+        syncAutoNextAlbumDefault()
         if wasPreview, !DemoLibrary.shouldShow {
             lovedItems = HomeCache.loadLoved()
             topPins = HomeCache.loadTopPins()
@@ -1606,15 +1633,19 @@ final class AppleMusicStore: ObservableObject {
         }
         nextHomeSource = 0
         let firstHomeLoad = !homeLoadedOnce
-        let previousDisplay = HomeDisplayIdentity.keys(collections)
-        rebuildHome()
+        let displayChanged = rebuildHome()
         beginDemoBannerIfNeeded()
         homeLoadedOnce = true
-        if catalog { Task { await refreshNewReleases() } }   // t493u
+        if catalog {
+            // A followed-only shelf can still be empty between these two requests.
+            // Mark it busy before isLoading clears, even if the task starts next frame.
+            if !followedArtists.isEmpty { isRefreshingFollowedHome = true }
+            Task { await refreshNewReleases() }
+        }
         if catalog { MotionSurvey.surveyOnce(albums.map { .album($0, catalog: false) }) }   // 333: motion cover count
         // Keep subscription / library / recently-played fetches. Only skip
         // the page revision and disk rewrite when the visible shelf is identical.
-        if firstHomeLoad || previousDisplay != HomeDisplayIdentity.keys(collections) {
+        if firstHomeLoad || displayChanged {
             homePageRevision += 1
             HomeCache.save(collections)
         }
@@ -1734,9 +1765,13 @@ final class AppleMusicStore: ObservableObject {
             playlistRequest.sort(by: \.libraryAddedDate, ascending: false)
             var songRequest = MusicLibraryRequest<Song>()
             songRequest.limit = songCursor.pageSize
-            let albumResponse = try await albumRequest.response()
-            let playlistResponse = try await playlistRequest.response()
-            let songResponse = try? await songRequest.response()
+            let (albumQuery, playlistQuery, songQuery) = (albumRequest, playlistRequest, songRequest)
+            async let albumPage = albumQuery.response()
+            async let playlistPage = playlistQuery.response()
+            async let songPage = songQuery.response()
+            let albumResponse = try await albumPage
+            let playlistResponse = try await playlistPage
+            let songResponse = try? await songPage
             guard canApply(generation) else { return }
             albums = HomeFeed.merged(groups: [Array(albumResponse.items)], identityKeys: { [$0.id.rawValue] })
             playlists = HomeFeed.merged(groups: [Array(playlistResponse.items)], identityKeys: { [$0.id.rawValue] })
@@ -1748,7 +1783,26 @@ final class AppleMusicStore: ObservableObject {
             albumCursor.consume(albumResponse.items.count)
             playlistCursor.consume(playlistResponse.items.count)
             songCursor.consume(songResponse?.items.count ?? 0)
+            let pageRemaining = !libraryLoaded
             libraryLoaded = true
+            // 首次载入资料库时继续翻页，合并后再发布首页。
+            if pageRemaining {
+                var seenAlbumIDs = Set(albums.map(\.id))
+                var extraPages = 0
+                while albumCursor.hasMore, canApply(generation), extraPages < 20 {
+                    var more = MusicLibraryRequest<Album>()
+                    more.limit = pageSize
+                    more.offset = albumCursor.offset
+                    more.sort(by: \.libraryAddedDate, ascending: false)
+                    let items = try await more.response().items
+                    guard canApply(generation) else { return }
+                    let newAlbums = items.filter { seenAlbumIDs.insert($0.id).inserted }
+                    if !newAlbums.isEmpty { albums.append(contentsOf: newAlbums) }
+                    albumCursor.consume(items.count)
+                    extraPages += 1
+                    if items.isEmpty { break }
+                }
+            }
         } catch is CancellationError {
         } catch {
             if canApply(generation) { report(error, action: L("读取资料库失败")) }
@@ -1835,9 +1889,19 @@ final class AppleMusicStore: ObservableObject {
         recommended = HomeFeed.merged(groups: [recommended, items], identityKeys: { [$0.id] })
     }
 
-    private func isQueuePreparationFailure(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        return nsError.domain == "MPMusicPlayerControllerErrorDomain" && nsError.code == 6
+    private func isQueuePreparationFailure(_ error: Error, requiringTimeout: Bool = false) -> Bool {
+        guard !MusicRequestFailure.isCancellation(error) else { return false }
+        var nsError = error as NSError
+        for _ in 0..<4 {
+            if nsError.domain == "MPMusicPlayerControllerErrorDomain" && nsError.code == 6 {
+                guard requiringTimeout else { return true }
+                let cause = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+                return cause?.domain == nsError.domain && cause?.code == 9
+            }
+            guard let nested = nsError.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            nsError = nested
+        }
+        return false
     }
 
     private struct PlaybackQueueContext: Equatable {
@@ -1849,7 +1913,25 @@ final class AppleMusicStore: ObservableObject {
         let identity: ObjectIdentifier
         let context: PlaybackQueueContext
         let songIDs: [MusicItemID]
-        let entries: [MusicItemID: MusicKit.MusicPlayer.Queue.Entry]
+        // MusicKit can return from play() before exposing all entries. Never
+        // infer a song from its index. Recheck unresolved entries on the next tap.
+        var entries: [MusicItemID: MusicKit.MusicPlayer.Queue.Entry]?
+
+        mutating func resolve(_ snapshot: [MusicKit.MusicPlayer.Queue.Entry]) {
+            guard snapshot.count == songIDs.count else { return }
+            for (id, entry) in zip(songIDs, snapshot) {
+                let resolved: MusicItemID?
+                if case .song(let song)? = entry.item { resolved = song.id }
+                else { resolved = (entry.transientItem as? Song)?.id }
+                guard resolved == id else { return }
+            }
+            entries = Dictionary(uniqueKeysWithValues: zip(songIDs, snapshot))
+        }
+
+        func matchesPrefix(_ ids: [MusicKit.MusicPlayer.Queue.Entry.ID]) -> Bool {
+            guard let entries, ids.count >= songIDs.count else { return false }
+            return zip(songIDs, ids).allSatisfy { entries[$0.0]?.id == $0.1 }
+        }
     }
     private var playbackQueueContext = PlaybackQueueContext(fromCatalog: false, collectionID: nil, favorites: false)
     private var preparedQueue: PreparedPlaybackQueue?
@@ -1861,57 +1943,185 @@ final class AppleMusicStore: ObservableObject {
     }
 
     private func rememberPreparedQueue(_ songs: [Song]) {
-        guard player.isPreparedToPlay else { return }
         let queue = player.queue
-        let entries = Array(queue.entries)
         let songIDs = songs.map(\.id)
-        let entrySongIDs = entries.map { entry -> MusicItemID? in
-            if case .song(let song)? = entry.item { return song.id }
-            return (entry.transientItem as? Song)?.id
+        guard Set(songIDs).count == songIDs.count else { return }
+        var candidate = PreparedPlaybackQueue(identity: ObjectIdentifier(queue), context: playbackQueueContext,
+                                              songIDs: songIDs)
+        if player.isPreparedToPlay {
+            candidate.resolve(Array(queue.entries))
+            if let entries = candidate.entries { queueOwnerEntryIDs = Set(entries.values.map(\.id)) }
         }
-        guard entrySongIDs == songIDs.map(Optional.some), Set(songIDs).count == songIDs.count else { return }
-        preparedQueue = PreparedPlaybackQueue(identity: ObjectIdentifier(queue), context: playbackQueueContext,
-            songIDs: songIDs, entries: Dictionary(uniqueKeysWithValues: zip(songIDs, entries)))
+        preparedQueue = candidate
     }
 
     private func reusePlaybackQueue(_ songs: [Song], startingAt song: Song, context: PlaybackQueueContext) async throws -> Bool {
-        guard player.isPreparedToPlay, playMode != 2, player.state.shuffleMode != .songs,
-              let preparedQueue, preparedQueue.identity == ObjectIdentifier(player.queue),
-              preparedQueue.context == context, preparedQueue.songIDs == songs.map(\.id),
-              let entry = preparedQueue.entries[song.id] else { return false }
+        guard playMode != 2, var candidate = preparedQueue, candidate.context == context,
+              candidate.songIDs.elementsEqual(songs.lazy.map(\.id)),
+              player.isPreparedToPlay, player.state.shuffleMode != .songs,
+              candidate.identity == ObjectIdentifier(player.queue) else { return false }
+        if candidate.entries == nil {
+            candidate.resolve(Array(player.queue.entries))
+            guard let entries = candidate.entries else { return false }
+            queueOwnerEntryIDs = Set(entries.values.map(\.id))
+            preparedQueue = candidate
+        }
+        // MusicKit can replace entries without changing the queue object.
+        // Never select a cached entry that is no longer in the live queue.
+        guard let id = candidate.entries?[song.id]?.id,
+              let entry = player.queue.entries.first(where: { $0.id == id }) else { return false }
         endArmed = false
         if player.queue.currentEntry?.id == entry.id {
             player.restartCurrentEntry()
         } else {
             player.queue.currentEntry = entry
         }
-        try await player.play()
+        try await playSubmittedSong(song)
         return true
     }
 
-    private func startPlaybackQueue(_ songs: [Song], startingAt song: Song) async throws {
+    /// Keep the normal path to one play() call. Some failures arrive just before
+    /// MusicKit publishes the selected entry. Only wait on the error path.
+    private func playSubmittedSong(_ song: Song, prepareFirst: Bool = false,
+                                   replacingPlayback: Bool = false) async throws {
+        let request = playbackErrorRequest
+        let generation = queueGeneration
+        let access = accessGeneration
+        func stillCurrent() -> Bool {
+            generation == queueGeneration && canApply(access) && isCurrentPlaybackRequest(request)
+        }
+        do {
+            if prepareFirst {
+                try await player.prepareToPlay()
+                guard stillCurrent(), player.state.playbackStatus != .interrupted else { throw CancellationError() }
+            }
+            try await player.play()
+        } catch {
+            guard !MusicRequestFailure.isCancellation(error) else { throw error }
+            for step in 0...4 {
+                guard stillCurrent() else { throw CancellationError() }
+                if player.state.playbackStatus == .interrupted { throw error }
+                if playbackAlreadyStarted(songID: song.id, target: song, requirePrepared: replacingPlayback) { return }
+                if step < 4 { try await Task.sleep(for: .milliseconds(35)) }
+            }
+            throw error
+        }
+    }
+
+    /// On a queue preparation timeout, prepare just the requested track. Keep
+    /// its live entry when restoring both sides of the album before playback.
+    private func prepareTimedOutQueue(_ queue: ApplicationMusicPlayer.Queue, songs: [Song],
+                                      startingAt song: Song) async throws -> Set<MusicKit.MusicPlayer.Queue.Entry.ID> {
+        enum RecoveryError: Error { case unexpectedEntry }
+        let request = playbackErrorRequest, generation = queueGeneration, access = accessGeneration
+        var failure: Error?
+        do { try await player.prepareToPlay() }
+        catch {
+            if MusicRequestFailure.isCancellation(error) { throw error }
+            failure = error
+        }
+        for attempt in 0...4 {
+            guard isCurrentPlaybackRequest(request), canApply(access), generation == queueGeneration,
+                  player.queue === queue, player.state.playbackStatus != .interrupted else { throw CancellationError() }
+            if player.isPreparedToPlay, let current = queue.currentEntry,
+               matchesPlaybackEntry(current, songID: song.id, target: song),
+               failure == nil || player.state.playbackStatus == .playing {
+                var entries = queue.entries
+                guard entries.count == 1, entries.first?.id == current.id,
+                      let index = songs.firstIndex(where: { $0.id == song.id }) else { throw RecoveryError.unexpectedEntry }
+                if songs.count > 1 {
+                    entries.insert(contentsOf: songs[..<index].map { MusicKit.MusicPlayer.Queue.Entry($0) }, at: entries.startIndex)
+                    entries.append(contentsOf: songs.dropFirst(index + 1).map { MusicKit.MusicPlayer.Queue.Entry($0) })
+                    queue.entries = entries
+                    let restored = queue.entries
+                    guard restored.elementsEqual(entries, by: { $0.id == $1.id }) else { throw RecoveryError.unexpectedEntry }
+                    // Some queue updates select the first entry. Correct that
+                    // only before playback and only with the original exact ID.
+                    if queue.currentEntry?.id != current.id {
+                        guard player.state.playbackStatus != .playing else { throw RecoveryError.unexpectedEntry }
+                        queue.currentEntry = restored[index]
+                        guard queue.currentEntry?.id == current.id else { throw RecoveryError.unexpectedEntry }
+                    }
+                }
+                return Set(entries.map(\.id))
+            }
+            if attempt < 4 { try await Task.sleep(for: .milliseconds(35)) }
+        }
+        throw failure ?? RecoveryError.unexpectedEntry
+    }
+
+    private func startPlaybackQueue(_ songs: [Song], startingAt song: Song, prepareFirst: Bool = false,
+                                    timedOut: Bool = false) async throws {
         invalidatePlaybackQueue()
         let generation = queueGeneration
+        let request = playbackErrorRequest
         applyCrossfade()
-        player.queue = ApplicationMusicPlayer.Queue(for: songs, startingAt: song)
-        queueOwnerEntryIDs = Set(player.queue.entries.map(\.id))
+        // Snapshot ownership on the detached queue. Reading the live player's
+        // entries immediately after assignment can stall submission on the main actor.
+        // Album cover taps start at the first playable song. Avoid a redundant
+        // explicit start descriptor when replacing an already playing album.
+        let initial = timedOut ? [song] : songs
+        let submitted = ApplicationMusicPlayer.Queue(for: initial, startingAt: initial.first?.id == song.id ? nil : song)
+        var entryIDs = Set(submitted.entries.map(\.id))
+        // MusicKit can reject an explicit startingAt while shuffling a new
+        // multi-track queue (error 6, unexpected start item). Keep the full
+        // album in order until play() accepts the selected song.
+        let deferShuffle = (songs.count > 1 || timedOut) && playMode == 2
+        if deferShuffle && player.state.shuffleMode == .songs { player.state.shuffleMode = .off }
+        let replacingPlayback = player.state.playbackStatus == .playing
+        player.queue = submitted
+        // Restore entries on the queue the player actually adopted, even if
+        // MusicKit copied the single-track queue during assignment.
+        let activeQueue = timedOut ? player.queue : submitted
         appendedNext = nil
         parkedSleepEntries = nil
         sleepManualBoundary = nil
         sleepAlbumSawPlayback = false
-        applyPlayMode()
+        applyPlayMode(deferShuffle: deferShuffle)
         endArmed = false
-        try await player.play()
-        if generation == queueGeneration, authorized { rememberPreparedQueue(songs) }
+        do {
+            if timedOut {
+                entryIDs = try await prepareTimedOutQueue(activeQueue, songs: songs, startingAt: song)
+            }
+            if !timedOut || !playbackAlreadyStarted(songID: song.id, target: song, requirePrepared: true) {
+                try await playSubmittedSong(song, prepareFirst: prepareFirst && !timedOut, replacingPlayback: replacingPlayback)
+            }
+        } catch {
+            // The old album can only own its own queue. A failed replacement
+            // left in the player must not auto-append tracks from that album.
+            if generation == queueGeneration, player.queue === activeQueue,
+               player.state.playbackStatus != .playing {
+                queueOwner = nil
+                queueOwnerCollection = nil
+                queueOwnerSongIDs.removeAll()
+                queueOwnerEntryIDs.removeAll()
+            }
+            throw error
+        }
+        guard generation == queueGeneration, authorized, !timedOut || player.queue === activeQueue else { throw CancellationError() }
+        // The caller still handles a pause issued during play(). A superseded
+        // request must not publish its entries or shuffle its replacement.
+        guard isCurrentPlaybackRequest(request) else { return }
+        queueOwnerEntryIDs = entryIDs
+        rememberPreparedQueue(songs)
+        if deferShuffle && playMode == 2 { player.state.shuffleMode = .songs }
     }
 
-    private func retryQueuePreparation(_ songs: [Song], startingAt song: Song) async throws {
+    private func retryQueuePreparation(_ songs: [Song], startingAt song: Song, timedOut: Bool = false) async throws {
         let request = playbackErrorRequest
+        let generation = queueGeneration
+        let access = accessGeneration
         player.stop()
-        await Task.yield()
-        guard isCurrentPlaybackRequest(request) else { throw CancellationError() }
+        // stop() may still be draining the old album. Never revive a paused,
+        // superseded or interrupted request while waiting for that transition.
+        for _ in 0..<5 {
+            try await Task.sleep(for: .milliseconds(30))
+            guard isCurrentPlaybackRequest(request), canApply(access), generation == queueGeneration,
+                  player.state.playbackStatus != .interrupted else { throw CancellationError() }
+            if player.state.playbackStatus != .playing { break }
+        }
         try PlaybackAudioSession.activate()
-        try await startPlaybackQueue(songs, startingAt: song)
+        try await startPlaybackQueue(songs, startingAt: song, prepareFirst: true, timedOut: timedOut)
     }
 
     @discardableResult
@@ -1924,7 +2134,6 @@ final class AppleMusicStore: ObservableObject {
         guard await waitForPlaybackRequest(request) else { return false }
         // 343: a bundled demo track → AVPlayer (works without Apple Music authorization)
         if DemoLibrary.isDemo(song) {
-            SideATelemetry.signal(.playbackRequested, parameters: ["source": "demo"])
             cancelPendingSkips()
             invalidatePlaybackQueue()
             playbackDisplayDismissed = false
@@ -1936,7 +2145,6 @@ final class AppleMusicStore: ObservableObject {
             queueOwnerSongIDs = Set(songs.map(\.id))
             demoAudio.play(songs.filter(DemoLibrary.isDemo), startingAt: song)
             accepted = !demoAudio.unavailable
-            SideATelemetry.signal(.playbackRequestFinished, parameters: ["source": "demo", "result": accepted ? "accepted" : "failed"])
             syncPlayback()
             return accepted
         }
@@ -1944,26 +2152,37 @@ final class AppleMusicStore: ObservableObject {
         let performance = PlaybackPerformance.begin(songID: song.id.rawValue, tappedAt: tappedAt)
         defer { PlaybackPerformance.mark(performance, stage: accepted ? "apiAccepted" : "notAccepted") }
         let errorRequest = request
-        let telemetrySource = fromCatalog ? "catalog" : "library"
-        SideATelemetry.signal(.playbackRequested, parameters: ["source": telemetrySource])
-        // A queue retry remains one request. "accepted" means MusicKit returned
-        // successfully; it does not prove audio was audible.
-        var telemetryResult = "cancelled"
-        defer {
-            SideATelemetry.signal(.playbackRequestFinished,
-                                  parameters: ["source": telemetrySource, "result": telemetryResult])
-        }
         let generation = accessGeneration
         if demoAudio.active { demoAudio.stop(); demoUnavailable = false }   // 343: real playback replaces a demo track
+        // Detail and home pass all display rows, including region-locked ones.
+        // Use the same playable sequence for ownership, reuse and retries.
+        let playableSongs = songs.filter { $0.playParameters != nil }
         guard song.playParameters != nil else {
-            telemetryResult = "unavailable"
             errorMessage = L("这首歌曲当前无法播放，可能尚未在你的地区上架。")
             return false
         }
+        // A lyric tap can refer to a recording outside the displayed album.
+        // Never submit startingAt for an item absent from the queue.
+        let songs = playableSongs.contains(where: { $0.id == song.id }) ? playableSongs : [song]
         playbackDisplayDismissed = false
         playbackPauseRequested = false
         isPreparing = true
-        defer { isPreparing = false; syncPlayback() }
+        defer {
+            isPreparing = false
+            // The request owner syncs in finishPlaybackFeedback. A superseded
+            // request still needs the old post-preparation reconciliation.
+            if request != playbackErrorRequest { syncPlayback() }
+        }
+        let owner = collection.map { c in
+            (id: c.id, title: c.title, favorites: favoritesContext ?? (browsingFavorites && lovedItems.contains { $0.id == c.id }))
+        }
+        // The visible CD owns the queue. Subscription checks follow the selected release.
+        let fromCatalog = collection.flatMap { homeSingleGroups[$0.id]?.sources[song.id]?.isCatalog } ?? fromCatalog
+        let context = PlaybackQueueContext(fromCatalog: fromCatalog, collectionID: collection?.id,
+                                           favorites: owner?.favorites ?? false)
+        enum Stage: String { case subscription, audioSession, reuse, submission, retry }
+        var stage = Stage.subscription
+        var replacingPlayback = false
         do {
             if fromCatalog {
                 // Launch/foreground refresh already resolves active subscriptions.
@@ -1973,70 +2192,62 @@ final class AppleMusicStore: ObservableObject {
                     guard canApply(generation), isCurrentPlaybackRequest(request) else { return false }
                 }
                 guard canPlayCatalog else {
-                    telemetryResult = "subscription_required"
                     errorMessage = L("播放 Apple Music 曲库歌曲需要有效订阅。你仍可尝试播放资料库中的已购音乐。")
                     return false
                 }
             }
             guard canApply(generation), isCurrentPlaybackRequest(request) else { return false }
+            stage = .audioSession
+            PlaybackPerformance.mark(performance, stage: "audioSessionStart")
             try PlaybackAudioSession.activate()
             PlaybackPerformance.mark(performance, stage: "queueSubmission")
-            // 298: Apple: "set the desired transition before setting the queue" — it was only set when the player was
-            // first created / when the toggle changed, so it never reached later queues reliably. Re-apply each time.
-            // t646u: remember where this queue came from (nil = a loose song, e.g. from search)
-            queueOwner = collection.map { c in
-                (c.id, c.title, favoritesContext ?? (browsingFavorites && lovedItems.contains { $0.id == c.id }))
-            }
-            queueOwnerCollection = collection
-            queueOwnerSongIDs = Set(songs.map(\.id))
-            let context = PlaybackQueueContext(fromCatalog: fromCatalog, collectionID: collection?.id,
-                                              favorites: queueOwner?.favorites ?? false)
+            stage = .reuse
             let reused = try await reusePlaybackQueue(songs, startingAt: song, context: context)
             if playbackPauseRequested { player.pause() }
             guard isCurrentPlaybackRequest(request) else { return false }
             PlaybackPerformance.mark(performance, stage: reused ? "queueReused" : "queueRebuild")
             if !reused {
+                stage = .submission
                 playbackQueueContext = context
+                replacingPlayback = player.state.playbackStatus == .playing
                 try await startPlaybackQueue(songs, startingAt: song)
-            } else {
-                queueOwnerEntryIDs = Set(player.queue.entries.map(\.id))
             }
-            if playbackPauseRequested { player.pause() }
-            guard canApply(generation), isCurrentPlaybackRequest(request) else { return false }
-            telemetryResult = "accepted"
-            accepted = true
-            return true
         } catch {
-            guard canApply(generation), !playbackPauseRequested,
-                  errorRequest == playbackErrorRequest, !Task.isCancelled else { return false }
-            if playbackAlreadyStarted(songID: song.id) {
-                telemetryResult = "accepted"; accepted = true
-                return true
-            }
-            if isQueuePreparationFailure(error) {
-                do {
-                    try await retryQueuePreparation(songs, startingAt: song)
-                    if playbackPauseRequested { player.pause() }
-                    guard canApply(generation), isCurrentPlaybackRequest(request) else { return false }
-                    telemetryResult = "accepted"
-                    accepted = true
-                    return true
-                } catch {
-                    guard canApply(generation), !playbackPauseRequested,
-                          errorRequest == playbackErrorRequest, !Task.isCancelled else { return false }
-                    if playbackAlreadyStarted(songID: song.id) {
-                        telemetryResult = "accepted"; accepted = true
-                        return true
-                    }
-                    telemetryResult = "failed"
-                    reportPlaybackFailure(error, action: L("播放失败"), songID: song.id, request: errorRequest)
+            guard canApply(generation), isCurrentPlaybackRequest(request),
+                  !MusicRequestFailure.isCancellation(error) else { return false }
+            let submitted = stage == .reuse || stage == .submission
+            if !submitted || !playbackAlreadyStarted(songID: song.id, target: song, requirePrepared: replacingPlayback) {
+                PlaybackFailureLog.record(error, stage: stage.rawValue)
+                guard submitted, isQueuePreparationFailure(error), player.state.playbackStatus != .interrupted else {
+                    reportPlaybackFailure(error, action: L("播放失败"), songID: song.id, request: errorRequest,
+                                          activatingAudio: stage == .audioSession, target: song, requirePrepared: replacingPlayback)
                     return false
                 }
+                let timedOut = isQueuePreparationFailure(error, requiringTimeout: true)
+                do {
+                    stage = .retry
+                    try await retryQueuePreparation(songs, startingAt: song, timedOut: timedOut)
+                } catch {
+                    guard canApply(generation), isCurrentPlaybackRequest(request),
+                          !MusicRequestFailure.isCancellation(error) else { return false }
+                    if timedOut || !playbackAlreadyStarted(songID: song.id, target: song, requirePrepared: replacingPlayback) {
+                        PlaybackFailureLog.record(error, stage: stage.rawValue)
+                        reportPlaybackFailure(error, action: L("播放失败"), songID: song.id, request: errorRequest,
+                                              target: song, requirePrepared: replacingPlayback)
+                        return false
+                    }
+                }
             }
-            telemetryResult = "failed"
-            reportPlaybackFailure(error, action: L("播放失败"), songID: song.id, request: errorRequest)
-            return false
         }
+        if playbackPauseRequested { player.pause() }
+        guard canApply(generation), isCurrentPlaybackRequest(request) else { return false }
+        // A rejected replacement may leave the previous album playing.
+        // Don't give it the destination's history or auto-next order.
+        queueOwner = owner
+        queueOwnerCollection = collection
+        queueOwnerSongIDs = Set(songs.map(\.id))
+        accepted = true
+        return true
     }
 
     /// Waits through an older queue preparation, then starts this request only while its caller still owns the page.
@@ -2212,9 +2423,6 @@ final class AppleMusicStore: ObservableObject {
     /// whose asynchronous preparation completes after the detail is hidden.
     func pausePlayback() {
         _ = beginPlaybackErrorRequest()
-        if isPlaying || isPreparing {
-            SideATelemetry.signal(.playbackPaused)
-        }
         playbackPauseRequested = true
         cancelPendingSkips()
         endArmed = false
@@ -2248,6 +2456,36 @@ final class AppleMusicStore: ObservableObject {
         clearPlaybackDisplay()
     }
 
+    /// Recover an unprepared queue in place. Replacing it here would lose the
+    /// pause position, inserted tracks, and the sleep timer's album boundary.
+    private func resumeCurrentEntry(request: Int, access: Int) async throws {
+        let queue = player.queue
+        let entryID = queue.currentEntry?.id
+        let generation = queueGeneration
+        func stillCurrent() -> Bool {
+            isCurrentPlaybackRequest(request) && canApply(access) && generation == queueGeneration
+                && player.queue === queue && queue.currentEntry?.id == entryID
+        }
+        do {
+            try await player.play()
+        } catch {
+            guard stillCurrent() else { throw CancellationError() }
+            if entryID != nil, player.state.playbackStatus == .playing { return }
+            guard entryID != nil, player.state.playbackStatus != .interrupted,
+                  isQueuePreparationFailure(error) else { throw error }
+            do {
+                try await player.prepareToPlay()
+                guard stillCurrent(), player.state.playbackStatus != .interrupted else {
+                    throw CancellationError()
+                }
+                if player.state.playbackStatus != .playing { try await player.play() }
+            } catch {
+                guard stillCurrent() else { throw CancellationError() }
+                throw error
+            }
+        }
+    }
+
     func togglePlayback(request: Int? = nil) async {
         let request = request ?? reservePlaybackRequest()
         defer { releasePlaybackRequest(request) }
@@ -2255,11 +2493,8 @@ final class AppleMusicStore: ObservableObject {
         var accepted = false
         defer { if request == playbackErrorRequest { finishPlaybackFeedback(accepted: accepted) } }
         if demoAudio.active {
-            let wasPlaying = isPlaying
             demoAudio.toggle()
             accepted = !demoAudio.unavailable
-            SideATelemetry.signal(wasPlaying ? .playbackPaused : .playbackResumeFinished,
-                                  parameters: wasPlaying ? ["source": "demo"] : ["source": "demo", "result": accepted ? "accepted" : "failed"])
             syncPlayback(); return
         }   // 343
         if isPreparing || isPlaying {
@@ -2271,37 +2506,39 @@ final class AppleMusicStore: ObservableObject {
         let errorRequest = request
         let access = accessGeneration
         let resumeSongID: MusicItemID? = {
-            if case .song(let song) = player.queue.currentEntry?.item { return song.id }
-            return nil
+            let entry = player.queue.currentEntry
+            if case .song(let song) = entry?.item { return song.id }
+            return (entry?.transientItem as? Song)?.id
         }()
         if player.state.playbackStatus == .playing {
             playbackPauseRequested = true
             cancelPendingSkips()
             endArmed = false   // t646u: a user pause in the last second is not a natural finish
             player.pause()
-            SideATelemetry.signal(.playbackPaused)
             accepted = true
         } else {
             playbackPauseRequested = false
             isPreparing = true
             defer { isPreparing = false }
+            var activatingAudio = true
             do {
                 try PlaybackAudioSession.activate()
-                try await player.play()
+                activatingAudio = false
+                try await resumeCurrentEntry(request: request, access: access)
                 if playbackPauseRequested { player.pause() }
-                SideATelemetry.signal(.playbackResumeFinished,
-                                      parameters: ["result": playbackPauseRequested ? "cancelled" : "accepted"])
-                accepted = isCurrentPlaybackRequest(request)
+                accepted = canApply(access) && isCurrentPlaybackRequest(request)
             }
             catch {
                 guard canApply(access), !playbackPauseRequested,
                       errorRequest == playbackErrorRequest, !Task.isCancelled else { return }
+                if MusicRequestFailure.isCancellation(error) { return }
                 if let resumeSongID, playbackAlreadyStarted(songID: resumeSongID) {
                     accepted = true
                 } else {
-                    reportPlaybackFailure(error, action: L("继续播放失败"), songID: resumeSongID, request: errorRequest)
+                    PlaybackFailureLog.record(error, stage: activatingAudio ? "audioSession" : "resume")
+                    reportPlaybackFailure(error, action: L("继续播放失败"), songID: resumeSongID,
+                                          request: errorRequest, activatingAudio: activatingAudio)
                 }
-                SideATelemetry.signal(.playbackResumeFinished, parameters: ["result": accepted ? "accepted" : "failed"])
             }
         }
         syncPlayback()
@@ -2309,7 +2546,6 @@ final class AppleMusicStore: ObservableObject {
 
     func skip(next: Bool) async {
         if demoAudio.active {   // 343: within the demo album; past the last track → the next demo album (auto-next on)
-            SideATelemetry.signal(.trackSkipRequested, parameters: ["direction": next ? "next" : "previous", "source": "demo"])
             if next, !demoAudio.hasNext, sleep.mode != .album,
                autoNextAlbum, let album = nextAlbumAfterCurrent(), DemoLibrary.isDemo(album) {
                 let from = queueOwner?.id
@@ -2322,7 +2558,6 @@ final class AppleMusicStore: ObservableObject {
         }
         guard authorized, hasCurrentTrack || isPreparing else { return }
         _ = beginPlaybackErrorRequest()
-        SideATelemetry.signal(.trackSkipRequested, parameters: ["direction": next ? "next" : "previous"])
         playbackPauseRequested = false
         await withCheckedContinuation { completion in
             pendingSkips.append(PendingSkip(next: next, completion: completion))
@@ -2399,7 +2634,7 @@ final class AppleMusicStore: ObservableObject {
             let fromCollection = queueOwnerCollection
             let favorites = queueOwner?.favorites ?? false
             let wasPlaying = player.state.playbackStatus == .playing
-            let songs = await playable(album)
+            let songs = await playable(album, homeOrder: !favorites)
             guard authorized, access == accessGeneration, generation == queueGeneration,
                   order == playbackOrderRevision, isCurrentPlaybackRequest(request),
                   let song = next ? songs.first : songs.last else { return }
@@ -2438,6 +2673,9 @@ final class AppleMusicStore: ObservableObject {
             else { try await player.skipToPreviousEntry() }
             if playbackPauseRequested { player.pause() }
         } catch {
+            // reservePlaybackRequest cancels the old skip task. Its late
+            // failure must not clear skips queued against the next album.
+            guard !Task.isCancelled, !playbackPauseRequested, authorized else { return }
             cancelPendingSkips()
             report(error, action: L("切换歌曲失败"))
         }
@@ -2478,25 +2716,21 @@ final class AppleMusicStore: ObservableObject {
     }
 
     /// Requests a lyric-line seek without publishing an optimistic clock sample. A returned value is a real player
-    /// reading close enough to the requested position; nil means MusicKit never acknowledged this seek in time.
+    /// reading close enough to the requested position. AVPlayer can also report its old time immediately after seek.
     func seekAndConfirm(to value: Double) async -> Double? {
         guard hasCurrentTrack, duration > 0, value.isFinite else { return nil }
         let request = beginPlaybackErrorRequest()
-        SideATelemetry.signal(.lyricSeekRequested)
         let target = min(duration, max(0, value))
-        if demoAudio.active {
-            demoAudio.seek(target)
-            syncPlayback()
-            return demoAudio.time
-        }
-
-        player.playbackTime = target
+        let previewID = demoAudio.current?.id
+        if previewID != nil { demoAudio.seek(target) }
+        else { player.playbackTime = target }
         let deadline = Date().addingTimeInterval(LyricsSeek.timeout)
         while !Task.isCancelled && request == playbackErrorRequest {
-            let actual = player.playbackTime
+            guard demoAudio.current?.id == previewID else { return nil }
+            let actual = livePlaybackTime
             if actual.isFinite, abs(actual - target) <= LyricsSeek.tolerance {
                 position = max(0, actual)
-                checkpointPlaybackMemory(force: true)
+                if previewID == nil { checkpointPlaybackMemory(force: true) }
                 return actual
             }
             guard Date() < deadline else { break }
@@ -2566,51 +2800,42 @@ final class AppleMusicStore: ObservableObject {
         // t624u: while a new queue is being prepared the player briefly reports stopped / an empty entry. Publishing that
         // flipped isPlaying / the current track off and on (play⇄pause glyph, disc tucked in and slid out = the flash).
         // Hold the last state until the new queue is actually playing (the defer in play() syncs again at the end).
-        if isPreparing && player.state.playbackStatus != .playing { return }
-        let shuf = player.state.shuffleMode == .songs
-        if shuffleOn != shuf { shuffleOn = shuf }
-        // t704u: is there anything for 下一首 to go to? (debounced, see scheduleHasNext)
-        scheduleHasNext("\(player.queue.currentEntry?.id ?? "")|\(autoNextAlbum)|\(playbackOrderRevision)|\(sleep.mode == .album)")
-        let rm = player.state.repeatMode
-        let rs = rm == .one ? 2 : (rm == .all ? 1 : 0)
-        if repeatState != rs { repeatState = rs }
+        if isPreparing && (pendingUserPlaybackRequest != nil || player.state.playbackStatus != .playing) {
+            timeline.setAdvancing(false)
+            return
+        }
         let entry = player.queue.currentEntry
+        scheduleHasNext("\(entry?.id ?? "")|\(autoNextAlbum)|\(playbackOrderRevision)|\(sleep.mode == .album)")
         // Prefer the Song's own title when the entry is a song. Queue `entry.title`
         // can be the album name ("Toxic Pony - Single") while `song.title` is the
         // track ("Toxic Pony"); swapping them on a later sync made the 收起 bar copy
         // and the primary bar disagree with no song change.
-        let songItem: Song? = { if case .song(let song) = entry?.item { return song } else { return nil } }()
+        let wasAtEnd = isPlaying && duration > 0 && position >= duration - 1
+        let songItem: Song? = {
+            if case .song(let song) = entry?.item { return song }
+            return entry?.transientItem as? Song
+        }()
+        // Don't publish an empty album between two live queue entries.
+        if entry == nil, hasCurrentTrack, player.state.playbackStatus == .playing { return }
         let title = {
             if let songItem, !songItem.title.isEmpty { return songItem.title }
             return entry?.title ?? ""
         }()
-        let artist = entry?.subtitle ?? ""
-        let artwork = entry?.artwork
+        let artist = entry?.subtitle ?? songItem?.artistName ?? ""
+        let artwork = entry?.artwork ?? songItem?.artwork
         let catalogID = entry.map { MusicItemID($0.id) }
         if currentTitle != title { currentTitle = title }
         if currentArtist != artist { currentArtist = artist }
         if currentArtwork != artwork { currentArtwork = artwork }
         if currentCatalogID != catalogID { currentCatalogID = catalogID }
-        let songID: MusicItemID?
-        let songDuration: TimeInterval
-        if case .song(let song) = entry?.item {
-            songID = song.id
-            songDuration = song.duration ?? 0
-            if currentAlbumTitle != (song.albumTitle ?? "") { currentAlbumTitle = song.albumTitle ?? "" }
-        } else {
-            songID = nil
-            songDuration = 0
-        }
+        let songID = songItem?.id
+        let songDuration = songItem?.duration ?? 0
+        let albumTitle = songItem?.albumTitle ?? ""
+        if currentAlbumTitle != albumTitle { currentAlbumTitle = albumTitle }
         if currentSongID != songID {
             currentSongID = songID
-            if case .song(let song) = entry?.item { currentSong = song } else { currentSong = nil }
-            var cid: MusicItemID?
-            if case .song(let song) = entry?.item, let pp = song.playParameters,
-               let data = try? JSONEncoder().encode(pp),
-               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-               let raw = (obj["catalogId"] as? String) ?? (obj["purchasedId"] as? String), !raw.isEmpty {
-                cid = MusicItemID(raw)
-            }
+            currentSong = songItem
+            let cid = songItem.flatMap(Self.alternateSongID)
             if currentSongCatalogID != cid { currentSongCatalogID = cid }
             ArtistPileWidgetBridge.schedulePublish(from: self)
         }
@@ -2618,9 +2843,17 @@ final class AppleMusicStore: ObservableObject {
         let time = player.playbackTime
         position = time.isFinite ? max(0, time) : 0
         let playing = player.state.playbackStatus == .playing
+        timeline.setAdvancing(playing && time.isFinite && entry != nil)
         PlaybackPerformance.observe(songID: songID?.rawValue, position: position, playing: playing)
-        if isPlaying != playing { isPlaying = playing }
-        reconcilePlaybackFailure(playing: playing, songID: songID?.rawValue)
+        if isPlaying != playing {
+            let stopped = player.state.playbackStatus == .stopped || player.state.playbackStatus == .paused
+            let reachedEnd = (duration > 0 && position >= duration - 0.05) ||
+                (wasAtEnd && (entry == nil || player.state.playbackStatus == .stopped || position == 0))
+            playbackEndedNaturally = !playing && stopped && reachedEnd &&
+                !playbackPauseRequested && pendingUserPlaybackRequest == nil
+            isPlaying = playing
+        }
+        reconcilePlaybackFailure(playing: playing, songID: songID?.rawValue, alternateID: currentSongCatalogID?.rawValue)
         checkSleepTimer()
         checkAutoNextAlbum(playing: player.state.playbackStatus == .playing)
         trackAutoNextQueue()   // 294
@@ -2772,7 +3005,10 @@ final class AppleMusicStore: ObservableObject {
 
     /// 343: publish the demo AVPlayer's state through the same fields the UI reads for MusicKit playback
     private func syncDemoPlayback() {
-        guard let song = demoAudio.current else { return }
+        guard let song = demoAudio.current else {
+            timeline.setAdvancing(false)
+            return
+        }
         if currentTitle != song.title { currentTitle = song.title }
         if currentArtist != song.artistName { currentArtist = song.artistName }
         if currentArtwork != song.artwork { currentArtwork = song.artwork }
@@ -2782,7 +3018,11 @@ final class AppleMusicStore: ObservableObject {
         let d = demoAudio.duration > 0 ? demoAudio.duration : (song.duration ?? 0)
         if duration != d { duration = d }
         position = demoAudio.time
-        if isPlaying != demoAudio.isPlaying { isPlaying = demoAudio.isPlaying }
+        timeline.setAdvancing(demoAudio.isAdvancing)
+        if isPlaying != demoAudio.isPlaying {
+            playbackEndedNaturally = !demoAudio.isPlaying && demoAudio.atNaturalEnd
+            isPlaying = demoAudio.isPlaying
+        }
         checkSleepTimer()
         let hn = demoAudio.hasNext ||
             (sleep.mode != .album && autoNextAlbum && nextAlbumAfterCurrent().map(DemoLibrary.isDemo) == true)
@@ -2884,7 +3124,7 @@ final class AppleMusicStore: ObservableObject {
                     resumeAutoNextAtQueueEnd()
                 }
             }
-            let songs = await playable(next)
+            let songs = await playable(next, homeOrder: !favorites)
             guard generation == queueGeneration, order == playbackOrderRevision, autoNextAlbum,
                   sleep.mode != .album,
                   isCurrentPlaybackRequest(request), let song = songs.first else { return }
@@ -2947,6 +3187,7 @@ final class AppleMusicStore: ObservableObject {
             return a.songIDs.contains(song.id) && !queueOwnerSongIDs.contains(song.id)
         }()
         if a.entryIDs.contains(e.id) || uniqueNextSong {
+            preparedQueue = nil
             let from = queueOwner?.id
             let fromCollection = queueOwnerCollection
             let fav = queueOwner?.favorites ?? false
@@ -2995,7 +3236,7 @@ final class AppleMusicStore: ObservableObject {
                     trackAutoNextQueue()
                 }
             }
-            let songs = await playable(next)
+            let songs = await playable(next, homeOrder: queueOwner?.favorites != true)
             guard authorized, generation == queueGeneration, queue === player.queue,
                   order == playbackOrderRevision, owner == queueOwner?.id,
                   request == playbackErrorRequest, !playbackPauseRequested,
@@ -3003,10 +3244,12 @@ final class AppleMusicStore: ObservableObject {
                   !songs.isEmpty else { return }
             do {
                 applyCrossfade()   // 299: re-applied before the next album is appended (album boundary)
+                let original = preparedQueue
                 preparedQueue = nil
                 let previousIDs = Set(queue.entries.map(\.id))
                 try await queue.insert(songs, position: .tail)
-                let insertedIDs = Set(queue.entries.map(\.id)).subtracting(previousIDs)
+                let orderedIDs = queue.entries.map(\.id)
+                let insertedIDs = Set(orderedIDs).subtracting(previousIDs)
                 guard authorized, queue === player.queue, owner == queueOwner?.id else { return }
                 if sleep.mode == .album {
                     if generation == queueGeneration { removeUpcomingEntries(insertedIDs, from: queue) }
@@ -3026,6 +3269,13 @@ final class AppleMusicStore: ObservableObject {
                     return
                 }
                 appendedNext = (next.id, next.title, next, songIDs: Set(songs.map(\.id)), entryIDs: insertedIDs)
+                // A verified, automatic tail leaves every current-album entry
+                // intact. Keep only those original entries as playback targets.
+                if let original, original.songIDs.count == previousIDs.count,
+                   insertedIDs.count == songs.count, orderedIDs.count == previousIDs.count + songs.count,
+                   original.matchesPrefix(orderedIDs) {
+                    preparedQueue = original
+                }
                 hasNextKey = ""
                 ZoomLog.log("AUTONEXT appended \(next.title) (\(songs.count) songs) after \(queueOwner?.title ?? "?")")
             } catch {
@@ -3078,13 +3328,15 @@ final class AppleMusicStore: ObservableObject {
         if currentCatalogID != song.id { currentCatalogID = song.id }
         if duration != (song.duration ?? 0) { duration = song.duration ?? 0 }
         position = time
+        timeline.setAdvancing(time.isFinite)
         if !isPlaying { isPlaying = true }
     }
 
-    private func reconcilePlaybackFailure(playing: Bool, songID: String?) {
+    private func reconcilePlaybackFailure(playing: Bool, songID: String?, alternateID: String? = nil) {
         if let notice = playbackFailureNotice,
-           notice.recovered(playing: playing, songID: songID,
-                            request: playbackErrorRequest, queue: queueGeneration) {
+           notice.recovered(playing: playing, songID: songID, request: playbackErrorRequest,
+                            queue: queueGeneration, alternateID: alternateID),
+           !notice.requirePrepared || player.isPreparedToPlay {
             clearOwnedPlaybackFailure()
         }
     }
@@ -3121,27 +3373,84 @@ final class AppleMusicStore: ObservableObject {
         request == playbackErrorRequest && !playbackPauseRequested && !Task.isCancelled
     }
 
-    private func waitForPlaybackRequest(_ request: Int) async -> Bool {
+    // Main-actor registration and removal ensure a cancellation racing a
+    // completed preparation can never resume the same continuation twice.
+    private var playbackWaiters: [UUID: (request: Int, continuation: CheckedContinuation<Bool, Never>)] = [:]
+
+    private func wakePlaybackWaiters() {
+        guard !playbackWaiters.isEmpty else { return }
+        let pending = playbackWaiters.values
+        playbackWaiters.removeAll()
+        for waiter in pending { waiter.continuation.resume(returning: true) }
+    }
+
+    /// Discard only a queued tap when its page goes away. Never interrupt
+    /// audio or queue submission that has already started.
+    func cancelPlaybackWait(for request: Int) {
+        for (id, waiter) in playbackWaiters where waiter.request == request {
+            playbackWaiters.removeValue(forKey: id)?.continuation.resume(returning: false)
+        }
+    }
+
+    func waitForPlaybackRequest(_ request: Int) async -> Bool {
         while isPreparing {
             guard isCurrentPlaybackRequest(request) else { return false }
-            do { try await Task.sleep(for: .milliseconds(25)) }
-            catch { return false }
+            let id = UUID()
+            let proceed: Bool = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    playbackWaiters[id] = (request, continuation)
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.playbackWaiters.removeValue(forKey: id)?.continuation.resume(returning: false)
+                }
+            }
+            guard proceed else { return false }
         }
         return isCurrentPlaybackRequest(request)
     }
 
-    private func playbackAlreadyStarted(songID: MusicItemID) -> Bool {
-        guard player.state.playbackStatus == .playing,
-              case .song(let actual) = player.queue.currentEntry?.item else { return false }
-        return actual.id == songID
+    private static func alternateSongID(_ song: Song) -> MusicItemID? {
+        guard let parameters = song.playParameters,
+              let data = try? JSONEncoder().encode(parameters),
+              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = (fields["catalogId"] as? String) ?? (fields["purchasedId"] as? String),
+              !raw.isEmpty else { return nil }
+        return MusicItemID(raw)
     }
 
-    private func reportPlaybackFailure(_ error: Error, action: String, songID: MusicItemID?, request: Int) {
+    private func playbackAlreadyStarted(songID: MusicItemID, target: Song? = nil, requirePrepared: Bool = false) -> Bool {
+        // After a failed queue swap the outgoing .playing status can coexist
+        // with the new queue's provisional entry before it is ready to play.
+        guard player.state.playbackStatus == .playing, !requirePrepared || player.isPreparedToPlay,
+              let entry = player.queue.currentEntry else { return false }
+        return matchesPlaybackEntry(entry, songID: songID, target: target)
+    }
+
+    private func matchesPlaybackEntry(_ entry: MusicKit.MusicPlayer.Queue.Entry, songID: MusicItemID, target: Song?) -> Bool {
+        let actual: Song
+        if case .song(let resolved) = entry.item { actual = resolved }
+        else if let transient = entry.transientItem as? Song { actual = transient }
+        else { return false }
+        if actual.id == songID { return true }
+        let alternate = Self.alternateSongID(actual)
+        if alternate == songID { return true }
+        guard let target, let requested = Self.alternateSongID(target) else { return false }
+        return actual.id == requested || alternate == requested
+    }
+
+    private func reportPlaybackFailure(_ error: Error, action: String, songID: MusicItemID?, request: Int,
+                                       activatingAudio: Bool = false, target: Song? = nil, requirePrepared: Bool = false) {
         guard request == playbackErrorRequest, !playbackPauseRequested,
               !Task.isCancelled, !MusicRequestFailure.isCancellation(error) else { return }
-        report(error, action: action)
+        if activatingAudio {
+            errorMessage = L("暂时无法启用音频，请稍后重试。")
+        } else {
+            report(error, action: action)
+        }
         playbackFailureNotice = PlaybackFailureNotice(request: request, queue: queueGeneration,
-            songID: songID?.rawValue, messageRevision: errorMessageRevision)
+            songID: songID?.rawValue, messageRevision: errorMessageRevision,
+            alternateID: target.flatMap(Self.alternateSongID)?.rawValue, requirePrepared: requirePrepared)
     }
 
     private func report(_ error: Error, action: String) {
@@ -3150,7 +3459,7 @@ final class AppleMusicStore: ObservableObject {
         if action == L("读取最近播放失败") {
             errorMessage = L("暂时无法读取最近播放。已保留现有专辑，请稍后重试。")
         } else {
-            errorMessage = "\(action)\n\(MusicRequestFailure.message(error))"
+            errorMessage = String(format: L("%@，%@"), action, MusicRequestFailure.message(error))
         }
     }
 
@@ -3167,9 +3476,8 @@ enum HomeDisplayIdentity {
         let artwork = c.artwork?.url(width: 1, height: 1)?.absoluteString ?? ""
         return "\(c.id)|\(c.title)|\(c.artist)|\(artwork)"
     }
-    static func keys(_ items: [MusicCollection]) -> [String] { items.map(key) }
     static func unchanged(_ old: [MusicCollection], _ new: [MusicCollection]) -> Bool {
-        keys(old) == keys(new)
+        old.count == new.count && old.elementsEqual(new) { key($0) == key($1) }
     }
 }
 
@@ -3179,9 +3487,37 @@ struct PlaybackFailureNotice {
     let queue: Int
     let songID: String?
     let messageRevision: Int
-    func recovered(playing: Bool, songID: String?, request: Int, queue: Int) -> Bool {
-        playing && self.request == request && self.queue == queue
-            && self.songID != nil && self.songID == songID
+    var alternateID: String? = nil
+    var requirePrepared = false
+    func recovered(playing: Bool, songID: String?, request: Int, queue: Int, alternateID: String? = nil) -> Bool {
+        guard playing, self.request == request, self.queue == queue,
+              let requested = self.songID, let songID else { return false }
+        if requested == songID || requested == alternateID { return true }
+        guard let other = self.alternateID else { return false }
+        return other == songID || other == alternateID
+    }
+}
+
+/// Local bounded error codes only. Never persist titles, song identifiers,
+/// URLs, account details or the contents of userInfo.
+private enum PlaybackFailureLog {
+    private static let writer = DispatchQueue(label: "vinyl.playback-diagnostics", qos: .utility)
+    static func record(_ error: Error, stage: String) {
+        var current = error as NSError
+        var codes: [String] = []
+        for _ in 0..<4 {
+            codes.append("\(current.domain):\(current.code)")
+            guard let next = current.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            current = next
+        }
+        let record = "\(Date()) \(stage) \(codes.joined(separator: " > "))\n"
+        writer.async {
+            guard let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+            let file = directory.appendingPathComponent("last-playback-error.log")
+            let previous = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            let recent = previous.split(separator: "\n").suffix(15).map { String($0) + "\n" }.joined()
+            try? Data((recent + record).utf8).write(to: file, options: .atomic)
+        }
     }
 }
 
@@ -3199,11 +3535,13 @@ enum MusicRequestFailure {
     }
 
     static func message(_ error: Error) -> String {
-        let error = error as NSError
-        if error.domain == NSURLErrorDomain {
-            return L("请检查网络连接后重试。")
+        var current = error as NSError
+        for _ in 0..<4 {
+            if current.domain == NSURLErrorDomain { return L("请检查网络连接后重试。") }
+            guard let next = current.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            current = next
         }
-        return L("服务暂时不可用，请稍后重试。")
+        return L("请稍后重试。")
     }
 }
 
@@ -3244,6 +3582,88 @@ private actor CatalogLanguageTags {
     }
 }
 
+/// A home CD is a presentation of the original releases. Never put a combined
+/// list in the per-release disk cache used by search, library and favorites.
+@MainActor
+final class HomeSingleGroup {
+    let releases: [MusicCollection]
+    private(set) var sources = [MusicItemID: MusicCollection]()
+
+    init(_ releases: [MusicCollection]) { self.releases = releases }
+
+    static func grouped(_ items: [MusicCollection]) -> (visible: [MusicCollection], groups: [String: HomeSingleGroup]) {
+        var candidates = [MusicCollection]()
+        var records = [HomeFeed.SingleVersion]()
+        for item in items {
+            guard case .album(let album, _) = item, album.trackCount == 1, album.isSingle != false else { continue }
+            candidates.append(item)
+            records.append(.init(title: item.title, artist: item.artist, trackCount: album.trackCount,
+                                 isSingle: album.isSingle, artistID: item.catalogArtistID))
+        }
+        var groups = [String: HomeSingleGroup]()
+        var hidden = Set<String>()
+        for indices in HomeFeed.singleVersionGroups(records) {
+            let members = indices.map { candidates[$0] }
+            guard let original = members.first else { continue }
+            groups[original.id] = HomeSingleGroup(members)
+            hidden.formUnion(members.dropFirst().map(\.id))
+        }
+        return (hidden.isEmpty ? items : items.filter { !hidden.contains($0.id) }, groups)
+    }
+
+    private func assemble(_ lists: [[Song]]) -> [Song] {
+        var songs = [Song]()
+        var seen = Set<MusicItemID>()
+        for (release, tracks) in zip(releases, lists) {
+            for song in tracks where seen.insert(song.id).inserted {
+                sources[song.id] = release
+                songs.append(song)
+            }
+        }
+        return songs
+    }
+
+    func cached() -> [Song]? {
+        var lists = [[Song]]()
+        for release in releases {
+            guard let tracks = TrackPrefetch.shared.cached(release), !tracks.isEmpty else { return nil }
+            lists.append(tracks)
+        }
+        return assemble(lists)
+    }
+
+    func load() async throws -> [Song] {
+        try Task.checkCancellation()
+        if let songs = cached() { return songs }
+        // Complete out of order, publish in release order. A missing mix must
+        // not discard playable versions, or poison its next lookup with [].
+        var lists = Array(repeating: [Song](), count: releases.count)
+        var failure: Error?
+        await withTaskGroup(of: (Int, Result<[Song], Error>).self) { group in
+            var pending = releases.enumerated().makeIterator()
+            func enqueue() {
+                guard !Task.isCancelled, let (index, release) = pending.next() else { return }
+                group.addTask {
+                    do { return (index, .success(try await TrackPrefetch.shared.firstSongs(release))) }
+                    catch { return (index, .failure(error)) }
+                }
+            }
+            for _ in 0..<min(4, releases.count) { enqueue() }
+            for await (index, result) in group {
+                switch result {
+                case .success(let songs): lists[index] = songs
+                case .failure(let error): failure = error
+                }
+                enqueue()
+            }
+        }
+        try Task.checkCancellation()
+        let songs = assemble(lists)
+        if songs.isEmpty, let failure { throw failure }
+        return songs
+    }
+}
+
 enum MusicCollection: Identifiable {
     case album(Album, catalog: Bool)
     case playlist(Playlist)
@@ -3253,8 +3673,32 @@ enum MusicCollection: Identifiable {
         switch self {
         case .album(let album, _): return "album-\(album.id)"
         case .playlist(let playlist): return "playlist-\(playlist.id)"
-        case .librarySongs: return "library-songs"
+        case .librarySongs(let songs):
+            // Isolate the mini player's single-track fallback in the track and cover caches.
+            return songs.count == 1 ? "library-song-\(songs[0].id.rawValue)" : "library-songs"
         }
+    }
+    /// A catalog album already has its catalog ID. Only library records need
+    /// the play-parameter lookup to link them to a catalog release.
+    var homeAlbumRelease: (tracks: Int, identifiers: [String])? {
+        guard case .album(let album, let catalog) = self else { return nil }
+        var keys = catalog ? [id] : searchReleaseIdentityKeys
+        if catalog, let upc = album.upc, !upc.isEmpty { keys.append("album-upc-\(upc)") }
+        // Only strong release IDs here. Home resolves localized credits and
+        // conflicting artist IDs before it falls back to matching names.
+        return (album.trackCount, keys)
+    }
+    /// A candidate filter for spelling variants, never an album identity by itself.
+    struct HomeCoverStamp: Hashable {
+        let width, height: Int
+        let colors: [CGColor]
+    }
+    var homeCoverStamp: HomeCoverStamp? {
+        guard case .album(let album, _) = self, let art = album.artwork,
+              art.maximumWidth > 0, art.maximumHeight > 0,
+              let bg = art.backgroundColor, let one = art.primaryTextColor, let two = art.secondaryTextColor,
+              let three = art.tertiaryTextColor, let four = art.quaternaryTextColor else { return nil }
+        return HomeCoverStamp(width: art.maximumWidth, height: art.maximumHeight, colors: [bg, one, two, three, four])
     }
     /// Search counts releases, so aliases collapse without merging album editions or remixes.
     var searchIdentityKeys: [String] {
@@ -3355,14 +3799,18 @@ enum MusicCollection: Identifiable {
         switch self {
         case .album(let album, _): return album.title
         case .playlist(let playlist): return playlist.name
-        case .librarySongs: return L("资料库歌曲")
+        case .librarySongs(let songs):
+            if songs.count == 1 { return songs[0].albumTitle ?? songs[0].title }
+            return L("资料库歌曲")
         }
     }
     var artist: String {
         switch self {
         case .album(let album, _): return album.artistName
         case .playlist(let playlist): return playlist.curatorName ?? "Apple Music"
-        case .librarySongs(let songs): return String(format: L("%lld 首歌曲"), Int64(songs.count))
+        case .librarySongs(let songs):
+            if songs.count == 1 { return songs[0].artistName }
+            return String(format: L("%lld 首歌曲"), Int64(songs.count))
         }
     }
     var artwork: Artwork? {
@@ -3520,8 +3968,15 @@ extension AppleMusicStore {
         }
     }
 
-    private func playable(_ c: MusicCollection) async -> [Song] {
+    private func playable(_ c: MusicCollection, homeOrder: Bool = false) async -> [Song] {
         let request = playbackErrorRequest
+        if homeOrder, let group = homeSingleGroups[c.id] {
+            do { return try await group.load().filter { $0.playParameters != nil } }
+            catch {
+                if request == playbackErrorRequest { report(error, action: L("读取曲目失败")) }
+                return []
+            }
+        }
         if let cached = await TrackPrefetch.shared.restored(c) {
             return cached.filter { $0.playParameters != nil }
         }
@@ -3540,12 +3995,12 @@ extension AppleMusicStore {
     }
 
     /// 播放 / 随机播放整张专辑（ApplicationMusicPlayer）
-    func playCollection(_ c: MusicCollection, shuffle: Bool, request: Int? = nil) async {
+    func playCollection(_ c: MusicCollection, shuffle: Bool, request: Int? = nil, homeOrder: Bool = false) async {
         let request = request ?? reservePlaybackRequest()
         defer { releasePlaybackRequest(request) }
         var accepted = false
         defer { if request == playbackErrorRequest { finishPlaybackFeedback(accepted: accepted) } }
-        let songs = await playable(c)
+        let songs = await playable(c, homeOrder: homeOrder)
         guard isCurrentPlaybackRequest(request),
               let first = shuffle ? songs.randomElement() : songs.first else { return }
         if shuffle { setPlayMode(2) }   // t744u: 随机播放 = the shuffle play mode (play() applies it to the new queue)
@@ -3641,7 +4096,11 @@ extension AppleMusicStore {
         Self.lovedCache = s
         return s
     }
-    func isLoved(_ c: MusicCollection) -> Bool { DemoLibrary.isDemo(c) || lovedCollections.contains(c.id) }
+    func isLoved(_ c: MusicCollection) -> Bool {
+        guard DemoLibrary.isDemo(c) else { return lovedCollections.contains(c.id) }
+        if demoLovedIDs == nil { demoLovedIDs = Set(lovedItems.map(\.id)) }
+        return demoLovedIDs?.contains(c.id) == true
+    }
 
     /// 收藏 tab: stars saved before the item list existed (IDs only) → resolve the albums via MusicKit (catalog, then
     /// library), append them after the ordered ones (no star date for those) and cache.
@@ -3650,9 +4109,13 @@ extension AppleMusicStore {
         let generation = accessGeneration
         guard canApply(generation) else { return }
         let existing = DemoLibrary.shouldShow ? HomeCache.loadLoved() : lovedItems
-        let have = Set(existing.flatMap { $0.identityKeys + [$0.id] })
-        let missing = lovedCollections.filter { $0.hasPrefix("album-") && !$0.hasPrefix("album-upc-") && !have.contains($0) }
+        var missing = lovedCollections.filter { $0.hasPrefix("album-") && !$0.hasPrefix("album-upc-") }
+        missing.subtract(existing.lazy.map(\.id))
         guard !missing.isEmpty else { return }
+        for item in existing {
+            missing.subtract(item.identityKeys)
+            if missing.isEmpty { return }
+        }
         var found: [MusicCollection] = []
         for key in missing.sorted() {
             guard canApply(generation), DemoLibrary.preferred != true else { return }
@@ -3681,14 +4144,24 @@ extension AppleMusicStore {
     }
 
     func toggleLove(_ c: MusicCollection) async {
+        if DemoLibrary.isDemo(c) {
+            guard DemoLibrary.shouldShow, lovedItems.allSatisfy(DemoLibrary.isDemo) else { return }
+            let on = !isLoved(c)
+            withAnimation(.spring(duration: 0.4, bounce: 0)) {
+                if on { lovedItems.insert(c, at: 0) }
+                else { lovedItems.removeAll { $0.id == c.id } }
+            }
+            DemoLibrary.favoriteCollections = lovedItems
+            actionFeedback.favoriteChanged(on)
+            return
+        }
         guard authorized, MusicAuthorization.currentStatus == .authorized,
-              !DemoLibrary.shouldShow, !DemoLibrary.isDemo(c) else { return }
+              !DemoLibrary.shouldShow else { return }
         var set = lovedCollections
         let on = !set.contains(c.id)
         if on { set.insert(c.id) } else { set.remove(c.id) }
         Self.lovedCache = set
         UserDefaults.standard.set(Array(set), forKey: Self.lovedKey)
-        SideATelemetry.signal(.collectionFavoriteChanged, parameters: ["enabled": String(on)])
         objectWillChange.send()
         // 收藏 tab list: newest star first; unstar drops it
         withAnimation(.spring(duration: 0.4, bounce: 0)) {
@@ -3697,6 +4170,7 @@ extension AppleMusicStore {
         }
         HomeCache.saveLoved(lovedItems)
         if on { scheduleEmptyAlbumVerification(extra: [c]) }
+        actionFeedback.favoriteChanged(on)
         let path: String
         switch c {
         case .album(let a, let catalog): path = (catalog ? "albums/" : "library-albums/") + a.id.rawValue
@@ -3866,10 +4340,16 @@ extension MusicCollection {
                   let cid = (obj["catalogId"] as? String) ?? (obj["purchasedId"] as? String), !cid.isEmpty else { continue }
             byCatalogID[cid] = s.artistName
         }
-        for song in songs {
-            let library = byCatalogID[song.id.rawValue] ?? librarySongs.first {
-                norm($0.title) == norm(song.title) && abs(($0.duration ?? 0) - (song.duration ?? 0)) < 2
+        // Group only on a catalog ID miss. Keep library order for duplicate titles.
+        lazy var byTitle = Dictionary(grouping: librarySongs) { norm($0.title) }
+        func matchingArtist(_ song: Song) -> String? {
+            guard !librarySongs.isEmpty else { return nil }
+            return byTitle[norm(song.title)]?.first {
+                abs(($0.duration ?? 0) - (song.duration ?? 0)) < 2
             }?.artistName
+        }
+        for song in songs {
+            let library = byCatalogID[song.id.rawValue] ?? matchingArtist(song)
             let name = ArtistNames.localized(catalog: song.artistName, catalogAlbumArtist: catalogAlbumArtist,
                                              header: header, library: library)
             ArtistNames.overrides[song.id.rawValue] = name != song.artistName ? name : nil
@@ -3891,7 +4371,8 @@ extension MusicCollection {
             return !a.isEmpty && !b.isEmpty && (a.contains(b) || b.contains(a))
         }
         let titled = list.filter { norm($0.title) == t }
-        let candidates = titled.filter(artistOK).isEmpty ? (titled.count == 1 ? titled : []) : titled.filter(artistOK)
+        let matching = titled.filter(artistOK)
+        let candidates = matching.isEmpty && titled.count == 1 ? titled : matching
         let year = album.releaseDate.map { Calendar.current.component(.year, from: $0) }
         return candidates.max { l, r in
             func score(_ x: Album) -> Int {
@@ -3918,8 +4399,9 @@ extension MusicCollection {
     /// Unambiguous catalog artist ID for follow-state checks. Prefers a single
     /// MusicKit artist relationship; otherwise the numeric ID in `artistURL`.
     var catalogArtistID: String? {
-        guard case .album(let album, _) = self else { return nil }
-        if let artists = album.artists, artists.count == 1,
+        guard case .album(let album, let catalog) = self else { return nil }
+        // Library artist IDs are local to the account, and cannot be used for follows.
+        if catalog, let artists = album.artists, artists.count == 1,
            let id = artists.first?.id.rawValue, !id.isEmpty {
             return id
         }
@@ -3944,14 +4426,13 @@ extension MusicCollection {
 /// Home is a global release-date timeline, newest first.
 enum HomeOrder {
     static var today: String {
-        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+        Date().formatted(.verbatim("\(year: .padded(4))-\(month: .twoDigits)-\(day: .twoDigits)",
+                                   locale: Locale(identifier: "en_US_POSIX"), timeZone: .current,
+                                   calendar: Calendar(identifier: .gregorian)))
     }
 
     static func newestFirst(_ list: [MusicCollection]) -> [MusicCollection] {
-        list.enumerated().sorted { left, right in
-            let a = left.element, b = right.element
+        list.sorted { a, b in
             switch (a.releaseDate, b.releaseDate) {
             case let (x?, y?) where x != y: return x > y
             case (.some, nil): return true
@@ -3959,11 +4440,9 @@ enum HomeOrder {
             default:
                 let artist = a.artist.localizedStandardCompare(b.artist)
                 if artist != .orderedSame { return artist == .orderedAscending }
-                let title = a.title.localizedStandardCompare(b.title)
-                if title != .orderedSame { return title == .orderedAscending }
-                return left.offset < right.offset
+                return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }
-        }.map(\.element)
+        }
     }
 
     /// recently played changes as the user listens; the home row takes ONE set per day (the first one seen today),
@@ -3998,7 +4477,7 @@ enum HomeCache {
     static var hasPersonalData: Bool {
         if (UserDefaults.standard.stringArray(forKey: "vinyl.lovedCollections") ?? [])
             .contains(where: { !DemoLibrary.isDemoID($0) }) { return true }
-        return [url, lovedURL, pinsURL, favPinsURL].contains { file in
+        return ([url] + PersonalFile.allCases.map(\.url)).contains { file in
             guard let data = try? Data(contentsOf: file),
                   let items = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return false }
             return !items.isEmpty
@@ -4037,81 +4516,51 @@ enum HomeCache {
         return list
     }
 
-    /// t600u: pinned home items — Application Support (survives cache purges), same Codable item encoding
-    private static var pinsURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("home-pins.json")
+    /// t600u: Personal files share the same encoding. Only home pins accept non-album items.
+    private enum PersonalFile: String, CaseIterable {
+        case loved = "loved-albums.json"
+        case homePins = "home-pins.json"
+        case favoritePins = "favorite-pins.json"
+
+        var url: URL {
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent(rawValue)
+        }
     }
-    static func loadTopPins() -> [MusicCollection] {
+    private static func loadPersonal(_ file: PersonalFile) -> [MusicCollection] {
         guard MusicAuthorization.currentStatus == .authorized,
-              let data = try? Data(contentsOf: pinsURL),
+              let data = try? Data(contentsOf: file.url),
               let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
-        return items.map {
+        return items.compactMap {
             switch $0 {
             case .album(let a, let c): return .album(a, catalog: c)
-            case .playlist(let p): return .playlist(p)
-            case .librarySongs(let s): return .librarySongs(s)
+            case .playlist(let p): return file == .homePins ? .playlist(p) : nil
+            case .librarySongs(let s): return file == .homePins ? .librarySongs(s) : nil
             }
         }
     }
-    /// t283: 收藏 tab albums (starred), Application Support, same encoding as the pins
-    private static var lovedURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("loved-albums.json")
-    }
-    static func loadLoved() -> [MusicCollection] {
-        guard MusicAuthorization.currentStatus == .authorized,
-              let data = try? Data(contentsOf: lovedURL),
-              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
-        return items.compactMap {
-            if case .album(let a, let c) = $0 { return .album(a, catalog: c) }
-            return nil
-        }
-    }
-    static func saveLoved(_ list: [MusicCollection]) {
-        guard MusicAuthorization.currentStatus == .authorized, DemoLibrary.preferred != true else { return }
-        let items: [Item] = list.filter { !DemoLibrary.isDemo($0) }.compactMap {
-            if case .album(let a, let c) = $0 { return .album(a, c) }
-            return nil
-        }
-        if let data = try? JSONEncoder().encode(items) { try? data.write(to: lovedURL, options: .atomic) }
-    }
-    /// 333: 收藏 pins (albums only), Application Support
-    private static var favPinsURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("favorite-pins.json")
-    }
-    static func loadFavPins() -> [MusicCollection] {
-        guard MusicAuthorization.currentStatus == .authorized,
-              let data = try? Data(contentsOf: favPinsURL),
-              let items = try? JSONDecoder().decode([Item].self, from: data) else { return [] }
-        return items.compactMap {
-            if case .album(let a, let c) = $0 { return .album(a, catalog: c) }
-            return nil
-        }
-    }
-    static func saveFavPins(_ list: [MusicCollection]) {
-        guard MusicAuthorization.currentStatus == .authorized, DemoLibrary.preferred != true else { return }
-        let items: [Item] = list.filter { !DemoLibrary.isDemo($0) }.compactMap {
-            if case .album(let a, let c) = $0 { return .album(a, c) }
-            return nil
-        }
-        if let data = try? JSONEncoder().encode(items) { try? data.write(to: favPinsURL, options: .atomic) }
-    }
-    static func saveTopPins(_ list: [MusicCollection]) {
-        guard MusicAuthorization.currentStatus == .authorized, DemoLibrary.preferred != true else { return }
-        let items: [Item] = list.filter { !DemoLibrary.isDemo($0) }.map {
+    private static func cacheItems(_ list: [MusicCollection], albumsOnly: Bool) -> [Item] {
+        list.compactMap {
+            guard !DemoLibrary.isDemo($0) else { return nil }
             switch $0 {
             case .album(let a, let c): return .album(a, c)
-            case .playlist(let p): return .playlist(p)
-            case .librarySongs(let s): return .librarySongs(Array(s.prefix(200)))
+            case .playlist(let p): return albumsOnly ? nil : .playlist(p)
+            case .librarySongs(let s): return albumsOnly ? nil : .librarySongs(Array(s.prefix(200)))
             }
         }
-        if let data = try? JSONEncoder().encode(items) { try? data.write(to: pinsURL, options: .atomic) }
     }
+    private static func savePersonal(_ list: [MusicCollection], to file: PersonalFile) {
+        guard MusicAuthorization.currentStatus == .authorized, DemoLibrary.preferred != true else { return }
+        let items = cacheItems(list, albumsOnly: file != .homePins)
+        if let data = try? JSONEncoder().encode(items) { try? data.write(to: file.url, options: .atomic) }
+    }
+    static func loadTopPins() -> [MusicCollection] { loadPersonal(.homePins) }
+    static func loadLoved() -> [MusicCollection] { loadPersonal(.loved) }
+    static func loadFavPins() -> [MusicCollection] { loadPersonal(.favoritePins) }
+    static func saveTopPins(_ list: [MusicCollection]) { savePersonal(list, to: .homePins) }
+    static func saveLoved(_ list: [MusicCollection]) { savePersonal(list, to: .loved) }
+    static func saveFavPins(_ list: [MusicCollection]) { savePersonal(list, to: .favoritePins) }
 
     static func save(_ list: [MusicCollection]) {
         guard MusicAuthorization.currentStatus == .authorized, !DemoLibrary.shouldShow else { return }
@@ -4119,13 +4568,7 @@ enum HomeCache {
             generation &+= 1
             return generation
         }
-        let items: [Item] = list.filter { !DemoLibrary.isDemo($0) }.map {
-            switch $0 {
-            case .album(let a, let c): return .album(a, c)
-            case .playlist(let p): return .playlist(p)
-            case .librarySongs(let s): return .librarySongs(Array(s.prefix(200)))
-            }
-        }
+        let items = cacheItems(list, albumsOnly: false)
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(items) else { return }
             writeLock.withLock {
@@ -4138,7 +4581,7 @@ enum HomeCache {
         HomeFollowOwnership.clear()
         writeLock.withLock {
             generation &+= 1
-            for file in [url, lovedURL, pinsURL, favPinsURL] {
+            for file in ([url] + PersonalFile.allCases.map(\.url)) {
                 try? FileManager.default.removeItem(at: file)
             }
         }
@@ -4195,270 +4638,46 @@ enum MotionLog {
 }
 
 
-// MARK: - 343 / 347 demo albums (streamed, public domain — see docs/DEMO_ALBUMS.md)
+// MARK: - Streamed demo albums
 
-/// 343 (user): legally playable sample albums for a user who hasn't authorized Apple Music, so home and 收藏 are never
-/// blank. 347 (user t1215u–t1218u: 多来一些 · 联网不要下载本地的): 38 full albums STREAMED from the Internet Archive —
-/// Musopen recordings released as Public Domain Mark 1.0 (MusopenCollectionAsFlac) / CC0 1.0 (musopen-chopin). No audio
-/// in the app bundle and none written to disk (AVPlayer streams over HTTP, its buffer is in memory). Covers: original
-/// artwork made for Vinyl (bundled, ~50 KB each). Built as real MusicKit `Album` / `Song` values (decoded from
-/// Apple-Music-API-shaped JSON) so every existing view shows them unchanged; ids start with `demo-`, artwork URLs use the
-/// `vinyl-demo://` scheme (ArtworkCache reads the bundle).
+/// The bundled catalog holds cover art and timing metadata. Audio is streamed on demand.
 enum DemoLibrary {
-    struct Track { let title: String; let path: String; let seconds: Double }
-    struct Spec { let n: Int; let title: String; let artist: String; let date: String; let genre: String; let item: String; let tracks: [Track] }
-    static let specs: [Spec] = [
-        Spec(n: 1, title: "Goldberg Variations, BWV 988", artist: "Johann Sebastian Bach", date: "1741-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Aria", path: "Bach_GoldbergVariations/JohannSebastianBach-01-GoldbergVariationsBwv.988-Aria.mp3", seconds: 292.0),
-            Track(title: "Variation 1", path: "Bach_GoldbergVariations/JohannSebastianBach-02-GoldbergVariationsBwv.988-Variation1.mp3", seconds: 114.0),
-            Track(title: "Variation 2", path: "Bach_GoldbergVariations/JohannSebastianBach-03-GoldbergVariationsBwv.988-Variation2.mp3", seconds: 87.0),
-            Track(title: "Variation 3 · Canon on the Unison", path: "Bach_GoldbergVariations/JohannSebastianBach-04-GoldbergVariationsBwv.988-Variation3.CanonOnTheUnison.mp3", seconds: 113.0),
-            Track(title: "Variation 4", path: "Bach_GoldbergVariations/JohannSebastianBach-05-GoldbergVariationsBwv.988-Variation4.mp3", seconds: 53.0),
-            Track(title: "Variation 5", path: "Bach_GoldbergVariations/JohannSebastianBach-06-GoldbergVariationsBwv.988-Variation5.mp3", seconds: 77.0),
-            Track(title: "Variation 6 · Canon on the Second", path: "Bach_GoldbergVariations/JohannSebastianBach-07-GoldbergVariationsBwv.988-Variation6.CanonOnTheSecond.mp3", seconds: 62.0),
-            Track(title: "Variation 7", path: "Bach_GoldbergVariations/JohannSebastianBach-08-GoldbergVariationsBwv.988-Variation7.mp3", seconds: 174.0)]),
-        Spec(n: 2, title: "String Quartet No. 6, Op. 18", artist: "Ludwig van Beethoven", date: "1800-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-01-AllegroConBrio.mp3", seconds: 281.0),
-            Track(title: "II. Adagio ma non troppo", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-02-AdagioMaNonTroppo.mp3", seconds: 421.0),
-            Track(title: "III. Scherzo. Allegro", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-03-ScherzoAllegro.mp3", seconds: 252.0),
-            Track(title: "IV. La Malinconia. Adagio", path: "Beethoven_StringQuartetNo.6inBFlatMajorOp.18/LudwigVanBeethoven-StringQuartetNo.6InBFlatMajorOp.18No.6-04-adagioLaMalinconia.mp3", seconds: 492.0)]),
-        Spec(n: 3, title: "Symphony No. 3 \"Eroica\"", artist: "Ludwig van Beethoven", date: "1804-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-01-AllegroConBrio.mp3", seconds: 911.0),
-            Track(title: "II. Marcia funebre. Adagio assai", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-02-MarciaFunebreAdagioAssai.mp3", seconds: 928.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-03-ScherzoAllegroVivace.mp3", seconds: 349.0),
-            Track(title: "IV. Finale. Allegro molto", path: "Beethoven_SymphonyNo.3Eroica/LudwigVanBeethoven-SymphonyNo.3InEFlatMajorEroicaOp.55-04-FinaleAllegroMolto.mp3", seconds: 704.0)]),
-        Spec(n: 4, title: "String Quartet No. 1 in A major", artist: "Alexander Borodin", date: "1879-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-01-Moderato-Allegro.mp3", seconds: 887.0),
-            Track(title: "II. Andante con moto", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-02-AndanteConMoto.mp3", seconds: 517.0),
-            Track(title: "III. Scherzo. Prestissimo", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-03-ScherzoPrestissimo.mp3", seconds: 114.0),
-            Track(title: "IV. Allegro risoluto", path: "Borodin_StringQuartetNo.1inAMajor/AlexanderBorodin-StringQuartetNo.1InAMajor-04-Andante-AllegroRisoluto.mp3", seconds: 533.0)]),
-        Spec(n: 5, title: "String Quartet No. 2 in D major", artist: "Alexander Borodin", date: "1881-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-01-AllegroModerato.mp3", seconds: 541.0),
-            Track(title: "II. Scherzo. Allegro", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-02-ScherzoAllegro.mp3", seconds: 336.0),
-            Track(title: "III. Notturno. Andante", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-03-NocturneAndante.mp3", seconds: 547.0),
-            Track(title: "IV. Finale. Vivace", path: "Borodin_StringQuartetNo.2inDMajor/AlexanderBorodin-StringQuartetNo.2InDMajor-04-FinaleAndante-Vivace.mp3", seconds: 434.0)]),
-        Spec(n: 6, title: "Symphony No. 1 in C minor", artist: "Johannes Brahms", date: "1876-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Un poco sostenuto – Allegro", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-01-UnPocoSostenuto-Allegro.mp3", seconds: 909.0),
-            Track(title: "II. Andante sostenuto", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-02-AndanteSostenuto.mp3", seconds: 517.0),
-            Track(title: "III. Un poco allegretto e grazioso", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-03-UnPocoAllegrettoEGrazioso.mp3", seconds: 295.0),
-            Track(title: "IV. Adagio – Allegro non troppo ma con brio", path: "Brahms_SymphonyNo.1inCMinor/JohannesBrahms-SymphonyNo.1InCMinorOp.68-04-Adagio-PiAndante-AllegroNonTroppoMaConBrio.mp3", seconds: 1016.0)]),
-        Spec(n: 7, title: "Symphony No. 2 in D major", artist: "Johannes Brahms", date: "1877-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro non troppo", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-01-AllegroNonTroppo.mp3", seconds: 1000.0),
-            Track(title: "II. Adagio non troppo", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-02-AdagioNonToppo.mp3", seconds: 556.0),
-            Track(title: "III. Allegretto grazioso", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-03-AllegrettoGraziosotake1.mp3", seconds: 302.0),
-            Track(title: "IV. Allegro con spirito", path: "Brahms_SymphonyNo.2inDMajor/JohannesBrahms-SymphonyNo.2InDMajorOp.73-04-AllegroConSpirito.mp3", seconds: 585.0)]),
-        Spec(n: 8, title: "Symphony No. 3 in F major", artist: "Johannes Brahms", date: "1883-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro con brio", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-01-AllegroConBrio.mp3", seconds: 605.0),
-            Track(title: "II. Andante", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-02-Andante.mp3", seconds: 529.0),
-            Track(title: "III. Poco allegretto", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-03-PocoAllegretto.mp3", seconds: 370.0),
-            Track(title: "IV. Allegro", path: "Brahms_SymphonyNo.3inFMajor/JohannesBrahms-SymphonyNo.3InFMajorOp.90-04-Allegro.mp3", seconds: 586.0)]),
-        Spec(n: 9, title: "Symphony No. 4 in E minor", artist: "Johannes Brahms", date: "1885-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro non troppo", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-01-AllegroNonTroppo.mp3", seconds: 760.0),
-            Track(title: "II. Andante moderato", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-02-AndanteModerato.mp3", seconds: 674.0),
-            Track(title: "III. Allegro giocoso", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-03-AllegroGiocoso.mp3", seconds: 379.0),
-            Track(title: "IV. Allegro energico e passionato", path: "Brahms_SymphonyNo.4inEMinor/JohannesBrahms-SymphonyNo.4InEMinorOp.98-04-AllegroEnergicoEPassionato.mp3", seconds: 667.0)]),
-        Spec(n: 10, title: "String Quartet No. 10, Op. 51", artist: "Antonín Dvořák", date: "1879-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro ma non troppo", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-01-AllegroMaNonTroppo.mp3", seconds: 675.0),
-            Track(title: "II. Dumka", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-02-Dumka.mp3", seconds: 465.0),
-            Track(title: "III. Romanza", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-03-Romanza.mp3", seconds: 367.0),
-            Track(title: "IV. Finale. Allegro assai", path: "Dvorak_StringQuartetNo.10inEFlatOp.51/AntonnDvorak-StringQuartetNo.10InEFlatOp.51-04-FinaleAllegroAssai.mp3", seconds: 434.0)]),
-        Spec(n: 11, title: "String Quartet \"American\"", artist: "Antonín Dvořák", date: "1893-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro ma non troppo", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-01-AllegroMaNonTroppo.mp3", seconds: 475.0),
-            Track(title: "II. Lento", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-02-Lento.mp3", seconds: 471.0),
-            Track(title: "III. Molto vivace", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-03-MoltoVivace.mp3", seconds: 250.0),
-            Track(title: "IV. Finale. Vivace ma non troppo", path: "Dvorak_StringQuartetNo.12inFMajorOp.96/AntonnDvorak-StringQuartetNo.12InFMajorOp.96American-04-Finale-VivaceMaNonTroppo.mp3", seconds: 351.0)]),
-        Spec(n: 12, title: "Peer Gynt Suite", artist: "Edvard Grieg", date: "1875-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Morning Mood", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-01-Morning.mp3", seconds: 229.0),
-            Track(title: "Åse's Death", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-02-AasesDeath.mp3", seconds: 273.0),
-            Track(title: "Anitra's Dance", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-03-AnitrasDream.mp3", seconds: 239.0),
-            Track(title: "In the Hall of the Mountain King", path: "Greig_PeerGynt/EdvardGrieg-PeerGyntSuiteNo.1Op.46-04-InTheHallOfTheMountainKing.mp3", seconds: 154.0)]),
-        Spec(n: 13, title: "String Quartet \"The Lark\"", artist: "Joseph Haydn", date: "1790-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-01-AllegroModerato.mp3", seconds: 371.0),
-            Track(title: "II. Adagio cantabile", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-02-AdagioCantabile.mp3", seconds: 291.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-03-MenuettoAllegretto.mp3", seconds: 226.0),
-            Track(title: "IV. Finale. Vivace", path: "Haydn_StringQuartetInDMajorOp.64/JosephHaydn-StringQuartetInDOp.645H363Lark-04-FinaleVivace.mp3", seconds: 91.0)]),
-        Spec(n: 14, title: "Symphony No. 4 \"Italian\"", artist: "Felix Mendelssohn", date: "1833-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-01-AllegroVivace.mp3", seconds: 463.0),
-            Track(title: "II. Andante con moto", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-02-AndanteConMoto.mp3", seconds: 347.0),
-            Track(title: "III. Con moto moderato", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-03-ConMotoModerato.mp3", seconds: 425.0),
-            Track(title: "IV. Saltarello. Presto", path: "Mendelssohn_ItalianSymphony/FelixMendelssohn-SymphonyNo.4InAMajorOp.90italian-04-Saltarellopresto.mp3", seconds: 367.0)]),
-        Spec(n: 15, title: "Symphony No. 3 \"Scottish\"", artist: "Felix Mendelssohn", date: "1842-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Andante con moto – Allegro", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-01-AndanteConMoto.mp3", seconds: 845.0),
-            Track(title: "II. Vivace non troppo", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-02-VivaceNonTroppo.mp3", seconds: 264.0),
-            Track(title: "III. Adagio", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-03-Adagio.mp3", seconds: 571.0),
-            Track(title: "IV. Allegro vivacissimo", path: "Mendelssohn_ScottishSymphony/FelixMendelssohn-SymphonyNo.3InAMinorscottishOp.56-04-AllegroVivacissimo.mp3", seconds: 682.0)]),
-        Spec(n: 16, title: "String Quartet No. 6 in F minor", artist: "Felix Mendelssohn", date: "1847-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace assai", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-01-AllegroVivaceAssai.mp3", seconds: 461.0),
-            Track(title: "II. Allegro assai", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-02-AllegroAssai.mp3", seconds: 298.0),
-            Track(title: "III. Adagio", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-03-Adagio.mp3", seconds: 486.0),
-            Track(title: "IV. Finale. Allegro molto", path: "Mendelssohn_StringQuartetNo.6inFMinorOp.80/FelixMendelssohn-StringQuartetNo.6InFMinorOp.80-04-Fuga.mp3", seconds: 374.0)]),
-        Spec(n: 17, title: "String Quartet in D minor, K. 421", artist: "Wolfgang Amadeus Mozart", date: "1783-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-01-AllegroModerato.mp3", seconds: 460.0),
-            Track(title: "II. Andante", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-02-Andante.mp3", seconds: 315.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-03-Minuetto.mp3", seconds: 252.0),
-            Track(title: "IV. Allegretto ma non troppo", path: "Mozart_StringQuartetNo.15inDMinorK421/WolfgangAmadeusMozart-StringQuartetNo.15InDMinorK421-04-AllegroMaNonTroppo.mp3", seconds: 397.0)]),
-        Spec(n: 18, title: "String Quartet \"Dissonance\"", artist: "Wolfgang Amadeus Mozart", date: "1785-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Adagio – Allegro", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-01-AdagioAllegro.mp3", seconds: 513.0),
-            Track(title: "II. Andante cantabile", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-02-AndanteCantabile.mp3", seconds: 461.0),
-            Track(title: "III. Menuetto. Allegro", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-03-MinuettoAllegretto.mp3", seconds: 323.0),
-            Track(title: "IV. Allegro molto", path: "Mozart_StringQuartetNo.19inCMajorK465/WolfgangAmadeusMozart-StringQuartetNo.19InCK465Dissonance-04-AllegroVolto.mp3", seconds: 351.0)]),
-        Spec(n: 19, title: "Symphony No. 40 in G minor", artist: "Wolfgang Amadeus Mozart", date: "1788-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Molto allegro", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-01-MoltoAllegro.mp3", seconds: 358.0),
-            Track(title: "II. Andante", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-02-Andante.mp3", seconds: 456.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-03-MenuettoAllegretto.mp3", seconds: 272.0),
-            Track(title: "IV. Allegro assai", path: "Mozart_SymphonyNo.40inGMinor/WolfgangAmadeusMozart-SymphonyNo.40InGMinorK.550-04-AllegroAssai.mp3", seconds: 284.0)]),
-        Spec(n: 20, title: "Piano Sonata in A major, D. 664", artist: "Franz Schubert", date: "1819-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-01-AllegroModerato.mp3", seconds: 466.0),
-            Track(title: "II. Andante", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-02-Andante.mp3", seconds: 290.0),
-            Track(title: "III. Allegro", path: "Schubert_SonataInAMajorD.664/FranzSchubert-SonataInAMajorD.664-03-Allegro.mp3", seconds: 347.0)]),
-        Spec(n: 21, title: "Piano Sonata in A minor, D. 784", artist: "Franz Schubert", date: "1823-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro giusto", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-01-AllegroGiusto.mp3", seconds: 529.0),
-            Track(title: "II. Andante", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-02-Andante.mp3", seconds: 229.0),
-            Track(title: "III. Allegro vivace", path: "Schubert_SonataInAMinorD.784/FranzSchubert-SonataInAMinorD.784-03-AllegroVivace.mp3", seconds: 371.0)]),
-        Spec(n: 22, title: "Piano Sonata in A minor, D. 845", artist: "Franz Schubert", date: "1825-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Moderato", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-01-Moderato.mp3", seconds: 696.0),
-            Track(title: "II. Andante poco mosso", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-02-AndantePocoMosso.mp3", seconds: 784.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-03-Scherzo.AllegroVivace-Trio.UnPocoPiuLento.mp3", seconds: 475.0),
-            Track(title: "IV. Rondo. Allegro vivace", path: "Schubert_SonataInAMinorD.845/FranzSchubert-SonataInAMinorD.845-04-Rondo.AllegroVivace.mp3", seconds: 362.0)]),
-        Spec(n: 23, title: "Piano Sonata in A major, D. 959", artist: "Franz Schubert", date: "1828-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-01-Allegro.mp3", seconds: 690.0),
-            Track(title: "II. Andantino", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-02-Andantino.mp3", seconds: 546.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-03-Scherzo.AllegroVivace.mp3", seconds: 325.0),
-            Track(title: "IV. Rondo. Allegretto", path: "Schubert_SonataInAMinorD.959/FranzSchubert-SonataInAMinorD.959-04-Rondo.Allegretto.mp3", seconds: 714.0)]),
-        Spec(n: 24, title: "Piano Sonata in C minor, D. 958", artist: "Franz Schubert", date: "1828-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-01-Allegro.mp3", seconds: 710.0),
-            Track(title: "II. Adagio", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-02-Adagio.mp3", seconds: 468.0),
-            Track(title: "III. Menuetto. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-03-MenuettoAllegro.mp3", seconds: 194.0),
-            Track(title: "IV. Allegro", path: "Schubert_SonataInCMinorD.958/FranzSchubert-SonataInCMinorD.958-04-Allegro.mp3", seconds: 655.0)]),
-        Spec(n: 25, title: "Piano Sonata in D major, D. 850", artist: "Franz Schubert", date: "1825-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro vivace", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-01-AllegroVivace.mp3", seconds: 578.0),
-            Track(title: "II. Con moto", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-02-ConMoto.mp3", seconds: 726.0),
-            Track(title: "III. Scherzo. Allegro vivace", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-03-Scherzo.AllegroVivace.mp3", seconds: 629.0),
-            Track(title: "IV. Rondo. Allegro moderato", path: "Schubert_SonataInDMajorD.850/FranzSchubert-SonataInDMajorD.850-04-Rondo.AllegroModerato.mp3", seconds: 556.0)]),
-        Spec(n: 26, title: "Piano Sonata in E-flat major, D. 568", artist: "Franz Schubert", date: "1826-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Allegro moderato", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-01-AllegroModerato.mp3", seconds: 647.0),
-            Track(title: "II. Andante molto", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-02-AndanteMolto.mp3", seconds: 417.0),
-            Track(title: "III. Menuetto. Allegretto", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-03-MenuettoAllegretto.mp3", seconds: 307.0),
-            Track(title: "IV. Allegro moderato", path: "Schubert_SonataInEFlatMajorD.568/FranzSchubert-SonataInEFlatMajorD.568-04-AllegroModerato.mp3", seconds: 499.0)]),
-        Spec(n: 27, title: "Symphony No. 6 \"Pathétique\"", artist: "Pyotr Ilyich Tchaikovsky", date: "1893-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "I. Adagio – Allegro non troppo", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-01-AdagioAllegroNonTroppo.mp3", seconds: 1051.0),
-            Track(title: "II. Allegro con grazia", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-02-AllegroConGracia.mp3", seconds: 496.0),
-            Track(title: "III. Allegro molto vivace", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-03-AllegroMoltoVivace.mp3", seconds: 593.0),
-            Track(title: "IV. Finale. Adagio lamentoso", path: "Tchaikovsky_SymphonyPathetique/PyotrIlyichTchaikovsky-SymphonyNo.6InBMinorOp.74pathtique-04-FinaleAdagioLamentoso.mp3", seconds: 619.0)]),
-        Spec(n: 28, title: "Overtures", artist: "Beethoven · Mozart · Mendelssohn", date: "1810-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Beethoven: Coriolan Overture", path: "Beethoven_CoriolanOverture/LudwigVanBeethoven-CoriolanOverture.mp3", seconds: 498.0),
-            Track(title: "Beethoven: Egmont Overture", path: "Beethoven_EgmontOvertureOp.84/LudwigVanBeethoven-EgmontOvertureOp.84.mp3", seconds: 540.0),
-            Track(title: "Mozart: The Magic Flute Overture", path: "Mozart_MagicFluteOverture/WolfgangAmadeusMozart-MagicFluteOverture.mp3", seconds: 400.0),
-            Track(title: "Mozart: The Marriage of Figaro Overture", path: "Mozart_MarriageOfFigaro/WolfgangAmadeusMozart-MarriageOfFigaro.mp3", seconds: 241.0),
-            Track(title: "Mendelssohn: The Hebrides", path: "Mendelssohn_Hebrides/FelixMendelssohn-HebridesOvertureFingalsCave.mp3", seconds: 682.0)]),
-        Spec(n: 29, title: "Tone Poems", artist: "Smetana · Borodin · Brahms · Suk", date: "1880-01-01", genre: "Classical", item: "MusopenCollectionAsFlac", tracks: [
-            Track(title: "Smetana: Vltava (The Moldau)", path: "Smetana_Vltava/BedichSmetana-MVlast-Vltava.mp3", seconds: 770.0),
-            Track(title: "Borodin: In the Steppes of Central Asia", path: "Borodin_InTheSteppesOfCentralAsia/AlexanderBorodin-InTheSteppesOfCentralAsia.mp3", seconds: 458.0),
-            Track(title: "Brahms: Tragic Overture", path: "Brahms_TragicOverture/JohannesBrahms-TragicOverture.mp3", seconds: 829.0),
-            Track(title: "Rimsky-Korsakov: Russian Easter Festival Overture", path: "Rimsky-Korsakov_RussianOverture/NikolaiRimsky-korsakov-RussianEasterFestivalOvertureOp.36.mp3", seconds: 936.0),
-            Track(title: "Suk: Meditation on an Old Czech Hymn", path: "Suk_Meditation/JosefSuk-Meditation.mp3", seconds: 405.0)]),
-        Spec(n: 30, title: "Nocturnes", artist: "Frédéric Chopin", date: "1832-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Nocturne in E-flat major, Op. 9 No. 2", path: "Nocturne%20Op.%209%20no.%202%20in%20E%20flat%20major.mp3", seconds: 276.0),
-            Track(title: "Nocturne in B-flat minor, Op. 9 No. 1", path: "NocturneOp.9No.1InBFlatMinor.mp3", seconds: 337.0),
-            Track(title: "Nocturne in F major, Op. 15 No. 1", path: "Nocturne%20Op.%2015%20no.%201%20In%20F%20major.mp3", seconds: 305.0),
-            Track(title: "Nocturne in C-sharp minor, Op. 27 No. 1", path: "Nocturne%20Op.%2027%20no.%201%20in%20C%20sharp%20minor.mp3", seconds: 352.0),
-            Track(title: "Nocturne in D-flat major, Op. 27 No. 2", path: "NocturneOp27No2.mp3", seconds: 377.0),
-            Track(title: "Nocturne in B major, Op. 32 No. 1", path: "Nocturne%20Op.%2032%20no.%201%20in%20B%20major.mp3", seconds: 301.0)]),
-        Spec(n: 31, title: "Late Nocturnes", artist: "Frédéric Chopin", date: "1844-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Nocturne in C minor, Op. 48 No. 1", path: "Nocturne%20Op.%2048%20no.%201%20in%20C%20minor.mp3", seconds: 379.0),
-            Track(title: "Nocturne in F-sharp minor, Op. 48 No. 2", path: "Nocturne%20Op.%2048%20no.%202%20in%20F%20sharp%20minor.mp3", seconds: 496.0),
-            Track(title: "Nocturne in F minor, Op. 55 No. 1", path: "Nocturne%20Op.%2055%20no.%201%20in%20F%20minor.mp3", seconds: 316.0),
-            Track(title: "Nocturne in E-flat major, Op. 55 No. 2", path: "Nocturne%20Op.%2055%20no.%202%20in%20E%20flat%20major.mp3", seconds: 309.0),
-            Track(title: "Nocturne in E major, Op. 62 No. 2", path: "Nocturne%20Op.%2062%20no.%202%20in%20E%20major.mp3", seconds: 339.0),
-            Track(title: "Nocturne in C-sharp minor, B. 49", path: "Nocturne%20B.%2049%20in%20C%20sharp%20minor%20%27Lento%20con%20gran%20espressione%27%20%281%29.mp3", seconds: 238.0)]),
-        Spec(n: 32, title: "Préludes, Op. 28", artist: "Frédéric Chopin", date: "1839-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Prélude No. 1", path: "Prelude%20Op.%2028%20no.%201.mp3", seconds: 39.9),
-            Track(title: "Prélude No. 3", path: "Prelude%20Op.%2028%20no.3.mp3", seconds: 57.8),
-            Track(title: "Prélude No. 5", path: "Prelude%20Op.%2028%20no.%205.mp3", seconds: 38.9),
-            Track(title: "Prélude No. 6", path: "Prelude%20Op.%2028%20no.%206.mp3", seconds: 108.2),
-            Track(title: "Prélude No. 7", path: "Prelude%20Op.%2028%20no.%207.mp3", seconds: 155.3),
-            Track(title: "Prélude No. 9", path: "Prelude%20Op.%2028%20no.%209.mp3", seconds: 79.0),
-            Track(title: "Prélude No. 10", path: "Prelude%20Op.%2028%20no.%2010.mp3", seconds: 32.5),
-            Track(title: "Prélude No. 11", path: "Prelude%20Op.%2028%20no.%2011.mp3", seconds: 46.6),
-            Track(title: "Prélude No. 12", path: "Prelude%20Op.%2028%20no.%2012.mp3", seconds: 76.3),
-            Track(title: "Prélude No. 13", path: "Prelude%20Op.%2028%20no.%2013.mp3", seconds: 166.8),
-            Track(title: "Prélude No. 14", path: "Prelude%20Op.%2028%20no.%2014.mp3", seconds: 32.4),
-            Track(title: "Prélude No. 15", path: "Prelude%20Op.%2028%20no.%2015.mp3", seconds: 295.3),
-            Track(title: "Prélude No. 16", path: "Prelude%20Op.%2028%20no.%2016.mp3", seconds: 75.3),
-            Track(title: "Prélude No. 17", path: "Prelude%20Op.%2028%20no.%2017.mp3", seconds: 179.7),
-            Track(title: "Prélude No. 18", path: "Prelude%20Op.%2028%20no.%2018.mp3", seconds: 77.0),
-            Track(title: "Prélude No. 19", path: "Prelude%20Op.%2028%20no.%2019.mp3", seconds: 256.7),
-            Track(title: "Prélude No. 21", path: "Prelude%20Op.%2028%20no.%2021.mp3", seconds: 114.6),
-            Track(title: "Prélude No. 22", path: "Prelude%20Op.%2028%20no.%2022.mp3", seconds: 56.9),
-            Track(title: "Prélude No. 23", path: "Prelude%20Op.%2028%20no.%2023.mp3", seconds: 60.6),
-            Track(title: "Prélude No. 24", path: "Prelude%20Op.%2028%20no.%2024.mp3", seconds: 157.1)]),
-        Spec(n: 33, title: "Waltzes", artist: "Frédéric Chopin", date: "1835-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Grande valse brillante, Op. 18", path: "Grande%20Valse%20Brilliante%20Op.18%20In%20E%20flat%20major.mp3", seconds: 319.0),
-            Track(title: "Waltz in D-flat major, Op. 64 No. 1 \"Minute\"", path: "Waltz%20Op.%2064%20no.%201%20in%20D%20flat%20major.mp3", seconds: 107.0),
-            Track(title: "Waltz in C-sharp minor, Op. 64 No. 2", path: "Waltz%20Op.%2064%20no.%202%20in%20C%20sharp%20minor.mp3", seconds: 230.0),
-            Track(title: "Waltz in A-flat major, Op. 64 No. 3", path: "Waltz%20no.8%20-%20Op.64%20no.3_%20Ab-major.mp3", seconds: 184.0),
-            Track(title: "Waltz in A-flat major, Op. 69 No. 1", path: "Waltz%20Op.%2069%20no.%201%20in%20A%20flat%20major.mp3", seconds: 248.0),
-            Track(title: "Waltz in B minor, Op. 69 No. 2", path: "Waltz%20Op.%2069%20no.%202%20in%20B%20minor.mp3", seconds: 215.0),
-            Track(title: "Waltz in G-flat major, Op. 70 No. 1", path: "Waltz%20Op.%2070%20no.%201%20in%20G%20flat%20major.mp3", seconds: 100.0),
-            Track(title: "Waltz in E minor, B. 56", path: "WaltzB.56InEMinor.mp3", seconds: 175.0)]),
-        Spec(n: 34, title: "Mazurkas", artist: "Frédéric Chopin", date: "1846-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Mazurka in A minor, Op. 17 No. 4", path: "Mazurka%20Op.%2017%20no.%204%20in%20A%20minor.mp3", seconds: 299.0),
-            Track(title: "Mazurka in C major, Op. 24 No. 2", path: "Mazurka%20Op.%2024%20no.%202%20in%20C%20major.mp3", seconds: 132.0),
-            Track(title: "Mazurka in B-flat minor, Op. 24 No. 4", path: "Mazurka%20Op.%2024%20no.%204%20in%20B%20flat%20minor.mp3", seconds: 288.0),
-            Track(title: "Mazurka in C-sharp minor, Op. 50 No. 3", path: "Mazurka%20Op.%2050%20no.%203%20in%20C%20sharp%20minor.mp3", seconds: 360.0),
-            Track(title: "Mazurka in B major, Op. 56 No. 1", path: "Mazurka%20Op.%2056%20no.%201%20in%20B%20major.mp3", seconds: 317.0),
-            Track(title: "Mazurka in A minor, Op. 59 No. 1", path: "Mazurka%20Op.%2059%20no.%201%20in%20A%20minor.mp3", seconds: 262.0),
-            Track(title: "Mazurka in F-sharp minor, Op. 59 No. 3", path: "Mazurka%20Op.%2059%20no.%203%20in%20F%20sharp%20minor.mp3", seconds: 219.0)]),
-        Spec(n: 35, title: "Polonaises", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Polonaise in A-flat major, Op. 53 \"Heroic\"", path: "PolonaiseOp.53InAFlatMajorheroic.mp3", seconds: 438.0),
-            Track(title: "Polonaise in C-sharp minor, Op. 26 No. 1", path: "PolonaiseOp.26No.1.mp3", seconds: 508.0),
-            Track(title: "Polonaise in E-flat minor, Op. 26 No. 2", path: "PolonaiseOp.26No.2.mp3", seconds: 480.0),
-            Track(title: "Polonaise in C minor, Op. 40 No. 2", path: "Polonaise%20no.5%20-%20Op.40%20no.2_%20C-minor.mp3", seconds: 290.0),
-            Track(title: "Polonaise in D minor, Op. 71 No. 1", path: "PolonaiseOp.71No.1InDMinor.mp3", seconds: 363.0)]),
-        Spec(n: 36, title: "Ballades", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Ballade No. 1 in G minor, Op. 23", path: "Ballade%20no.%201%20-%20Op.%2023.mp3", seconds: 613.0),
-            Track(title: "Ballade No. 2 in F major, Op. 38", path: "Ballade%20no.%202%20-%20Op.%2038.mp3", seconds: 494.0),
-            Track(title: "Ballade No. 3 in A-flat major, Op. 47", path: "Ballade%20no.%203%20-%20Op.%2047.mp3", seconds: 507.0),
-            Track(title: "Ballade No. 4 in F minor, Op. 52", path: "Ballade%20no.%204%20-%20Op.%2052.mp3", seconds: 762.0)]),
-        Spec(n: 37, title: "Impromptus & Fantasies", artist: "Frédéric Chopin", date: "1842-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Fantaisie-Impromptu, Op. 66", path: "Fantasie%20Impromptu%20Op.%2066.mp3", seconds: 326.0),
-            Track(title: "Impromptu No. 1, Op. 29", path: "Impromptu%20no.%201%20-%20Op.%2029.mp3", seconds: 280.0),
-            Track(title: "Impromptu No. 2, Op. 36", path: "Impromptu%20no.%202%20-%20Op.%2036.mp3", seconds: 367.0),
-            Track(title: "Impromptu No. 3, Op. 51", path: "Impromptu%20no.%203%20-%20Op.%2051.mp3", seconds: 388.0),
-            Track(title: "Fantaisie in F minor, Op. 49", path: "Fantasy%20Op.%2049%20in%20F%20minor.mp3", seconds: 738.0)]),
-        Spec(n: 38, title: "Cello Sonata in G minor", artist: "Frédéric Chopin", date: "1846-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "I. Allegro moderato", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20I.%20Allegro%20Moderato.mp3", seconds: 662.0),
-            Track(title: "II. Scherzo", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20II.%20Scherzo.mp3", seconds: 281.0),
-            Track(title: "III. Largo", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20III.%20Largo.mp3", seconds: 218.0),
-            Track(title: "IV. Finale. Allegro", path: "Sonata%20for%20Piano%20and%20Cello%20in%20G%20Minor%2C%20Op.%2065%20-%20IV.%20Finale.%20Allegro.mp3", seconds: 379.0)]),
-        Spec(n: 39, title: "Mazurkas II", artist: "Frédéric Chopin", date: "1845-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Mazurka in A-flat major, Op. 17 No. 3", path: "Mazurka%20Op.%2017%20no.%203%20in%20A%20flat%20major.mp3", seconds: 247.0),
-            Track(title: "Mazurka in A-flat major, Op. 24 No. 3", path: "Mazurka%20Op.%2024%20no.%203%20in%20A%20flat%20major.mp3", seconds: 156.0),
-            Track(title: "Mazurka in G major, Op. 50 No. 1", path: "Mazurka%20Op.%2050%20no.%201%20in%20G%20major.mp3", seconds: 171.0),
-            Track(title: "Mazurka in A-flat major, Op. 50 No. 2", path: "Mazurka%20Op.%2050%20no.%202%20in%20A%20flat%20major.mp3", seconds: 198.0),
-            Track(title: "Mazurka in C major, Op. 56 No. 2", path: "Mazurka%20Op.%2056%20no.%202%20in%20C%20major.mp3", seconds: 112.0),
-            Track(title: "Mazurka in C minor, Op. 56 No. 3", path: "Mazurka%20Op.%2056%20no.%203%20in%20C%20minor.mp3", seconds: 375.0),
-            Track(title: "Mazurka in A-flat major, Op. 59 No. 2", path: "Mazurka%20Op.%2059%20no.%202%20in%20A%20flat%20major.mp3", seconds: 167.0),
-            Track(title: "Mazurka in F minor, Op. 7 No. 3", path: "Mazurka%20Op.%207%20no.%203%20in%20F%20minor.mp3", seconds: 148.0),
-            Track(title: "Mazurka in A-flat major, Op. 7 No. 4", path: "Mazurka%20Op.%207%20no.%204%20in%20A%20flat%20major.mp3", seconds: 74.0)]),
-        Spec(n: 40, title: "Early Polonaises", artist: "Frédéric Chopin", date: "1834-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Polonaise in B-flat minor, B. 13", path: "PolonaiseB.13InBFlatMinor.mp3", seconds: 349.0),
-            Track(title: "Polonaise in G minor, B. 1", path: "PolonaiseB.1InGMinor.mp3", seconds: 236.0),
-            Track(title: "Polonaise in G-flat major, B. 36", path: "PolonaiseB.36InG-flatMajor.mp3", seconds: 483.0),
-            Track(title: "Polonaise in A-flat major, B. 5", path: "PolonaiseB.5InAFlatMajor.mp3", seconds: 294.0),
-            Track(title: "Polonaise in G-sharp minor, B. 6", path: "PolonaiseB.6InG-sharpMinor.mp3", seconds: 421.0),
-            Track(title: "Polonaise in B-flat major, Op. 71 No. 2", path: "PolonaiseOp.71No.2InBFlatMajor.mp3", seconds: 503.0)]),
-        Spec(n: 41, title: "Posthumous Waltzes", artist: "Frédéric Chopin", date: "1849-01-01", genre: "Classical", item: "musopen-chopin", tracks: [
-            Track(title: "Waltz in F minor, Op. 70 No. 2", path: "Waltz%20Op.%2070%20no.%202%20in%20F%20minor.mp3", seconds: 185.0),
-            Track(title: "Waltz in D-flat major, Op. 70 No. 3", path: "Waltz%20Op.%2070%20no.%203%20in%20D%20flat%20major.mp3", seconds: 171.0),
-            Track(title: "Waltz in E-flat major, B. 133", path: "Waltz%20B.%20133%20in%20E%20flat%20major.mp3", seconds: 105.0),
-            Track(title: "Waltz in A minor, B. 150", path: "Waltz%20no.%2019%20-%20op.%20posth%3A%20A%20minor.mp3", seconds: 131.0),
-            Track(title: "Waltz in A-flat major, B. 21", path: "WaltzB.21InAFlatMajor.mp3", seconds: 119.0),
-            Track(title: "Waltz in E-flat major, B. 46", path: "WaltzB.46InEFlatMajor.mp3", seconds: 144.0),
-            Track(title: "Waltz in A minor, Op. 34 No. 2", path: "WaltzOp.34No.2InAMinor.mp3", seconds: 303.0),
-            Track(title: "Waltz in F major, Op. 34 No. 3", path: "WaltzOp.34No.3InFMajor.mp3", seconds: 126.0)]),
-    ]
+    struct Track: Decodable {
+        let title: String
+        let preview: String
+        let seconds: Double
+        let artist: String?
+        let previewStart: Double?
+        let fullSeconds: Double?
+    }
+    struct Spec: Decodable {
+        let n: Int
+        let title: String
+        let artist: String
+        let date: String
+        let genre: String
+        let tracks: [Track]
+    }
+    private struct CatalogFile: Decodable { let albums: [Spec] }
+
     static let folder = "DemoAlbums"
+
+    private static func loadSpecs() -> [Spec] {
+        guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: folder),
+              let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(CatalogFile.self, from: data) else { return [] }
+        return file.albums
+    }
+    static let specs: [Spec] = loadSpecs()
+    private static let tracksByID: [String: Track] = {
+        var result: [String: Track] = [:]
+        for album in specs {
+            for (index, track) in album.tracks.enumerated() {
+                result["demo-\(album.n)-\(index + 1)"] = track
+            }
+        }
+        return result
+    }()
 
     private static let launchPolicyPrepared: Void = {
         DemoPresentationPolicy.prepareLaunch(
@@ -4480,7 +4699,7 @@ enum DemoLibrary {
             guard UserDefaults.standard.object(forKey: prefKey) != nil else { return nil }
             return UserDefaults.standard.bool(forKey: prefKey)
 #else
-            // The acceptance-test switch is hidden in Release; its old value cannot hide onboarding.
+            // Debug overrides must never suppress onboarding in Release.
             return nil
 #endif
         }
@@ -4489,11 +4708,20 @@ enum DemoLibrary {
             else { UserDefaults.standard.removeObject(forKey: prefKey) }
         }
     }
+    /// nil = subscription unknown (ignore); false = no membership → keep preview.
+    private static var knownCanPlayCatalog: Bool?
+
+    static func updateCatalogPlayability(_ canPlay: Bool?) {
+        knownCanPlayCatalog = canPlay
+    }
+
     static var shouldShow: Bool {
         if GridScrollProfile.enabled { return false }
         _ = launchPolicyPrepared
         return DemoPresentationPolicy.shouldShow(
-            isAuthorized: MusicAuthorization.currentStatus == .authorized, preferred: preferred)
+            isAuthorized: MusicAuthorization.currentStatus == .authorized,
+            preferred: preferred,
+            canPlayCatalog: knownCanPlayCatalog)
     }
 
     static var homeCollections: [MusicCollection] {
@@ -4501,9 +4729,33 @@ enum DemoLibrary {
         return collections.filter { !hidden.contains($0.id) }
     }
 
+    /// Start with every preview album starred. An explicitly empty list must stay empty.
+    private static let favoriteKey = "vinyl.previewFavoriteIDs"
+    static var favoriteCollections: [MusicCollection] {
+        get {
+            guard let ids = UserDefaults.standard.stringArray(forKey: favoriteKey) else { return collections }
+            var byID = Dictionary(uniqueKeysWithValues: collections.map { ($0.id, $0) })
+            return ids.compactMap { byID.removeValue(forKey: $0) }
+        }
+        set {
+            UserDefaults.standard.set(newValue.map(\.id), forKey: favoriteKey)
+        }
+    }
+
     static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") }
     static func isDemo(_ c: MusicCollection) -> Bool { isDemoID(c.id) }
     static func isDemo(_ s: Song) -> Bool { s.id.rawValue.hasPrefix("demo-") }
+
+    /// Match and cache the complete recording. Only the lyric panel uses clip-relative times.
+    static func lyricsDuration(for song: Song) -> Double? {
+        isDemo(song) ? tracksByID[song.id.rawValue]?.fullSeconds : song.duration
+    }
+
+    static func playbackLyrics(_ fetch: LyricsFetch, for song: Song) -> LyricsFetch {
+        guard isDemo(song) else { return fetch }
+        let track = tracksByID[song.id.rawValue]
+        return fetch.preview(start: track?.previewStart, duration: track?.seconds ?? 0)
+    }
 
     private static func artwork(_ n: Int) -> [String: Any] {
         ["width": 800, "height": 800, "url": "vinyl-demo://cover/demo\(n)/{w}x{h}.jpg",
@@ -4513,8 +4765,8 @@ enum DemoLibrary {
         let json: [String: Any] = ["id": "demo-\(sp.n)", "type": "albums", "attributes": [
             "name": sp.title, "artistName": sp.artist, "artwork": artwork(sp.n), "trackCount": sp.tracks.count,
             "isSingle": false, "isComplete": true, "releaseDate": sp.date, "genreNames": [sp.genre],
-            "recordLabel": "Musopen (public domain)",
-            "copyright": sp.item == "musopen-chopin" ? "CC0 1.0 · Musopen · Internet Archive" : "Public Domain Mark 1.0 · Musopen · Internet Archive"]]
+            "recordLabel": "",
+            "copyright": ""]]
         guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
         return try? JSONDecoder().decode(Album.self, from: data)
     }
@@ -4525,7 +4777,7 @@ enum DemoLibrary {
         for sp in specs {
             out["album-demo-\(sp.n)"] = sp.tracks.enumerated().compactMap { i, t in
                 let json: [String: Any] = ["id": "demo-\(sp.n)-\(i + 1)", "type": "songs", "attributes": [
-                    "name": t.title, "artistName": sp.artist, "albumName": sp.title, "durationInMillis": Int(t.seconds * 1000),
+                    "name": t.title, "artistName": t.artist ?? sp.artist, "albumName": sp.title, "durationInMillis": Int(t.seconds * 1000),
                     "trackNumber": i + 1, "discNumber": 1, "artwork": artwork(sp.n), "genreNames": [sp.genre],
                     "releaseDate": sp.date, "playParams": ["id": "demo-\(sp.n)-\(i + 1)", "kind": "song"]]]
                 guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
@@ -4536,12 +4788,11 @@ enum DemoLibrary {
     }()
     static func songs(for c: MusicCollection) -> [Song]? { isDemo(c) ? songsByAlbum[c.id] : nil }
 
-    /// 347: the stream URL for a demo song id `demo-<album>-<track>` (archive.org, HTTPS, range requests)
+    /// 演示曲目编号 `demo-<album>-<track>`：预埋目录里的试听地址。
     static func streamURL(for song: Song) -> URL? {
-        let parts = song.id.rawValue.split(separator: "-")
-        guard parts.count == 3, let a = Int(parts[1]), let t = Int(parts[2]),
-              let sp = specs.first(where: { $0.n == a }), sp.tracks.indices.contains(t - 1) else { return nil }
-        return archiveURL(item: sp.item, path: sp.tracks[t - 1].path)
+        guard let path = tracksByID[song.id.rawValue]?.preview else { return nil }
+        if path.hasPrefix("http") { return URL(string: path) }
+        return archiveURL(item: "preview", path: path)
     }
 
     /// Track metadata contains both raw names and pre-escaped archive filenames.
@@ -4692,6 +4943,12 @@ final class DemoAudioPlayer {
         if fallbackPreparation != nil { return wantsPlayback }
         return !unavailable && (player.timeControlStatus != .paused || player.rate > 0)
     }
+    var isAdvancing: Bool {
+        guard active, !unavailable, fallbackPreparation == nil,
+              player.timeControlStatus == .playing, player.rate > 0,
+              let item = player.currentItem else { return false }
+        return item.status == .readyToPlay && !item.isPlaybackBufferEmpty
+    }
     var time: Double {
         if fallbackPreparation != nil { return resumeAt }
         let t = player.currentTime().seconds
@@ -4702,6 +4959,10 @@ final class DemoAudioPlayer {
         return d.isFinite && d > 0 ? d : (current?.duration ?? 0)
     }
     var hasNext: Bool { index + 1 < queue.count }
+    // AVPlayer's rate can reach zero one poll before its end notification.
+    var atNaturalEnd: Bool {
+        finishedQueue || (wantsPlayback && !unavailable && !hasNext && duration > 0 && time >= duration - 0.05)
+    }
 
     func play(_ songs: [Song], startingAt song: Song) {
         guard !songs.isEmpty else { return }

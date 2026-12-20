@@ -35,8 +35,11 @@ check("detail_follow_uses_collection_isFollowing",
 check("detail_follow_uses_collection_toggleFollow",
       "await music.toggleFollow(fc)" in detail
       and "await music.toggleFollow(artistName: fc.artist)" not in detail)
-check("detail_hides_follow_when_already_following",
-      "let shown = !following || justFollowed" in detail)
+check("detail_keeps_followed_artist_visible_only_in_split_layout_after_confirmation",
+      "let shown = !following || justFollowed || splitDetail" in detail)
+check("direct_unfollow_requires_split_layout",
+      "guard !followBusy, !following || splitDetail else { return }" in detail
+      and "await music.toggleFollow(fc, forceVisibleUpdate: true)" in detail)
 check("detail_unfollow_stays_in_more_menu",
       "取消关注" in detail)
 check("menu_follow_uses_collection_isFollowing",

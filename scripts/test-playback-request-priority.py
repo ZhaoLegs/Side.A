@@ -4,11 +4,12 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+from playback_gate_test_support import playback_gate_swift
 root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec); spec.loader.exec_module(blocks)
-markers = ["func reservePlaybackRequest(", "func releasePlaybackRequest(", "func isCurrentPlaybackRequest(", "private func waitForPlaybackRequest("]
+markers = ["func reservePlaybackRequest(", "func releasePlaybackRequest("]
 assert all(m in source for m in markers), "Playback has no shared reservation before async album loading"
 methods = "\n".join(blocks.block(source, m).replace("private ", "") for m in markers)
 collection = blocks.block(source, "func playCollection(")
@@ -21,7 +22,7 @@ import Foundation
 struct Song { let id: String }
 struct MusicCollection { let id: String; var isCatalog: Bool { true } }
 @MainActor final class Store {
-    var playbackErrorRequest = 0, isPreparing = false, playbackPauseRequested = false
+""" + playback_gate_swift(blocks.block) + r"""
     var pendingUserPlaybackRequest: Int?
     var submitted = [String](), feedback = [Bool]()
     var waiting: [String: CheckedContinuation<[Song], Never>] = [:]
@@ -29,7 +30,7 @@ struct MusicCollection { let id: String; var isCatalog: Bool { true } }
     func cancelPendingSkips() {}
     func finishPlaybackFeedback(accepted: Bool) { feedback.append(accepted) }
     func setPlayMode(_ mode: Int) {}
-    func playable(_ c: MusicCollection) async -> [Song] {
+    func playable(_ c: MusicCollection, homeOrder: Bool = false) async -> [Song] {
         await withCheckedContinuation { waiting[c.id] = $0 }
     }
     func release(_ id: String) { waiting.removeValue(forKey: id)?.resume(returning: [Song(id: id)]) }
@@ -61,14 +62,37 @@ struct MusicCollection { let id: String; var isCatalog: Bool { true } }
     s.isPreparing = true
     let old = s.reservePlaybackRequest()
     let waiting = Task { await s.waitForPlaybackRequest(old) }
-    await Task.yield()
+    await until { !s.playbackWaiters.isEmpty }
     let latest = s.reservePlaybackRequest()
-    s.isPreparing = false
     let staleAccepted = await waiting.value
-    precondition(!staleAccepted)
-    let currentAccepted = await s.waitForPlaybackRequest(latest)
+    precondition(!staleAccepted && s.playbackWaiters.isEmpty, "Supersession must wake stale requests even while busy")
+    let current = Task { await s.waitForPlaybackRequest(latest) }
+    await until { !s.playbackWaiters.isEmpty }
+    s.isPreparing = false
+    s.isPreparing = true // Another preparation acquired the queue before the waiter resumed.
+    await until { !s.playbackWaiters.isEmpty }
+    s.isPreparing = false
+    let currentAccepted = await current.value
     precondition(currentAccepted, "Latest tap must wait through an older preparation")
-    print("PASS: slow A/new B, pause during load, stale feedback, preparation handoff")
+
+    s.isPreparing = true
+    let cancelled = Task { await s.waitForPlaybackRequest(latest) }
+    let paused = Task { await s.waitForPlaybackRequest(latest) }
+    await until { s.playbackWaiters.count == 2 }
+    cancelled.cancel()
+    let cancelledAccepted = await cancelled.value
+    precondition(!cancelledAccepted && s.playbackWaiters.count == 1, "Cancellation must remove only its own waiter")
+    s.playbackPauseRequested = true
+    let pausedAccepted = await paused.value
+    precondition(!pausedAccepted && s.playbackWaiters.isEmpty, "Pause must invalidate a waiting tap without a queue callback")
+    let last = s.reservePlaybackRequest()
+    let racing = Task { await s.waitForPlaybackRequest(last) }
+    await until { !s.playbackWaiters.isEmpty }
+    racing.cancel()
+    s.isPreparing = false
+    let racingAccepted = await racing.value
+    precondition(!racingAccepted && s.playbackWaiters.isEmpty, "Cancellation racing release never submits or double-resumes")
+    print("PASS: slow A/new B, pause, stale feedback, cancellation and repeated preparation handoff")
 }
 Task { await run(); exit(0) }
 dispatchMain()

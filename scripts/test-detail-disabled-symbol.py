@@ -11,7 +11,13 @@ resolver=blocks.block(s,'private final class OpacityStateGlassButton:').replace(
 assert 'var dimsContentWithOpacity = false' in s
 assert 'dimsContentWithOpacity: dimsContentWithOpacity' in s
 assert 'dimsContentWithOpacity: true' in detail[detail.index('private struct DetailPlaybackGlassButton:'):]
-assert '.disabled(swipePlaybackPending || feedback.target != nil)' in detail[detail.index('private struct DetailPlaybackGlassButton:'):]
+button = blocks.block(detail, 'private struct DetailPlaybackGlassButton:')
+assert 'let disabled = autoplayPending || feedback.target != nil' in button
+assert '.disabled(disabled)' in button
+assert '.onTapGesture { if !disabled { action() } }' in button, 'fallback taps must respect the same lock'
+assert detail.count("autoplayPending: autoplayPending") == 2, "cover and waveform must receive the same lock"
+assert "playbackDisabled: autoplayPending" in detail and "disabled: playbackDisabled, action: toggle" in bars
+assert ".disabled(disabled || feedback.target != nil)" in bars and ".opacity(disabled ? 0.35 : 1)" in bars
 assert 'dimsContentWithOpacity' not in bars
 assert 'matchesCaptionState' not in s and 'resolvedCaptionInk' not in s
 assert resolver.index('super.layoutSubviews()') < resolver.index('guard dimsContentWithOpacity')

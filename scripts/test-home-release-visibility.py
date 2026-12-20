@@ -16,14 +16,14 @@ spec.loader.exec_module(blocks)
 def extract(source, marker):
     return blocks.block(source, marker).replace("private ", "")
 
-methods = "\n".join(extract(store, marker) for marker in [
+methods = "@discardableResult\n" + "\n".join(extract(store, marker) for marker in [
     "private func rebuildHome(", "private func publishHomeDisplay(",
     "private func topPinsFirst(",
     "static func uniqueItems(", "static func sameItem(",
     "func isTopPinned(", "func toggleTopPin(",
 ])
 cache_load = extract(store, "@MainActor static func load()").replace("UserDefaults.standard", "defaults")
-cache_save = extract(store, "static func save(_ list:").replace("static func save(", "static func persist(", 1)
+cache_save = extract(store, "private static func cacheItems(") + "\n" + extract(store, "static func save(_ list:").replace("static func save(", "static func persist(", 1)
 # Delay one encoder to exercise the production generation guard with reordered writes.
 cache_save = cache_save.replace(
     "Task.detached(priority: .utility) {",
@@ -76,6 +76,7 @@ enum MusicCollection {
 enum DemoLibrary {
     static var shouldShow = false
     static var homeCollections: [MusicCollection] = []
+    static var favoriteCollections: [MusicCollection] = []
     static var collections: [MusicCollection] = []
     nonisolated static func isDemo(_ collection: MusicCollection) -> Bool { false }
 }
@@ -198,7 +199,10 @@ func album(_ id: String, _ title: String, days: Double = 0, tracks: Int = 10,
     if case .album(let a, _) = libraryCopy { home.albums = [a] }
     home.recentlyPlayed = [plain, remix]
     home.recommended = [deluxe, acoustic]
-    home.rebuildHome()
+    check(home.rebuildHome(), "Initial load must publish")
+    check(!home.rebuildHome(), "Identical shelves must not trigger another save")
+    check(!home.publishHomeDisplay(home.collections, loved: [live]) && home.lovedItems.first?.id == live.id,
+          "Favorites-only updates must not trigger another home save")
     check(Set(home.collections.map(\.id)) == Set((releases + [libraryCopy]).map(\.id)),
           "Home must retain each catalog/library ID, including Deluxe, Live, acoustic and remix versions")
     check(home.collections.count == 7, "Repeated source occurrences of the same ID must occupy one CD")
@@ -230,7 +234,7 @@ func album(_ id: String, _ title: String, days: Double = 0, tracks: Int = 10,
     home.homeFrozen = true
     home.newReleases.append(album("late", "Later Record", days: 10))
     home.followedReleaseArtistIDs["album-late"] = ["artist"]
-    home.rebuildHome()
+    check(!home.rebuildHome(), "A frozen shelf must not report a new revision")
     check(home.homeDirty && home.collections.map(\.id) == before,
           "A detail flight must keep its home snapshot frozen")
     home.rebuildHome(bypassFreeze: true)

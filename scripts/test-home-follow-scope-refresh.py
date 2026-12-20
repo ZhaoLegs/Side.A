@@ -35,6 +35,7 @@ production = "\n".join(block(library, marker) for marker in [
     "private struct HomeCratePreparationKey",
     "private struct HomeCrateSnapshot",
 ])
+production += "\nenum LibraryView {\n" + block(library, "private static var currentConnectionMonth:") + "\n}\n"
 production += "\n" + block(store, "enum HomeFollowFilter")
 production += "\nenum HomeOrder {\n" + block(store, "static func newestFirst") + "\n}\n"
 prepare = motion.block(library, "private func prepareHomeCrateArtwork")
@@ -46,6 +47,10 @@ prune = block(library, "private func pruneHomeCrateSnapshots")
 swift = r"""
 import Foundation
 enum AppLanguage { static var resolved = "en" }
+enum HomeFeed {
+    static func albumTitleArtistKey(title: String, artist: String) -> String { title + "|" + artist }
+}
+enum DemoLibrary { static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") } }
 struct MusicCollection {
     let id: String
     let artist: String
@@ -53,6 +58,8 @@ struct MusicCollection {
     var releaseDate: Date?
     var libraryAddedDate: Date?
     var catalogArtistID: String?
+    var homeCoverStamp: Int? { nil }
+    var homeAlbumRelease: (tracks: Int, identifiers: [String])? { (0, [id]) }
 }
 enum HomeFollowOwnership {
     static func load() -> [String: Set<String>] { [:] }

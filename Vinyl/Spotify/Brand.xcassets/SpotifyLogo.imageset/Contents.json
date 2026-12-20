@@ -1,0 +1,25 @@
+{
+  "images": [
+    {
+      "filename": "Full_Logo_Black_RGB.pdf",
+      "idiom": "universal"
+    },
+    {
+      "filename": "Full_Logo_White_RGB.pdf",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true
+  }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the launch handoff from the static logo to loading in the home shelf."""
+"""Check the launch handoff from the static logo to the ready first screen."""
 import json
 from pathlib import Path
 import plistlib
@@ -10,6 +10,9 @@ import xml.etree.ElementTree as ET
 root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 content = (root / "Vinyl/Vinyl/ContentView.swift").read_text()
+guide = (root / "Vinyl/Vinyl/Views/MusicServiceGuide.swift").read_text()
+presentation = content.split("enum AppLaunchPresentation {", 1)[1].split("\n}", 1)[0]
+screen = content.split("private struct AppLaunchScreen: View {", 1)[1].split("\n}", 1)[0]
 
 def readiness_callback(property_name):
     match = re.search(
@@ -18,31 +21,45 @@ def readiness_callback(property_name):
     )
     return match.group(1) if match else ""
 
-shell_ready = readiness_callback("secondaryReady")
+launch_ready = readiness_callback("launchContentReady")
 shelf_ready = readiness_callback("zoomModel.homeStartupReady")
 crate = source.split("private var crateOrGrid: some View", 1)[1].split("// 320:", 1)[0]
 host = source.split("private var homeHost: some View", 1)[1].split("private var gridScroll", 1)[0]
 
 launch = plistlib.loads((root / "Vinyl/Vinyl/Info.plist").read_bytes())
+spotify = plistlib.loads((root / "Vinyl/Spotify/Info.plist").read_bytes())
+app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
+spotify_app = (root / "Vinyl/Spotify/SpotifyApp.swift").read_text()
+tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
 storyboard = ET.parse(root / "Vinyl/Vinyl/Resources/LaunchScreen.storyboard").getroot()
 logo = storyboard.find(".//imageView[@id='launch-logo']")
 constraints = {c.attrib["id"]: c.attrib for c in storyboard.findall(".//constraint")}
 colors = json.loads((root / "Vinyl/Vinyl/Assets.xcassets/LaunchBackground.colorset/Contents.json").read_text())
+logos = root / "Vinyl/Vinyl/Assets.xcassets/SideAWordmark.imageset"
+catalog = json.loads((logos / "Contents.json").read_text())
+wordmark = ET.parse(logos / "Side.A.svg").getroot()
+
+def appearance(item):
+    return next((a["value"] for a in item.get("appearances", []) if a["appearance"] == "luminosity"), "any")
 
 checks = {
     "animated_disc_loader_stays_removed": "HomeLaunchLoadingDiscs" not in source
     and "HomeLaunchDisc" not in source,
-    "static_launch_uses_current_logo": 'Image("LaunchLogo")' in content
+    "static_launch_uses_current_logo": 'Image("SideAWordmark")' in screen
     and "TimelineView" not in content.split("private struct AppLaunchScreen", 1)[1].split("/// t573u", 1)[0],
-    "shows_home_after_shell_layout": "launchScreenVisible = false" in shell_ready
-    and "AppLaunchPresentation.completed = true" in shell_ready
-    and "homeStartupReady" not in shell_ready,
-    "waits_for_ready_home_snapshot_for_widget_only": ".onChange(of: homeStartupReady, initial: true)" in source
+    "holds_logo_until_home_is_ready": "launchScreenVisible = false" in launch_ready
+    and "AppLaunchPresentation.completed = true" in launch_ready
+    and "secondaryReady && (zoomModel.homeStartupReady" in content
+    and "if !launchScreenCleared && homeLayout == .vertical { shelfRevealPending = false }" in source
+    and "launchScreenCleared: launchScreenCleared" in source,
+    "waits_for_ready_home_snapshot_for_widget": ".onChange(of: homeStartupReady, initial: true)" in source
     and "return homeCrateSnapshotReady && homeCrateContentReady" in source
     and "ArtistPileWidgetBridge.consumePendingOpen" in shelf_ready
     and "launchScreenVisible" not in shelf_ready,
-    "one_shelf_loading_indicator": crate.count("ProgressView(") == 1
-    and "homeCrateShowsLoading" in crate
+    "only_refresh_can_show_progress": crate.count("ProgressView(") == 1
+    and "homeCrateShowsLoading, launchScreenCleared" in crate
+    and "HomeLibraryConnectingLabel" not in source
+    and "music.albums.count" not in crate
     and "homeCrateInitialLoading ||" in source
     and "!homeCrateShowsLoading" in host
     and "ProgressView(" not in host,
@@ -50,19 +67,44 @@ checks = {
     and "AppLaunchPresentation.completed = true" in content,
     "system_launch_matches_live_overlay": launch.get("UILaunchStoryboardName") == "LaunchScreen"
     and "UILaunchScreen" not in launch
-    and logo.attrib["image"] == "LaunchLogo"
-    and ".frame(width: 134.4, height: 134.4)" in content
-    and constraints["logo-width"]["constant"] == constraints["logo-height"]["constant"] == "134.4"
+    and logo.attrib["image"] == "SideAWordmark"
+    and logo.attrib["contentMode"] == "scaleAspectFit" and ".scaledToFit()" in screen
+    and "DS.launchWordmarkWidth(in: viewport.size.width)" in screen
+    and "min(120.96, max(96.768, width * 0.2016))" in tokens
+    and constraints["logo-min-width"]["constant"] == "96.768"
+    and constraints["logo-min-width"]["relation"] == "greaterThanOrEqual"
+    and constraints["logo-max-width"]["constant"] == "120.96"
+    and constraints["logo-max-width"]["relation"] == "lessThanOrEqual"
+    and constraints["logo-width"]["multiplier"] == "0.2016"
+    and constraints["logo-width"]["secondItem"] == "launch-view"
+    and int(constraints["logo-width"]["priority"]) < 1000
     and constraints["logo-center-x"]["secondItem"] == constraints["logo-center-y"]["secondItem"] == "launch-view",
-    "logo_has_no_implicit_size_animation": ".transaction { $0.animation = nil }" in content,
-    "caption_matches_across_launch_handoff": storyboard.find(".//label").attrib["text"]
-    == "Side.A - Start with an album"
-    and constraints["caption-bottom"]["constant"] == "48"
-    and ".padding(.bottom, 48)" in content,
-    "white_in_both_system_appearances": all(
-        all(float(item["color"]["components"][c]) == 1 for c in ("red", "green", "blue"))
+    "launch_fades_once_as_a_unit": re.search(
+        r"AppLaunchScreen\(\)\s*\.transaction \{ \$0.animation = nil \}\s*"
+        r"\.compositingGroup\(\)\s*\.transition\(\.opacity\)", presentation
+    ) is not None
+    and "AppLaunchPresentation.screen" in content and "AppLaunchPresentation.screen" in guide
+    and 'Color("LaunchBackground")' in screen
+    and not any(token in screen for token in (".transaction", ".opacity(", ".transition(", ".animation(")),
+    "launch_wordmark_only": storyboard.find(".//label") is None
+    and "Start with an album" not in screen and "Self.caption" not in screen
+    and '.accessibilityLabel(Text(verbatim: "Side.A"))' in screen,
+    "both_apps_and_settings_use_dark_appearance":
+        launch.get("UIUserInterfaceStyle") == spotify.get("UIUserInterfaceStyle") == "Dark"
+        and all(".preferredColorScheme(.dark)" in view for view in (app, spotify_app, content))
+        and ".preferredColorScheme(nil)" not in content
+        and "ready ? .dark : nil" not in guide,
+    "controls_use_dark_palette": "userInterfaceStyle" not in tokens + source
+    and "fieldClearGlyph.tintColor = .label" in source,
+    "system_and_app_share_appearance_assets": storyboard.find(".//color[@key='backgroundColor']").get("name") == "LaunchBackground"
+    and 'Color("LaunchBackground")' in screen,
+    "always_black_on_launch": {
+        appearance(item): tuple(float(item["color"]["components"][c]) for c in ("red", "green", "blue", "alpha"))
         for item in colors["colors"]
-    ),
+    } == {"any": (0, 0, 0, 1)},
+    "white_vector_wordmark_on_black": [(appearance(v), v["filename"]) for v in catalog["images"]] == [("any", "Side.A.svg")]
+    and catalog["properties"]["preserves-vector-representation"] is True
+    and wordmark.get("fill") == "#fff" and wordmark.get("viewBox") == "60 107 2018 542",
 }
 
 failed = [name for name, passed in checks.items() if not passed]
@@ -70,4 +112,4 @@ if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
 
-print("PASS: static launch logo, one-time handoff to home loading, and separate Widget readiness.")
+print("PASS: static launch logo, one-time handoff to ready home, and separate Widget readiness.")

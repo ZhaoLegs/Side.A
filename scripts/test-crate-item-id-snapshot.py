@@ -18,6 +18,8 @@ opening = view.index("{", view.index("onOpen: @escaping", start))
 initializer = view[start:opening] + motion.block(view[opening:], "{")
 assert "self.itemIDs = items.map(\\.id)" in initializer
 assert "engine.prepare(ids: itemIDs)" in motion.block(view, "private func refreshItems")
+assert "engine.prepare(ids: itemIDs)" in motion.block(view, "private func followPlayback")
+assert "itemIDs.firstIndex(of: request.collectionID)" in motion.block(view, "private func followBrowseRequest")
 assert ".onChange(of: itemIDs)" in view, "same-count reorder must still refresh"
 assert ".onChange(of: itemsRevision)" in view, "metadata-only updates must still refresh"
 
@@ -45,9 +47,9 @@ harness = motion.block(source, "struct CrateBrowseRequest") + "\nstruct Snapshot
 checks = r"""
 let session = UUID()
 let follow = Binding(wrappedValue: CratePlaybackFollowState())
-func snapshot(_ items: [MusicCollection], revision: Int = 0) -> Snapshot {
-    Snapshot(items: items, itemsRevision: revision, coverSessionID: session,
-             playbackFollow: follow, onOpen: { _, _ in })
+func snapshot(_ items: [MusicCollection], ids: [String]? = nil, revision: Int = 0) -> Snapshot {
+    Snapshot(items: items, snapshotIDs: ids, itemsRevision: revision, coverSessionID: session,
+             playbackFollow: follow, revealPending: Binding(wrappedValue: true), onOpen: { _ in })
 }
 for count in [0, 1, 63, 240, 5000] {
     let albums = (0..<count).map { MusicCollection(stableID: "\($0)", title: "Album \($0)") }
@@ -59,6 +61,12 @@ for count in [0, 1, 63, 240, 5000] {
         _ = initial.itemIDs.last
     }
     check(idReads == count, "600 animation reads must not remap album identities")
+    for _ in 0..<600 {
+        let refreshed = snapshot(albums, ids: initial.itemIDs)
+        check(refreshed.itemIDs == initial.itemIDs, "focus updates must keep the displayed order")
+    }
+    check(idReads == count, "parent redraws must reuse the displayed album identities")
+    check(snapshot([], ids: initial.itemIDs).itemIDs.isEmpty, "an authorization change can hide the whole shelf")
     let reversed = snapshot(Array(albums.reversed()))
     check(reversed.itemIDs == initial.itemIDs.reversed(), "same-count reorder must get fresh ordered IDs")
     let renamed = snapshot(albums.map { MusicCollection(stableID: $0.stableID, title: "Updated") }, revision: 1)

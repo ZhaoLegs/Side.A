@@ -31,7 +31,7 @@ checks = {
     "unfollow_publishes_when_home_is_visible": "HomeCache.save(collections)" in helper
     and "homePageRevision += 1" in helper
     and "guard !homeFrozen || forceVisibleUpdate else { return }" in helper,
-    "frozen_detail_defers_the_same_rebuild": "if homeFrozen && !bypassFreeze { homeDirty = true; return }" in rebuild
+    "frozen_detail_defers_the_same_rebuild": "if homeFrozen && !bypassFreeze { homeDirty = true; return false }" in rebuild
     and "guard !homeFrozen, homeDirty else { return }" in freeze
     and "rebuildHome()" in freeze
     and "HomeCache.save(collections)" in freeze

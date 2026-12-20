@@ -9,6 +9,43 @@ source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 state = source.split("// BEGIN HEADER SEARCH TRANSITION STATE", 1)[1].split("\n", 1)[1].split("// END HEADER SEARCH TRANSITION STATE", 1)[0]
 # Check that the production controller actually consumes this reducer and owns/cancels motions.
 controller = source.split("private final class NativeSearchHeaderController", 1)[1]
+assert r".environment(\.alignsSearchWithStatus, bars.portraitTools)" in source
+assert "edges: bars.portraitTools ? .vertical : bars.usesDisplayBottom ? .bottom : []" in source
+assert "let tabTop = bars.tabTop" in source
+assert "vc.alignsSearchWithStatus = alignsSearchWithStatus" in source
+geometry = controller.split("override func viewDidLayoutSubviews()", 1)[1]
+geometry = geometry[geometry.index("let gap = alignsSearchWithStatus"):geometry.index("// Bounds + center")]
+tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+constants = "\n".join(line for line in tokens.splitlines() if line.strip().startswith((
+    "static let innerStatus", "static let innerSearchGap:", "static let homeTabTopInset:",
+    "static let barButtonSize:", "static let contentInset:"
+)))
+layout = """
+import Foundation
+import CoreGraphics
+enum DS {
+""" + constants + """
+}
+struct Box { var frame = CGRect.zero; var bounds = CGRect.zero }
+func checkSearch(width: CGFloat, alignsSearchWithStatus: Bool) {
+    let view = Box(bounds: CGRect(x: 0, y: 0, width: width, height: 50))
+    var settings = Box()
+    let h = DS.barButtonSize
+    """ + geometry + """
+    precondition(field.midY == settings.frame.midY && field.height == 44)
+    if alignsSearchWithStatus {
+        precondition(DS.innerStatusTopInset - DS.homeTabTopInset + field.midY == 48)
+        precondition(settings.frame.minX - field.maxX == 12)
+        precondition(width - 130 - settings.frame.maxX == 12)
+        precondition(field.width > 0 && field.minX == width - settings.frame.maxX)
+    } else {
+        precondition(field.minY == 6 && field.minX == 22 && settings.frame.maxX == width - 22)
+        precondition(settings.frame.minX - field.maxX == 10)
+    }
+}
+for width: CGFloat in [560, 669] { checkSearch(width: width, alignsSearchWithStatus: true) }
+for width: CGFloat in [402, 466, 783] { checkSearch(width: width, alignsSearchWithStatus: false) }
+"""
 assert "private var presentation = HeaderSearchTransition()" in controller
 assert "animator.stopAnimation(true)" in controller
 assert "self.searchAnimator === animator" in controller
@@ -163,5 +200,5 @@ print("PASS: normal/interrupted close, reversals, stale/live-model callbacks, co
 '''
 with tempfile.TemporaryDirectory(prefix="vinyl-search-state-", dir=Path.home()) as tmp:
     swift = Path(tmp) / "main.swift"
-    swift.write_text(state + harness)
+    swift.write_text(layout + state + harness)
     subprocess.run(["xcrun", "swift", str(swift)], check=True)

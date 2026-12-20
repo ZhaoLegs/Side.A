@@ -7,6 +7,8 @@ source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailVi
 start = source.index("struct TrackRowRise")
 end = source.index("\nstruct StaggerReveal", start)
 modifier = source[start:end]
+header_start = source.index("private var trackTableHeader")
+header = source[header_start:source.index("\n    }", header_start)]
 
 checks = {
     "incoming_rows_restore_directional_slide": "rowsSlide = true" in source
@@ -14,10 +16,8 @@ checks = {
     "row_modifier_applies_directional_offset": ".modifier(TrackRowSlideFrame(progress: slideProgress, direction: dir))" in modifier
     and "let x = TrackRowRise.slideX * direction * (1 - progress)" in modifier
     and ".offset(x: x)" in modifier,
-    "header_has_stable_identity": '.id("detail-track-header")' in source,
-    "header_is_not_gated_by_row_reveal": "TrackRowRise" not in source[
-        source.index("private var trackTableHeader"):source.index("\n    /// 歌曲菜单", source.index("private var trackTableHeader"))
-    ],
+    "header_has_stable_identity": '.id("detail-track-header")' in header,
+    "header_is_not_gated_by_row_reveal": "TrackRowRise" not in header,
     "track_table_stays_visible_during_page": ".opacity(lyricsMode ? 0 : 1)" in source,
     "duration_bar_has_no_page_visibility_gate": "pagingDetailsVisible" not in source,
 }

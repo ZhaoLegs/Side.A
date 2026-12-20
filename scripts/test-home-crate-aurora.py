@@ -21,6 +21,7 @@ checks = {
     "no_case_row_backdrop_reuse": "HomeCaseColorWash" not in source,
     "no_artwork_cache_coupling": "CaseRowBackdrop" not in aurora and "ArtworkCache" not in aurora,
     "soft_color_layers": "RadialGradient" in aurora and ".blur(radius: 34)" in aurora,
+    "dark_fallback_while_album_colors_load": "DS.homeBackground" in aurora,
     "home_only_visibility": ".opacity(zm.tab == .library ? 1 : 0)" in source,
 }
 

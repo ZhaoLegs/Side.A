@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
+from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
 detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
@@ -21,26 +22,27 @@ assert "guard !rowRequestPending else { return }" in cover, "Global old completi
 assert detail.count("coverPlaybackFeedback = PlaybackButtonFeedback()") >= 3, "A different page must start clean"
 methods = "\n".join(blocks.block(detail, marker).replace("private ", "") for marker in [
     "private struct RowPlaybackRequest",
+    "private var pendingTrackID:",
     "private func requestRowPlayback(",
     "private func startRowPlaybackWorker()",
 ])
 swift = r"""
 import Foundation
+typealias MusicItemID = String
 struct Song: Equatable { let id: String }
 struct MusicCollection { let id: String; var isCatalog = true }
 """ + blocks.block(bars, "struct PlaybackButtonFeedback") + r"""
 @MainActor final class Music {
-    var requestID = 0
     func releasePlaybackRequest(_ request: Int) {}
-    func reservePlaybackRequest() -> Int { requestID += 1; return requestID }
-    func isCurrentPlaybackRequest(_ request: Int) -> Bool { request == requestID }
-    var isPreparing = false
+    func reservePlaybackRequest() -> Int { playbackErrorRequest += 1; return playbackErrorRequest }
+""" + playback_gate_swift(blocks.block) + r"""
     var isPlaying = false
     var current: Song?
     var playbackRequestAccepted = false
     var started = [String]()
     var waiting: CheckedContinuation<Bool, Never>?
     var toggleResult = true
+    var publishOnAccept = true
     func isCurrent(_ song: Song) -> Bool { current == song }
     func play(_ song: Song, in songs: [Song], fromCatalog: Bool,
               collection: MusicCollection?, tappedAt: TimeInterval?, request: Int? = nil) async -> Bool {
@@ -49,7 +51,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
         let accepted = await withCheckedContinuation { waiting = $0 }
         isPreparing = false
         playbackRequestAccepted = accepted
-        if accepted { current = song; isPlaying = true }
+        if accepted && publishOnAccept { current = song; isPlaying = true }
         return accepted
     }
     func togglePlayback(request: Int? = nil) async {
@@ -67,6 +69,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var collection: MusicCollection? = .init(id: "album")
     var coverPlaybackFeedback = PlaybackButtonFeedback()
     var pendingRowRequest: RowPlaybackRequest?
+    var acceptedRow: (song: Song, request: Int)?
     var rowWorkerRunning = false
     func onPlayedAlbum(_ collection: MusicCollection) {}
 """ + methods + r"""
@@ -81,6 +84,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
 @MainActor func run() async {
     let page = Page(), a = Song(id: "a"), b = Song(id: "b")
     page.requestRowPlayback(a, in: [a, b], current: false)
+    precondition(page.pendingTrackID == a.id, "Row feedback precedes queue setup")
     precondition(page.coverPlaybackFeedback.displayed(actual: false),
                  "Selecting a row must show Pause in the same synchronous action")
     precondition(page.music.started.isEmpty, "Feedback precedes Task execution")
@@ -88,6 +92,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     precondition(page.coverPlaybackFeedback.target == true)
     let oldGeneration = page.coverPlaybackFeedback.generation
     page.requestRowPlayback(b, in: [a, b], current: false)
+    precondition(page.pendingTrackID == b.id, "Latest tap immediately replaces the first")
     precondition(page.coverPlaybackFeedback.generation > oldGeneration)
     page.music.finish(false)
     await until { page.music.started == ["a", "b"] && page.music.waiting != nil }
@@ -96,6 +101,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     page.music.finish(true)
     await until { !page.rowWorkerRunning }
     precondition(page.pendingRowRequest == nil && page.coverPlaybackFeedback.accepted)
+    precondition(page.pendingTrackID == nil, "Actual playback takes over")
     page.coverPlaybackFeedback.confirm(actual: true, generation: oldGeneration)
     precondition(page.coverPlaybackFeedback.target != nil)
     page.coverPlaybackFeedback.confirm(actual: true, generation: page.coverPlaybackFeedback.generation)
@@ -118,6 +124,30 @@ struct MusicCollection { let id: String; var isCatalog = true }
     precondition(page.coverPlaybackFeedback.target == nil &&
                  !page.coverPlaybackFeedback.displayed(actual: false),
                  "A failed selection must restore the real paused state")
+    precondition(page.pendingTrackID == nil)
+    page.music.publishOnAccept = false
+    page.music.isPlaying = true
+    page.requestRowPlayback(a, in: [a, b], current: false)
+    await until { page.music.waiting != nil }
+    page.music.finish(true)
+    await until { !page.rowWorkerRunning }
+    precondition(page.music.current == b && page.pendingTrackID == a.id,
+                 "The old playing entry cannot take over while MusicKit publishes the new one")
+    page.music.isPlaying = false
+    page.music.current = a
+    precondition(page.pendingTrackID == a.id, "A queue entry can still be buffering")
+    page.music.isPlaying = true
+    precondition(page.pendingTrackID == nil)
+    page.music.isPlaying = false
+    _ = page.music.reservePlaybackRequest()
+    precondition(page.pendingTrackID == nil, "A different transport action supersedes old pending UI")
+    page.requestRowPlayback(b, in: [a, b], current: false)
+    await until { page.music.waiting != nil }
+    page.music.finish(true)
+    await until { !page.rowWorkerRunning }
+    precondition(page.pendingTrackID == b.id)
+    page.coverPlaybackFeedback.expire(generation: page.coverPlaybackFeedback.generation)
+    precondition(page.pendingTrackID == nil, "A missing playback notification cannot leave permanent bars")
     page.requestRowPlayback(a, in: [a, b], current: false)
     await until { page.music.waiting != nil }
     page.pendingRowRequest = nil

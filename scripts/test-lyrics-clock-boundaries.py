@@ -22,6 +22,16 @@ callback = declaration(".onChange(of: timeline.position)")
 callback = callback[callback.index("{ _, p in") + len("{ _, p in"):-1]
 assert "guard timeline.sampledAt >= anchorDate else { return }" in callback
 assert ".onChange(of: music.isPlaying)" in source
+assert ".onChange(of: timeline.isAdvancing)" in source
+assert "playing: frozen == nil && lyricClockRunning" in source
+assert "if isCurrent {" in source.split("let d = focus < 0", 1)[1].split("KaraokeLine(line:", 1)[0], \
+    "Line-timed lyrics must reach the same per-glyph renderer as word-timed lyrics"
+assert "KaraokeLine(line: line, end: lineEnd(lines, line.id)" in source
+karaoke = declaration("struct KaraokeLine: View")
+assert karaoke.index("let lead = LyricsTiming.wipeLead") < karaoke.index("TimelineView(.animation")
+assert "highlight.progress(at: t + lead)" in karaoke
+assert "LyricsTiming.wipeLead" not in karaoke.split("TimelineView(.animation", 1)[1]
+assert "music.isPlaying && timeline.isAdvancing" in source
 assert ".onChange(of: song.id)" in source
 assert 'let requestID = song.id' in source and 'guard !Task.isCancelled else { return }' in source
 
@@ -34,21 +44,31 @@ func check(_ value: @autoclosure () -> Bool, _ message: String) {
 """ + timing + r"""
 struct ExitState { var snapshot: Bool? = nil }
 struct Timeline { var sampledAt = Date(); var position = 0.0 }
-struct Tapped { var end: Double }
+enum LyricsSeek { static let tolerance = 0.35 }
+struct LyricLine { let time: Double }
+struct Song { let id: String }
+extension String { var rawValue: String { self } }
+""" + declaration("private struct TappedLine").replace("private ", "") + "\n" + declaration("final class LineHold") + "\n" + declaration("final class KaraokeClock") + r"""
+struct Wipe {
+""" + declaration("static func highlight(") + r"""
+}
 struct Music {
     var livePlaybackTime = 0.0
     var current = true
-    func isCurrent(_ song: Int) -> Bool { current }
+    func isCurrent(_ song: Song) -> Bool { current }
 }
 struct Fixture {
     var exitState = ExitState()
     var timeline = Timeline()
-    var tappedLine: Tapped?
+    var tappedLine: TappedLine?
+    let lineHold = LineHold()
+    var boundaryTick = 0
+    var lyricClockRunning = false
     var anchorPos = 0.0
     var anchorDate = Date()
     var music = Music()
-    var song = 1
-""" + read + "\nmutating func receive(_ p: Double) {" + callback + r"""
+    var song = Song(id: "1")
+""" + declaration("private func currentIndex(").replace("private ", "") + "\n" + read + "\nmutating func receive(_ p: Double) {" + callback + r"""
 }
 }
 var f = Fixture()
@@ -67,7 +87,7 @@ f.timeline.sampledAt = anchor.addingTimeInterval(1)
 f.receive(81)
 check(f.anchorPos == 81, "fresh player sample updates the clock")
 f.music.livePlaybackTime = 0
-f.song = 2
+f.song = Song(id: "2")
 f.readPlaybackAnchor()
 check(f.anchorPos == 0, "song switch resets to the new actual player time")
 f.exitState.snapshot = true
@@ -75,7 +95,57 @@ f.music.livePlaybackTime = 90
 f.readPlaybackAnchor()
 f.receive(90)
 check(f.anchorPos == 0, "outgoing frozen lyric group is not reanchored")
-print("PASS: real production clock/read callbacks; pause, bounded buffering extrapolation, seek, stale samples and song reset (model only)")
+var tap = Fixture()
+tap.timeline.sampledAt = Date()
+let lines = [0.0, 10, 20, 30, 34, 40].map { LyricLine(time: $0) }
+tap.tappedLine = TappedLine(id: 3, start: 30, end: 34)
+tap.receive(29.85)
+check(tap.currentIndex(lines) == 3, "tolerate a slightly early confirmed tap")
+tap.receive(10)
+check(tap.currentIndex(lines) == 1 && tap.tappedLine == nil, "a backward seek releases the tapped line")
+tap.receive(17.5)
+check(tap.currentIndex(lines) == 1, "old tap cannot appear again")
+tap.receive(29.9)
+check(tap.currentIndex(lines) == 2, "no early change before audio time")
+tap.receive(30)
+check(tap.currentIndex(lines) == 3, "switch when the audio reaches the timestamp")
+tap.tappedLine = TappedLine(id: 3, start: 30, end: 34)
+tap.receive(34)
+check(tap.currentIndex(lines) == 4 && tap.tappedLine == nil, "next boundary releases the tapped line")
+tap.receive(33.9)
+check(tap.currentIndex(lines) == 3, "small real backward seeks cross a line even within the anti-jitter window")
+var paused = Fixture()
+paused.lyricClockRunning = true
+paused.anchorPos = 20.03
+paused.anchorDate = Date()
+check(paused.currentIndex(lines) == 2, "extrapolated player passed boundary")
+paused.lyricClockRunning = false
+paused.music.livePlaybackTime = 19.98
+paused.readPlaybackAnchor()
+check(paused.currentIndex(lines) == 1, "a pause or stall at 19.98 must undo false early crossing")
+let jitter = LineHold()
+check(jitter.monotonic(2, time: 20.03, song: "1") == 2 &&
+      jitter.monotonic(1, time: 19.98, song: "1") == 2, "sample correction still suppresses frame jitter")
+let glyphs = KaraokeClock()
+check(glyphs.monotonic(2.6, line: 1, sample: 2, playing: true) == 2.6, "initial glyph progress")
+check(glyphs.monotonic(2.5, line: 1, sample: 2.1, playing: true) == 2.6, "forward sample jitter cannot undo a sung letter")
+check(glyphs.monotonic(2.2, line: 1, sample: 2, playing: true) == 2.2, "real seek backwards can undo less than a letter")
+check(glyphs.monotonic(2.1, line: 1, sample: 2, playing: false) == 2.1, "pause uses actual sample")
+check(LyricsTiming.switchLead == LyricsTiming.wipeLead, "line changes and glyphs use one clock")
+let ahead = LyricsTiming.boundaryDelay(next: 80.2, anchorPos: 80, anchorDate: anchor, at: anchor.addingTimeInterval(0.1))
+check(abs((ahead ?? -1) - 0.1) < 0.00001, "schedule the next boundary between polls")
+check(LyricsTiming.boundaryDelay(next: 80.2, anchorPos: 80, anchorDate: anchor, at: anchor.addingTimeInterval(0.21)) == 0,
+      "a task starting late must reevaluate now, not on the next 250 ms poll")
+check(LyricsTiming.boundaryDelay(next: 80.6, anchorPos: 80, anchorDate: anchor, at: anchor.addingTimeInterval(0.25)) == nil,
+      "a new timer cannot run beyond the buffering cap")
+for count in 1...60 {
+    let start = Double(count - 1)
+    check(Wipe.highlight(progress: start, start: start) == 0, "no early glow on future words")
+    check(Wipe.highlight(progress: start + 0.5, start: start) == 0.5, "mid-syllable brightness")
+    check(Wipe.highlight(progress: start + 1, start: start) == 1, "each syllable fully lit on time")
+    check(Wipe.highlight(progress: start + 2, start: start, glyphWidth: 2) == 1, "ligature finishes on time")
+}
+print("PASS: production lyric clock, seeks in both directions, buffering, stale samples, final glyph and song reset")
 """
 with tempfile.TemporaryDirectory(prefix="vinyl-lyrics-clock-") as tmp:
     main = Path(tmp) / "main.swift"

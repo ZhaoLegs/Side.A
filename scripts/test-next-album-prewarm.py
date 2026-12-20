@@ -150,6 +150,10 @@ actor TracklistDiskCache {
 func album(_ id: String, count: Int = 2) -> MusicCollection {
     .album(Album(id: MusicItemID(rawValue: id), title: id, trackCount: count), catalog: true)
 }
+extension TrackPrefetch {
+    // Await only the speculative task. An actual reader would start an unbounded fallback.
+    func settlePrefetch(_ album: MusicCollection) async { _ = await tasks[album.id]?.value }
+}
 @MainActor func ticks() async { for _ in 0..<100 { await Task.yield() } }
 @MainActor func expect(_ condition: () -> Bool, _ message: String) async {
     let deadline = ContinuousClock.now + .seconds(2)
@@ -195,8 +199,10 @@ func album(_ id: String, count: Int = 2) -> MusicCollection {
     // A failed speculative lookup stays silent and is not retried every playback tick.
     let failed = album("failed"); Reads.failures.insert("failed")
     store.home = [a,failed]; store.queueOwner = ("A",false); store.playbackOrderRevision += 1
-    store.updateNextAlbumPrewarm(); await ticks()
-    for _ in 0..<30 { store.updateNextAlbumPrewarm() }; await ticks()
+    store.updateNextAlbumPrewarm()
+    await cache.settlePrefetch(failed)
+    for _ in 0..<30 { store.updateNextAlbumPrewarm() }
+    await cache.settlePrefetch(failed)
     precondition(Reads.counts["failed"] == 1 && cache.cached(failed) == nil)
     fputs("stage 4\n", stderr)
     // In-flight collection playback also joins, without swallowing its foreground error fallback.
@@ -242,8 +248,12 @@ func album(_ id: String, count: Int = 2) -> MusicCollection {
     precondition(Reads.counts.isEmpty, "All speculative gates must reject without network")
     fputs("stage 8\n", stderr)
     // Language and authorization use existing cache invalidation and reset generations.
-    cache.setPlaybackNext(b, context: "locale"); await ticks()
-    AppLanguage.locale = Locale(identifier: "en"); cache.setPlaybackNext(b, context: "locale"); await ticks()
+    cache.setPlaybackNext(b, context: "locale")
+    await expect({ cache.cached(b) != nil }, "Initial language should finish warming before changing locale")
+    AppLanguage.locale = Locale(identifier: "en")
+    precondition(cache.cached(b) == nil, "The old language must not satisfy a changed locale")
+    cache.setPlaybackNext(b, context: "locale")
+    await expect({ cache.cached(b) != nil }, "Changed locale must warm the album again")
     precondition(Reads.counts["B"] == 2)
     Reads.blocked.insert("revoked"); let revoked = album("revoked")
     cache.setPlaybackNext(revoked, context: "revoked"); await waiting("revoked")
@@ -270,10 +280,10 @@ func album(_ id: String, count: Int = 2) -> MusicCollection {
     precondition(Reads.counts["lying"] == 2)
     let expanded = MusicCollection.album(Album(id: MusicItemID(rawValue: "expanded"), title: "expanded", trackCount: 2), catalog: false)
     Reads.catalogLengths["expanded"] = 101
-    cache.setPlaybackNext(expanded, context: "catalog-bound"); await ticks()
+    cache.setPlaybackNext(expanded, context: "catalog-bound"); await cache.settlePrefetch(expanded)
     precondition(cache.cached(expanded) == nil, "Oversized actual catalog expansion must never enter speculative cache")
     precondition(Reads.counts["expanded"] == 1)
-    cache.setPlaybackNext(expanded, context: "catalog-bound"); await ticks()
+    cache.setPlaybackNext(expanded, context: "catalog-bound"); await cache.settlePrefetch(expanded)
     precondition(Reads.counts["expanded"] == 1, "Budget rejection must not retry on every sync")
     print("PASS: production prewarm + real swipe callback; single-flight, actual home/favorites order, no queue mutation, stale cancellation, background/energy gates, memory pressure, locale and revocation")
 }

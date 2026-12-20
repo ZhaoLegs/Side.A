@@ -19,7 +19,10 @@ checks = {
     "shared_menu_uses_favorite_copy": 'var favoriteTitle: String = L("收藏")' in menu
     and 'var unfavoriteTitle: String = L("取消收藏")' in menu,
     "star_uses_contextual_copy": "Label(liked ? unfavoriteTitle : favoriteTitle" in menu,
-    "top_bar_uses_favorite_copy": 'Label(liked ? L("取消收藏") : L("收藏")' in detail,
+    "album_actions_use_favorite_copy":
+        'albumActionIcon(liked ? "star.fill" : "star", label: liked ? L("取消收藏") : L("收藏"))' in detail
+        and "GlassCircleButton(systemImage: symbol, accessibilityText: label," in detail
+        and ".accessibilityLabel(label)" in detail,
 }
 
 failed = [name for name, passed in checks.items() if not passed]

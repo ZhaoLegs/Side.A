@@ -22,9 +22,10 @@ production = "\n".join(block(library, marker) for marker in [
 ])
 if "private struct HomeAlphabeticalKey" in library:
     production += "\n" + block(library, "private struct HomeAlphabeticalKey")
+production += "\nenum LibraryView {\n" + block(library, "private static var currentConnectionMonth:") + "\n}\n"
 production += "\nenum HomeOrder {\n" + block(store, "static func newestFirst") + "\n}\n"
 production += "\n" + block(store, "enum HomeFollowFilter")
-search_helpers = block(library, "private enum SearchSoloAlbums")
+search_helpers = block(library, "enum SearchSoloAlbums")
 # Home ordering consumes aliases, not search filtering, ranking or album merging.
 production += "\nenum SearchSoloAlbums {\n" + "\n".join(block(search_helpers, marker) for marker in [
     "static func normalize(", "static func artistAliases(", "static func isCollaboration(",
@@ -34,6 +35,7 @@ artist_label_argument = ", artistName: cache.artistName(for: $0)" if "func artis
 swift = r"""
 import Foundation
 enum AppLanguage { static var resolved = "zh-Hans" }
+var groupingReads = 0
 struct MusicCollection {
     let id: String
     var title: String
@@ -41,7 +43,9 @@ struct MusicCollection {
     var releaseDate: Date?
     var libraryAddedDate: Date?
     var sharedReleaseKeys: [String] = []
+    var homeAlbumRelease: (tracks: Int, identifiers: [String])? { groupingReads += 1; return (0, [id]) }
     var catalogArtistID: String? { nil }
+    var homeCoverStamp: Int? { nil }
     var searchReleaseIdentityKeys: [String] { ["album-" + id] + sharedReleaseKeys }
     var searchIdentityKeys: [String] { [id] }
 }
@@ -79,6 +83,14 @@ for (revision, sort) in [HomeAlbumSort.artist, .title].enumerated() {
     check(letters.contains("C") && letters.contains("T") && letters.contains("Z"),
           "Chinese, accented and full-width names must retain their existing alphabet labels")
 }
+let reads = groupingReads
+for sort in [HomeAlbumSort.artist, .year, .addedDate, .title, .title] {
+    let changed = cache.items(source: items, sort: sort, revision: 1)
+    check(groupingReads == reads, "sort must reuse grouped releases")
+    let fresh = HomeAlbumItemsCache().items(source: items, sort: sort, revision: 1)
+    check(changed.map(\.id) == fresh.map(\.id), "reused keys must match a fresh sort")
+    groupingReads = reads
+}
 let numeric = [MusicCollection(id: "10", title: "Album 10", artist: "Artist", releaseDate: nil, libraryAddedDate: nil),
                MusicCollection(id: "2", title: "Album 2", artist: "Artist", releaseDate: nil, libraryAddedDate: nil)]
 check(cache.items(source: numeric, sort: .title, revision: 20).map(\.id) == ["2", "10"],
@@ -93,10 +105,15 @@ var unknown = items[2]
 unknown.libraryAddedDate = nil
 unknown.releaseDate = Date(timeIntervalSince1970: 4000)
 let mixed = [older, unknown, newer]
-check(cache.items(source: mixed, sort: .addedDate, revision: 21).map(\.id) == [newer.id, older.id, unknown.id],
-      "real addition timestamps must sort newest first, with unavailable timestamps last")
-check(labels.label(for: unknown, sort: .addedDate) == nil,
-      "a release date must not masquerade as an album's addition timestamp")
+let calendar = Calendar(identifier: .gregorian)
+let month = calendar.dateComponents([.year, .month], from: Date())
+var secondDay = items[3]
+secondDay.libraryAddedDate = calendar.date(from: DateComponents(year: month.year, month: month.month, day: 2))!
+let byAddition = cache.items(source: mixed + [secondDay], sort: .addedDate, revision: 21)
+check(byAddition.map(\.id) == [secondDay.id, unknown.id, newer.id, older.id],
+      "missing addition dates must sort at the start of the connection month, after the second day")
+check(labels.label(for: unknown, sort: .addedDate) == String(format: "%04d.%02d", month.year!, month.month!),
+      "missing addition dates must use the connection month on the rail, never the release date")
 check(cache.items(source: mixed, sort: .year, revision: 22).map(\.id) == [unknown.id, older.id, newer.id],
       "release sorting must use actual newest-to-oldest release dates")
 let ties = cache.items(source: items, sort: .year, revision: 23)

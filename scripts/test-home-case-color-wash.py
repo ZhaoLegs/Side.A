@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-home = source.split("private var homeBody: some View", 1)[1].split("private var homeContent:", 1)[0]
+home = source.split("private var homeBody: some View", 1)[1].split("private struct HomeCrateAurora:", 1)[0]
 backdrop = source.split("private struct HomeCrateAlbumBackdrop:", 1)[1].split("private var header:", 1)[0]
 tokens = {
     "neutral_home_base": "HomeCrateAurora()" in home,

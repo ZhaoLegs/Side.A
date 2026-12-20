@@ -28,7 +28,8 @@ backdrop = source[backdrop_start:source.index("\n\n    private func lum", backdr
 assert "@State private var phase = BackdropTimelinePhase()" in backdrop
 assert "phase.time(at:" in backdrop
 assert ".onChange(of: isPaused)" in backdrop
-assert "if isPaused" in backdrop and "surface(at:" in backdrop
+assert "paused: isPaused" in backdrop and "surface(at: phase.time(at:" in backdrop
+assert "phase.setPaused(value, at:" in backdrop
 assert "animate: landed && settled && !closing && !swipeBusy" in detail_backdrop, (
     "The full-screen colour Canvas must pause while detail paging renders two CD sleeves"
 )

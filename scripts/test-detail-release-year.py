@@ -8,14 +8,16 @@ source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.s
 start = source.index("private var homeSortTimelineCollection: MusicCollection?")
 end = source.index("\n    /// t158u：首页无内容", start)
 year_label = source[start:end]
-player_start = source.index("private var libraryScroller")
-player_end = source.index("\n    /// 313: the grid stays alive", player_start)
+player_start = source.index("private func libraryScroller(")
+player_end = source.index("\n    @ViewBuilder private var crateOrGrid", player_start)
 player = source[player_start:player_end]
+modern, legacy = player.split("\n        } else {", 1)
 
 checks = {
     "reads_the_focused_collection_and_current_sort": "let collection = homeSortTimelineCollection" in year_label
     and "let sort = homeCrateFadingOut ? homeCrateFadingSort : homeAlbumSort" in year_label
-    and "homeSortTimelineCache.label(for: collection, sort: sort," in year_label,
+    and "homeSortTimelineCache.label(for: collection, sort: timelineSort," in year_label
+    and "for: homeSortTimelineItems, sort: timelineSort," in " ".join(year_label.split()),
     "year_sort_preserves_release_year": "cachedLabel = String(Calendar.current.component(.year, from: date))" in source,
     "uses_one_focused_sort_index": 'Text(homeTimelinePreviewLabel ?? homeSortTimelineValue ?? " ")' in year_label,
     "uses_monospaced_year_text": ".font(.system(size: 14, weight: .regular, design: .monospaced))" in year_label,
@@ -44,8 +46,10 @@ checks = {
     "shares_the_footer_above_home_player":
     "static let playerSpacing: CGFloat = 16" in source
     and "footerHeight / 2 - playerSpacing - railHeight(active: active) / 2" in source
-    and player.index("homeSortTimeline\n") < player.index("MiniPlayer(open: openNowPlaying"),
-    "only_shows_on_home": "if zm.tab == .library {" in player,
+    and all(layout.index("homeSortTimeline\n") < layout.index("homeMiniPlayer\n")
+            for layout in (modern, legacy)),
+    "only_shows_on_standard_home_shelf": "zm.tab == .library && homeLayout == .shelf" in source.split("private var reservesHomeTimeline: Bool {")[1].split("}")[0]
+    and player.count("if reservesHomeTimeline {") == 2,
     "detail_no_longer_owns_year_label": "releaseYearLabel" not in (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text(),
 }
 

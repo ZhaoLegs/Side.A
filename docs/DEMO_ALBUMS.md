@@ -1,4 +1,10 @@
-# Demo albums (347: streamed)
+# Demo album previews
+
+The current `Vinyl/Vinyl/Resources/DemoAlbums/catalog.json` contains 201 streamed iTunes previews across 175 albums. Each track has three times in seconds. `seconds` is the playable excerpt length, `previewStart` is its location in the original recording, and `fullSeconds` identifies the recording for lyric searches. Keep the cached lyrics on the original timeline. The panel shifts only overlapping lines and their word timings into the clip.
+
+When replacing a preview URL, verify its timing again. For this catalog the original duration was estimated from the fourth hexadecimal field of `iTunSMPB` divided by the audio sample rate. The AAC edit lists fit integer start times satisfying `(start * 44100) % 1024 == elst.media_time`. This is an observation about these files, not a guarantee for other encoders. Candidate times repeat every 256 seconds. Listening checks resolved the five ambiguous previews to 48 s for Bohemian Rhapsody, 45 s for Sweet Child O' Mine, 0 s for Apocalypse, 48 s for Sign of the Times and 45 s for Money Trees. Zero is valid. Never substitute it for a missing offset.
+
+## Archived catalog from build 347
 
 Shown on home and 收藏 while Apple Music is not authorized (343). Since 347 they are **streamed** from the Internet Archive with AVPlayer: no audio is bundled in the app and none is downloaded or cached to disk. Offline / a stream that fails or stalls for 15 s → playback pauses in place and the top hint reads 「演示专辑需要联网播放」; play again retries.
 

@@ -12,22 +12,24 @@ open_start = source.index("private func openCollection")
 open_end = source.index("\n    /// t725u:", open_start)
 open = source[open_start:open_end]
 sheet_start = source.index("private func openAsSheet")
-sheet_end = source.index("\n    private func connectMusic", sheet_start)
+sheet_end = source.index("\n    }", sheet_start)
 sheet = source[sheet_start:sheet_end]
 
+reader = source.split("func firstSongs(", 1)[1].split("func completedCatalog(", 1)[0]
 checks = {
-    "home_suggestion_caches_before_playback": mini.index("TrackPrefetch.shared.store(c, list)")
-    < mini.index("await music.play("),
-    "direct_detail_load_caches_before_publishing_rows": open.index("TrackPrefetch.shared.store(collection, songs)")
-    < open.index("collectionSongs = songs"),
-    "sheet_open_retains_ready_result": "if let songs { TrackPrefetch.shared.store(c, songs) }" in sheet,
+    "mini_and_detail_share_initial_read": "TrackPrefetch.shared.firstSongs(c)" in mini
+    and "TrackPrefetch.shared.firstSongs(collection)" in open
+    and "if let hit = cached(c)" in reader,
+    "direct_detail_load_caches_before_publishing_rows": "store(c, songs)" in reader
+    and open.index("TrackPrefetch.shared.firstSongs(collection)") < open.index("collectionSongs = songs"),
+    "sheet_open_retains_ready_result": "if let songs, TrackPrefetch.shared.cached(c) == nil { TrackPrefetch.shared.store(c, songs) }" in sheet,
     "sheet_open_uses_shared_cache": "TrackPrefetch.shared.cached(c)" in sheet
     and "TrackPrefetch.shared.ready(c, timeout:" in sheet
     and "openCollection(c, startPlayback: request != nil, request: request)" in sheet
     and "collectionSongs = TrackPrefetch.shared.cached(collection)" in open,
     "crate_open_publishes_rows_before_waiting_to_play": open.index("collectionSongs = songs")
     < open.index("await waitForLanding()"),
-    "crate_open_stores_direct_tracks": "TrackPrefetch.shared.store(collection, songs)" in open,
+    "library_partial_rows_not_promoted": "if c.isCatalog || DemoLibrary.isDemo(c) { store(c, songs) }" in reader,
 }
 
 failed = [name for name, passed in checks.items() if not passed]

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Check the printed sleeve and retain offline parser coverage for motion artwork."""
+from pathlib import Path
+from runpy import run_path
+import subprocess
+from tempfile import TemporaryDirectory
+
+root = Path(__file__).resolve().parents[1]
+source = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
+parser = block(source, "enum AlbumMotionPage")
+canvas = (root / "Vinyl/Vinyl/Views/WallCanvas.swift").read_text()
+index = block(canvas, "struct WallCanvasIndex: Sendable")
+wall = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+single = block(wall, "struct SingleAlbumWall: View")
+sleeve = block(wall, "private struct PrintedSleeve: View")
+pages = block(wall, "var pages: some View")
+art = (root / "Vinyl/Vinyl/Components/SleeveArtwork.swift").read_text()
+page = block(art, "struct CaseTrackPage: Equatable")
+line = block(page, "struct Line: Identifiable")
+title = "struct CaseTrackPage {\n" + line + "\n" + block(page, "static func sideBStart(") + "\n}\n"
+tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+assert ".sideATextStyle(.sleeveTrack, weight: .semibold)" in sleeve
+assert "case .sleeveTrack:" in tokens and "ScaledMetric(wrappedValue: 34, relativeTo: .largeTitle)" in tokens
+assert "@ScaledMetric(relativeTo: .largeTitle)" in sleeve
+assert ".fontWidth(" not in sleeve and "sleeveLine(rows[i].title, number: i + 1, duration: rows[i].duration" in sleeve
+printed_line = block(sleeve, "private func sleeveLine(")
+assert ".minimumScaleFactor(" not in sleeve and ".scaleEffect(" not in sleeve
+assert 'Text(verbatim: String(format: "%02d", number)).fixedSize()' in printed_line
+assert "Text(verbatim: title) .lineLimit(1) .truncationMode(.tail)" in " ".join(printed_line.split())
+assert "Text(verbatim: duration).fixedSize()" in printed_line
+assert "return (song, line.title.uppercased(), line.durationText)" in sleeve
+layout = block(wall, "enum SleeveTrackLine: Hashable")
+spacing = "enum DS {\n" + "\n".join(
+    line for line in tokens.splitlines()
+    if line.strip().startswith(("static let albumHeadingGap:", "static let coverGap:"))
+) + "\n}\n"
+assert "CaseTrackPage.sideBStart(count: count)" in layout
+assert "music.isPlaying" not in block(sleeve, "private var currentIndex:")
+assert "let playing = music.isPlaying ? current : nil" in sleeve and "music.isCurrent(" in sleeve
+assert "SleeveTrackLine.visible(count: rows.count, current: current" in sleeve
+assert "ThemeColor.fromCoverPixels" in sleeve and ".foregroundStyle(i == playing ? ink : Color.white)" in sleeve
+assert "foregroundColor" not in printed_line and "foregroundStyle" not in printed_line
+assert "settled && !rows.isEmpty" in sleeve and "if busy { revealed = false }" in sleeve
+assert ".opacity(" not in block(sleeve, "var body: some View"), "Never fade out the cover"
+assert ".opacity(revealed ? 1 : 0)" in printed_line
+assert "Motion.sleeveHold" in sleeve and ".overlay { pages }" in sleeve
+assert "tracklist" in pages and ".allowsHitTesting(settled && !lyricsMounted)" in pages
+assert "songs.enumerated().map" in sleeve and ".prefix(" not in sleeve
+assert "cover(at: index(position)" in single
+assert "PrintedSleeve(" in single and "WallArtwork(" in sleeve
+assert "PrintedSleeve(" not in block(wall, "struct HomeCoverWall: View")
+for forbidden in ("AlbumScene", "MotionArtwork", "WallCanvasIndex", ".shadow(", "LinearGradient", "music.play("):
+    assert forbidden not in single + sleeve
+assert "playTappedAlbum(" in pages and "CoverWallZoom(" in single
+assert "focused && isActive && !moving && !revealPending" in single
+assert "ForEach(Array(lines.enumerated())" in sleeve and "completedCatalog" in sleeve
+assert "Motion.sleeveReveal" in sleeve and ".allowsHitTesting(settled && progress == 1)" in pages
+assert "guard source == .three, density == .one" in block(wall, "var openedTile: CGRect?")
+player = block(source, "struct MotionArtworkVideo: UIViewRepresentable")
+assert "p.isMuted = true" in player and "v.clear()" in player
+assert "timeControlStatus == .paused" in player and "v.url == url" in player
+
+checks = r'''
+for (input, expected) in [
+    ("Song (Live at Home) [feat. Guest]", "SONG"),
+    ("A+B - Track ft. Other", "TRACK"),
+    ("月光（现场版）", "月光"),
+    ("Live Forever", "LIVE FOREVER"),
+    ("A Song (Part II) - A+B", "A SONG (PART II)"),
+    ("Live", "LIVE")
+] {
+    let track = CaseTrackPage.Line(id: 0, rawTitle: input, artist: "A+B", duration: 200)
+    precondition(track.title.uppercased() == expected && track.durationText == "3:20", input)
+}
+let missingTime = CaseTrackPage.Line(id: 17, rawTitle: "Blue", artist: "A")
+precondition(missingTime.title.uppercased() == "BLUE" && missingTime.durationText == nil)
+print("PASS: printed sleeve titles and original artwork")
+
+// Keep a song visible without reflowing a full page until the song crosses its edge.
+func shown(_ n: Int, _ i: Int?, _ height: CGFloat, _ pitch: CGFloat = 20) -> [SleeveTrackLine] {
+    SleeveTrackLine.visible(count: n, current: i, height: height, lineHeight: pitch)
+}
+precondition(shown(0, nil, 300).isEmpty)
+precondition(shown(1, nil, 44) == [.side("A"), .track(0)])
+precondition(shown(3, 2, 126) == [.side("A"), .track(0), .track(1), .side("B"), .track(2)])
+let first = shown(8, nil, 186)
+precondition(first == [.side("A"), .track(0), .track(1), .track(2), .track(3), .side("B"), .track(4), .track(5)])
+for i in [-1, 0, 1, 5, 8] { precondition(shown(8, i, 186) == first) }
+precondition(shown(8, 6, 186) == [.side("A"), .track(1), .track(2), .track(3), .side("B"), .track(4), .track(5), .track(6)])
+precondition(shown(12, 5, 104) == [.side("A"), .track(2), .track(3), .track(4), .track(5)])
+precondition(shown(12, 6, 104) == [.side("B"), .track(6), .track(7), .track(8), .track(9)])
+precondition(shown(12, 11, 104) == [.side("B"), .track(8), .track(9), .track(10), .track(11)])
+for n in [1, 2, 5, 13, 20, 25, 42, 73, 113] {
+    for height: CGFloat in [120, 255, 420, 548, 712] {
+        for pitch: CGFloat in [20, 28.5, 51] {
+            for i in 0..<n {
+                let lines = shown(n, i, height, pitch)
+                let songs = lines.compactMap { if case .track(let index) = $0 { index } else { nil as Int? } }
+                precondition(songs.contains(i) && songs == Array(songs.first!...songs.last!))
+                precondition(songs.first! >= 0 && songs.last! < n)
+                let labels = lines.count - songs.count
+                let used = CGFloat(lines.count) * pitch + CGFloat(labels) * DS.albumHeadingGap
+                    + (labels == 2 ? DS.coverGap : 0)
+                precondition(used <= height)
+                var expected = [SleeveTrackLine]()
+                for song in songs {
+                    if song == songs.first || song == (n + 1) / 2 {
+                        expected.append(.side(song < (n + 1) / 2 ? "A" : "B"))
+                    }
+                    expected.append(.track(song))
+                }
+                precondition(lines == expected)
+            }
+        }
+    }
+}
+print("PASS: sleeve playback, visible A/B headings, continuous track numbers, height and dynamic type")
+
+let albumID = "1771105914"
+let tall = "https://mvod.itunes.apple.com/fixture/tall/master.m3u8"
+let square = "https://mvod.itunes.apple.com/fixture/square/master.m3u8"
+let mv = "https://mvod.itunes.apple.com/fixture/music-video/master.m3u8"
+
+func artwork(_ variant: String, _ url: String?) -> Any {
+    guard let url else { return NSNull() }
+    return ["dictionary": [variant: ["video": url, "previewFrame": ["textColor1":"000000"]]]]
+}
+
+func page(id: String = albumID, portrait: String? = nil, cover: String? = nil) -> Data {
+    let header: [String: Any] = [
+        "id": "album-detail-header - " + id,
+        "videoArtwork": artwork("motionDetailSquare", cover),
+        "tallVideoArtwork": artwork("motionDetailTall", portrait)
+    ]
+    // The same page can advertise a standalone music video even on a static album.
+    let related: [String: Any] = [
+        "id": "video-lockup-swoosh - " + id,
+        "videoArtwork": artwork("motionDetailSquare", mv),
+        "playAction": ["video": mv]
+    ]
+    let sections = [["items": [header]], ["items": [related]]]
+    let payload = ["data": [["data": ["sections": sections]]]]
+    let bytes = try! JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes])
+    let json = String(decoding: bytes, as: UTF8.self)
+    return Data("""
+        <html><body>
+        <script type="application/json" id="serialized-server-data">\(json)</script>
+        </body></html>
+        """.utf8)
+}
+
+func check(_ data: Data, _ expected: String?, _ reason: String) {
+    let result = AlbumMotionPage.video(in: data, albumID: albumID)?.url.absoluteString
+    precondition(result == expected, "\(reason): got \(String(describing: result))")
+}
+
+check(page(portrait: tall, cover: square), tall, "Prefer vertical artwork")
+precondition(AlbumMotionPage.video(in: page(portrait: tall), albumID: albumID)?.lightBackground == true)
+check(page(cover: square), square, "Fall back to the square cut")
+check(page(), nil, "Do not substitute the related music video")
+check(page(id: albumID + "0", portrait: tall, cover: square), nil, "Require the exact album ID")
+check(page(portrait: "https://mvod.itunes.apple.com.example.org/master.m3u8"), nil,
+      "A lookalike host is not an Apple CDN")
+check(page(cover: "https://example.org/master.m3u8"), nil, "Reject external square artwork")
+check(Data("<html></html>".utf8), nil, "Allow missing server data")
+print("PASS: full-screen album motion selection, artwork identity, CDN and MV exclusion")
+
+let vivi = try WallCanvasIndex(data: Data(#"""
+{"items":[
+  {"album":"Starboy","artist":"The Weeknd","song":"Attention","url":"https://vivimusicanvas.mkmdevilmi.workers.dev/Song/16.mp4"},
+  {"album":"Starboy","artist":"The Weeknd","song":"Reminder","url":"https://vivimusicanvas.mkmdevilmi.workers.dev/Song/16.mp4"},
+  {"album":"Other","artist":"One","song":"A","url":"https://vivimusicanvas-mtih.vercel.app/Song/1.m3u8"},
+  {"album":"Other","artist":"One","song":"B","url":"https://vivimusicanvas-mtih.vercel.app/Song/2.mp4"}
+]}
+"""#.utf8), source: .vivi)
+let hit = vivi.match(album: " Starboy\n", artist: "THE WEEKND", tracks: [])
+precondition(hit == WallCanvasIndex.Source.vivi.root.appendingPathComponent("Song/16.mp4"))
+precondition(vivi.match(album: "Starboy", artist: "Another artist", tracks: []) == nil)
+precondition(vivi.match(album: "Other", artist: "The Weeknd", tracks: [("Attention", "The Weeknd")]) == nil)
+precondition(vivi.match(album: "Other", artist: "One", tracks: []) == nil)
+let echo = try WallCanvasIndex(data: Data(#"""
+{"items":[{"artist":"Artist","song":"Track","url":"https://canvas.echomusic.fun/Song/31.m3u8"}]}
+"""#.utf8), source: .echo)
+precondition(echo.match(album: "Album", artist: "Artist", tracks: [("Track", "Artist")])?.lastPathComponent == "31.m3u8")
+precondition(echo.match(album: "Album", artist: "Artist", tracks: [("Track", "Other")]) == nil)
+precondition(echo.match(album: "Track", artist: "Artist", tracks: []) == nil)
+for invalid in ["https://canvas.echomusic.app.invalid/Song/1.mp4", "https://user@canvas.echomusic.app/Song/1.mp4",
+                "https://canvas.echomusic.app/Song/../file.mp4", "https://canvas.echomusic.app/Song/%2f1.mp4",
+                "https://canvas.echomusic.app/Song/1.mp4?other", "file:///Song/1.mp4"] {
+    precondition(WallCanvasIndex.Source.echo.file(invalid) == nil)
+}
+print("PASS: Canvas album and song matching, ambiguity, origin and path restrictions")
+'''
+
+with TemporaryDirectory(prefix="side-a-single-motion-") as tmp:
+    swift = Path(tmp) / "main.swift"
+    swift.write_text("import Foundation\n" + title + spacing + layout + "\n" + parser + "\n" + index + "\n" + checks)
+    subprocess.run(["xcrun", "swift", "-swift-version", "6", str(swift)], check=True)

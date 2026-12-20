@@ -33,7 +33,10 @@ titles_end = crate.index("\n    /// Same Apple hue", titles_start)
 titles = crate[titles_start:titles_end]
 checks["titles_switch_without_animation"] = "FloatingText(" not in titles
 checks["titles_are_plain_text"] = "Text(collection.title)" in titles and "Text(collection.artist)" in titles
-checks["titles_reset_as_one_unit_for_each_album"] = ".id(items[current].id)" in crate
+checks["titles_reset_as_one_unit_for_each_album"] = (
+    r"self.itemIDs = items.map(\.id)" in crate
+    and ".id(itemIDs[current])" in crate.split("HomeCrateTitles(collection: items[current]", 1)[-1].split("}", 1)[0]
+)
 checks["title_content_does_not_animate_with_theme"] = (
     ".animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: theme)" not in titles
 )

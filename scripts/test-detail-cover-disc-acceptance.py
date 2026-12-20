@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 import subprocess
 import tempfile
+from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
 detail = (Path(sys.argv[1]) if len(sys.argv) > 1 else root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
@@ -28,11 +29,9 @@ struct Song: Equatable { let id: String; var playParameters: Bool? = true }
 struct MusicCollection { let id: String; var isCatalog = true }
 """ + blocks.block(bars, "struct PlaybackButtonFeedback") + r"""
 @MainActor final class Music {
-    var requestID = 0
-    func reservePlaybackRequest() -> Int { requestID += 1; return requestID }
+    func reservePlaybackRequest() -> Int { playbackErrorRequest += 1; return playbackErrorRequest }
     func releasePlaybackRequest(_ request: Int) {}
-    func isCurrentPlaybackRequest(_ request: Int) -> Bool { request == requestID }
-    var isPreparing = false
+""" + playback_gate_swift(blocks.block) + r"""
     var isPlaying = true
     var current = Song(id: "a")
     var playbackRequestAccepted = false
@@ -69,6 +68,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var songs: [Song]? = [Song(id: "b"), Song(id: "b2")]
     var coverPlaybackFeedback = PlaybackButtonFeedback()
     var pendingRowRequest: RowPlaybackRequest?
+    var acceptedRow: (song: Song, request: Int)?
     var rowWorkerRunning = false
     var coverPlayTick = 0
     var albumIsPlaying: Bool { songs?.contains(where: music.isCurrent) == true }
@@ -81,6 +81,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     func browse(_ id: String) {
         collection = .init(id: id)
         songs = [Song(id: id), Song(id: id + "2")]
+        if let pendingRowRequest { music.cancelPlaybackWait(for: pendingRowRequest.playbackRequest) }
         pendingRowRequest = nil
         coverPlaybackFeedback = PlaybackButtonFeedback()
     }
@@ -139,6 +140,14 @@ struct MusicCollection { let id: String; var isCatalog = true }
     precondition(await until({ !cancelled.rowWorkerRunning }))
     precondition(cancelled.music.started.isEmpty, "Browsing with autoplay off never starts a queued old album")
 
+    let refusedRow = Page()
+    refusedRow.requestRowPlayback(refusedRow.songs![1], in: refusedRow.songs!, current: false)
+    precondition(await until({ refusedRow.music.waiting != nil }))
+    precondition(refusedRow.openedAlbums.isEmpty, "A pending row must not replace the playing album")
+    refusedRow.music.finish(false)
+    precondition(await until({ !refusedRow.rowWorkerRunning }))
+    precondition(refusedRow.openedAlbums.isEmpty && refusedRow.music.current.id == "a",
+                 "A failed row tap must leave the playing album unchanged")
     let failed = Page()
     failed.coverTap()
     precondition(await until({ failed.music.waiting != nil }))

@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>TelemetryDeckAppID</key>
-    <string>1013DB7E-DAAD-496A-B84E-0D9AAAC54492</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>UIUserInterfaceStyle</key>
+    <string>Dark</string>
     <!-- t144u：ProMotion 机型允许 120Hz（不加此键 iPhone 上 App 的动画被限制在 60Hz） -->
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
@@ -13,6 +13,7 @@
     <key>LSApplicationQueriesSchemes</key>
     <array>
         <string>twitter</string>
+        <string>spotify</string>
     </array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
@@ -21,9 +22,10 @@
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>UIRequiresFullScreen</key>
-	<true/>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>

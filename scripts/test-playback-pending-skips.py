@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
-from telemetry_test_support import telemetry_swift
+from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
@@ -80,18 +80,11 @@ enum MusicPlayer {
     var skipGeneration = 0
     var queueGeneration = 0
     var accessGeneration = 0
-    var playbackPauseRequested = false
+""" + playback_gate_swift(blocks.block, stub_skips=False) + r"""
     var player = Player()
     var demoAudio = DemoAudio()
     var authorized = true
     var hasCurrentTrack = true
-    var isPreparing = false {
-        didSet {
-            if !isPreparing {
-                START_PENDING
-            }
-        }
-    }
     var autoNextAlbum = false
     struct Sleep {
         enum Mode { case album }
@@ -116,16 +109,14 @@ enum MusicPlayer {
     var atCurrentAlbumStart = false
     var playbackOrderRevision = 0
     func playCollection(_ c: MusicCollection, shuffle: Bool) async { queueGeneration += 1 }
-    func playable(_ c: MusicCollection) async -> [Song] { [Song()] }
+    func playable(_ c: MusicCollection, homeOrder: Bool = false) async -> [Song] { [Song()] }
     func play(_ song: Song, in songs: [Song], fromCatalog: Bool, collection: MusicCollection,
               favoritesContext: Bool? = nil, request: Int? = nil) async -> Bool {
         queueGeneration += 1
         return true
     }
     func syncPlayback() {}
-    func beginPlaybackErrorRequest() -> Int { 0 } // Notice ownership is exercised in preparation-latency tests.
-    var playbackErrorRequest = 0
-    func isCurrentPlaybackRequest(_ request: Int) -> Bool { !playbackPauseRequested && !Task.isCancelled }
+    func beginPlaybackErrorRequest() -> Int { playbackErrorRequest += 1; return playbackErrorRequest }
     func report(_ e: Error, action: String) { errorMessage = action }
 """ + methods + r"""
 }
@@ -155,9 +146,14 @@ enum MusicPlayer {
     let preparing = Store()
     preparing.player.blockFirst = false
     preparing.isPreparing = true
+    let oldRequest = preparing.beginPlaybackErrorRequest()
+    let oldPlay = Task { await preparing.waitForPlaybackRequest(oldRequest) }
+    while preparing.playbackWaiters.isEmpty { await Task.yield() }
     let p1 = Task { await preparing.skip(next: true) }
     let p2 = Task { await preparing.skip(next: true) }
-    for _ in 0..<100 { await Task.yield() }
+    let stale = await oldPlay.value
+    precondition(!stale && preparing.playbackWaiters.isEmpty, "A pending skip supersedes the older play request")
+    while preparing.pendingSkips.count < 2 { await Task.yield() }
     preparing.isPreparing = false
     await settle([p1, p2])
     precondition(preparing.player.queue.currentEntry?.id == "2", "Queue preparation must retain subsequent taps")
@@ -181,6 +177,16 @@ enum MusicPlayer {
     await settle([f1, f2])
     precondition(failed.player.plays == 1 && failed.player.nextCalls == 0 && failed.errorMessage != nil,
                  "Failure must not retry a backlog indefinitely")
+    let replaced = Store()
+    replaced.player.failFirst = true
+    let oldSkip = Task { await replaced.skip(next: true) }
+    while replaced.player.waiting == nil { await Task.yield() }
+    replaced.cancelPendingSkips()
+    _ = replaced.beginPlaybackErrorRequest()
+    replaced.player.waiting?.resume(); replaced.player.waiting = nil
+    await oldSkip.value
+    precondition(replaced.errorMessage == nil && !replaced.isPreparing,
+                 "A cancelled skip must never attribute its error to the newly selected album")
     let single = Store()
     single.player.blockFirst = false
     await single.skip(next: true)
@@ -219,10 +225,9 @@ enum MusicPlayer {
 Task { await run(); exit(0) }
 dispatchMain()
 """
-swift = telemetry_swift() + swift.replace("START_PENDING", "startPendingSkips()" if "private func startPendingSkips" in source else "")
 swift = swift.replace("CANCEL_PENDING", "paused.cancelPendingSkips()" if "private func cancelPendingSkips" in source else "")
 with tempfile.TemporaryDirectory(prefix="vinyl-pending-skips-") as temp:
     path = Path(temp)
     (path / "main.swift").write_text(swift)
     subprocess.run(["xcrun", "swiftc", str(path / "main.swift"), "-o", str(path / "check")], check=True)
-    subprocess.run([str(path / "check")], check=True)
+    subprocess.run([str(path / "check")], check=True, timeout=20)

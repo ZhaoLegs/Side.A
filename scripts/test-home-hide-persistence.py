@@ -28,10 +28,6 @@ enum HomeCache {
     static var saved: [MusicCollection] = []
     static func save(_ items: [MusicCollection]) { saved = items }
 }
-enum SideATelemetry {
-    enum Signal { case playbackPaused }
-    static func signal(_ signal: Signal) {}
-}
 final class Audio {
     var active = false
     var playing = false

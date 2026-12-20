@@ -10,7 +10,8 @@ source = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
-math = source[source.index("private enum VS"):source.index("/// 60 Hz stepper")]
+# Only the shared camera and motion math are used by the display link.
+math = source[source.index("private enum VS"):source.index("private struct CratePose")]
 engine = motion.block(source, "private final class VinyleCrateEngine")
 engine = engine.replace(": ObservableObject", "").replace("@Published private(set) ", "")
 engine = engine.replace("@objc ", "").replace("#selector(Tick.step(_:))", "nil")
@@ -19,9 +20,6 @@ support = r"""
 import Foundation
 import QuartzCore
 import simd
-enum JewelCase {
-    static let caseWidth: CGFloat = 142, caseHeight: CGFloat = 125, caseDepth: CGFloat = 10.4
-}
 struct CAFrameRateRange {
     let minimum: Float, maximum: Float, preferred: Float
 }
@@ -83,12 +81,26 @@ engine.reduceMotion = true
 engine.focus(on: 4)
 _ = drain(engine)
 check(engine.chosen == 4 && engine.pull(4) == 1, "Reduce Motion must settle without a running clock")
+engine.reduceMotion = false
+engine.vertical = true
+engine.positionInitially(on: 0)
+_ = drain(engine)
+engine.dragToSlot(-1)
+_ = drain(engine)
+check(engine.link?.isPaused == true && engine.verticalPosition < 0, "holding an edge does not run the clock")
+engine.focus(on: 0, glide: true)
+check(engine.link?.isPaused == false && engine.isBusy, "an edge release wakes even with no change of selection")
+check(drain(engine) > 1 && engine.verticalPosition == 0 && !engine.isBusy, "spring repaints until settled")
+engine.dragToSlot(-1)
+engine.stop()
+check(engine.edgeLanding == nil && engine.verticalPosition == 0, "hiding the shelf cannot strand an edge pull")
 print("PASS: idle sleep, gesture/focus/data wake, lifecycle stop/resume, and Reduce Motion")
 """
 with tempfile.TemporaryDirectory(prefix="vinyl-crate-idle-") as temp:
     folder = Path(temp)
     swift = folder / "main.swift"
-    swift.write_text(support + production + checks)
+    case = "enum JewelCase {\n" + motion.dimensions + "\n}\n"
+    swift.write_text(support + case + production + checks)
     binary = folder / "check"
     subprocess.run(["xcrun", "swiftc", "-O", str(swift), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

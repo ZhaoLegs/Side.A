@@ -15,7 +15,7 @@ else:
 focus_start = source.index("onFocus: { c in")
 motion_start = source.index("onMotion: { busy in", focus_start)
 focus = source[focus_start:motion_start]
-motion = source[motion_start:source.index("onOpen: { c, rect in", motion_start)]
+motion = source[motion_start:source.index("onOpen:", motion_start)]
 
 checks = {
     "home_uses_detail_colour_cache": "AlbumColorBackdrop.compute(" in backdrop and "AlbumColorBackdrop.palettes[" in backdrop,

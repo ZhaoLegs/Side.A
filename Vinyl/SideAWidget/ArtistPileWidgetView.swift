@@ -58,10 +58,10 @@ struct ArtistPileWidgetView: View {
                 covers
             }
         }
-        // Both cover grids use the neutral system surface; no decorative fridge background.
-        // WidgetKit still owns Clear/Tinted appearance behavior.
+        // Match the app's wall and keep WidgetKit's Clear/Tinted rendering modes.
+        .environment(\.colorScheme, .dark)
         .containerBackground(for: .widget) {
-            Color(uiColor: .systemBackground)
+            Color.black
         }
     }
 

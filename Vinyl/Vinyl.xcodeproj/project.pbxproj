@@ -7,8 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FA0100000000000000000001 /* DiscStyleChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0100000000000000000002 /* DiscStyleChrome.swift */; };
+		FA0200000000000000000001 /* JewelCaseOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0200000000000000000002 /* JewelCaseOptics.swift */; };
+		FA0200000000000000000003 /* JewelCaseOptics.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA0200000000000000000004 /* JewelCaseOptics.metal */; };
+		FA0300000000000000000001 /* PlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0300000000000000000002 /* PlaybackControls.swift */; };
+		FA0400000000000000000001 /* AlbumGestureHint.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0400000000000000000002 /* AlbumGestureHint.swift */; };
+		FA0500000000000000000001 /* MusicServiceGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0500000000000000000002 /* MusicServiceGuide.swift */; };
+		FA0500000000000000000003 /* CoverWallBlur.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA0500000000000000000004 /* CoverWallBlur.metal */; };
+		FA0600000000000000000001 /* WallCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0600000000000000000002 /* WallCanvas.swift */; };
 		BA7720000000000000000001 /* PlaybackMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7720000000000000000002 /* PlaybackMemory.swift */; };
-		BA7040000000000000000001 /* SideATelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7040000000000000000002 /* SideATelemetry.swift */; };
 		BA7040000000000000000003 /* TelemetryDeck in Frameworks */ = {isa = PBXBuildFile; productRef = BA7040000000000000000004 /* TelemetryDeck */; };
 		BA6990000000000000000001 /* TracklistDiskCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6990000000000000000002 /* TracklistDiskCache.swift */; };
 		BA2600000000000000000001 /* TracklistScrollProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA2600000000000000000002 /* TracklistScrollProbe.swift */; };
@@ -27,7 +34,6 @@
 		AD97BA78DBA23FC9318B5903 /* AlbumDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB6CF56295DE8F34939AD3A0 /* AlbumDetailView.swift */; };
 		460C5A7E57AC010000000002 /* HomeCrateStackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 460C5A7E57AC010000000001 /* HomeCrateStackView.swift */; };
 		3ADF51BA70FBFB74CC87141C /* SleeveArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BE89049AE4AC6832474D2B8 /* SleeveArtwork.swift */; };
-		C379DC07D8AA82F8AF684B96 /* NativeGlassCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4569A2E4262354575D9C98E /* NativeGlassCatalog.swift */; };
 		A9261CF18ECB34519A6E4CED /* PlayerBars.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B481011E91A7C782EC63640 /* PlayerBars.swift */; };
 		931A6168C2C53F997C7560AC /* cover_01.png in Resources */ = {isa = PBXBuildFile; fileRef = E725E1CA9E3281CD314A4BA6 /* cover_01.png */; };
 		6FBAC860EBA20DFF0D8787DC /* cover_02.png in Resources */ = {isa = PBXBuildFile; fileRef = A962F87C61DAE4AADFDA04F5 /* cover_02.png */; };
@@ -82,8 +88,15 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		FA0100000000000000000002 /* DiscStyleChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscStyleChrome.swift; sourceTree = "<group>"; };
+		FA0200000000000000000002 /* JewelCaseOptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JewelCaseOptics.swift; sourceTree = "<group>"; };
+		FA0200000000000000000004 /* JewelCaseOptics.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = JewelCaseOptics.metal; sourceTree = "<group>"; };
+		FA0300000000000000000002 /* PlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackControls.swift; sourceTree = "<group>"; };
+		FA0400000000000000000002 /* AlbumGestureHint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumGestureHint.swift; sourceTree = "<group>"; };
+		FA0500000000000000000002 /* MusicServiceGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServiceGuide.swift; sourceTree = "<group>"; };
+		FA0500000000000000000004 /* CoverWallBlur.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = CoverWallBlur.metal; sourceTree = "<group>"; };
+		FA0600000000000000000002 /* WallCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallCanvas.swift; sourceTree = "<group>"; };
 		BA7720000000000000000002 /* PlaybackMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackMemory.swift; sourceTree = "<group>"; };
-		BA7040000000000000000002 /* SideATelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideATelemetry.swift; sourceTree = "<group>"; };
 		BA6990000000000000000002 /* TracklistDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TracklistDiskCache.swift; sourceTree = "<group>"; };
 		BA2600000000000000000002 /* TracklistScrollProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TracklistScrollProbe.swift; sourceTree = "<group>"; };
 		AB10000000000000000000E2 /* GridScrollProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridScrollProbe.swift; sourceTree = "<group>"; };
@@ -101,7 +114,6 @@
 		CB6CF56295DE8F34939AD3A0 /* AlbumDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumDetailView.swift; sourceTree = "<group>"; };
 		460C5A7E57AC010000000001 /* HomeCrateStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCrateStackView.swift; sourceTree = "<group>"; };
 		5BE89049AE4AC6832474D2B8 /* SleeveArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleeveArtwork.swift; sourceTree = "<group>"; };
-		F4569A2E4262354575D9C98E /* NativeGlassCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassCatalog.swift; sourceTree = "<group>"; };
 		3B481011E91A7C782EC63640 /* PlayerBars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerBars.swift; sourceTree = "<group>"; };
 		E725E1CA9E3281CD314A4BA6 /* cover_01.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = cover_01.png; sourceTree = "<group>"; };
 		A962F87C61DAE4AADFDA04F5 /* cover_02.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = cover_02.png; sourceTree = "<group>"; };
@@ -179,6 +191,10 @@
 			isa = PBXGroup;
 			children = (
 				1500E72F06421E4F428D4030 /* LibraryView.swift */,
+				FA0600000000000000000002 /* WallCanvas.swift */,
+				FA0500000000000000000002 /* MusicServiceGuide.swift */,
+				FA0500000000000000000004 /* CoverWallBlur.metal */,
+				FA0400000000000000000002 /* AlbumGestureHint.swift */,
 				CB6CF56295DE8F34939AD3A0 /* AlbumDetailView.swift */,
 				460C5A7E57AC010000000001 /* HomeCrateStackView.swift */,
 			);
@@ -188,7 +204,9 @@
 			isa = PBXGroup;
 			children = (
 				5BE89049AE4AC6832474D2B8 /* SleeveArtwork.swift */,
-				F4569A2E4262354575D9C98E /* NativeGlassCatalog.swift */,
+				FA0200000000000000000002 /* JewelCaseOptics.swift */,
+				FA0200000000000000000004 /* JewelCaseOptics.metal */,
+				FA0100000000000000000002 /* DiscStyleChrome.swift */,
 				3B481011E91A7C782EC63640 /* PlayerBars.swift */,
 			);
 			path = Components; sourceTree = "<group>";
@@ -238,7 +256,6 @@
 		0157955E267509BCB8BB1075 /* Vinyl */ = {
 			isa = PBXGroup;
 			children = (
-				BA7040000000000000000002 /* SideATelemetry.swift */,
 				AB10000000000000000000E2 /* GridScrollProbe.swift */,
 				AB10000000000000000000D2 /* LyricsData.swift */,
 				AB1000000000000000000002 /* AppleMusicStore.swift */,
@@ -246,6 +263,7 @@
 				BA7720000000000000000002 /* PlaybackMemory.swift */,
 				AB10000000000000000000F2 /* ConfirmedEmptyAlbums.swift */,
 				BA2600000000000000000002 /* TracklistScrollProbe.swift */,
+				FA0300000000000000000002 /* PlaybackControls.swift */,
 				AB1000000000000000000004 /* AppleMusicViews.swift */,
 				AB1970000000000000000002 /* OfficialCoverLookup.swift */,
 				AB1000000000000000000006 /* Waveform.swift */,
@@ -472,13 +490,20 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BA7040000000000000000001 /* SideATelemetry.swift in Sources */,
 				AB10000000000000000000D1 /* LyricsData.swift in Sources */,
 				AB1000000000000000000001 /* AppleMusicStore.swift in Sources */,
 				BA6990000000000000000001 /* TracklistDiskCache.swift in Sources */,
 				BA7720000000000000000001 /* PlaybackMemory.swift in Sources */,
 				AB10000000000000000000F1 /* ConfirmedEmptyAlbums.swift in Sources */,
 				BA2600000000000000000001 /* TracklistScrollProbe.swift in Sources */,
+				FA0100000000000000000001 /* DiscStyleChrome.swift in Sources */,
+				FA0200000000000000000001 /* JewelCaseOptics.swift in Sources */,
+				FA0200000000000000000003 /* JewelCaseOptics.metal in Sources */,
+				FA0300000000000000000001 /* PlaybackControls.swift in Sources */,
+				FA0400000000000000000001 /* AlbumGestureHint.swift in Sources */,
+				FA0500000000000000000001 /* MusicServiceGuide.swift in Sources */,
+				FA0500000000000000000003 /* CoverWallBlur.metal in Sources */,
+				FA0600000000000000000001 /* WallCanvas.swift in Sources */,
 				AB10000000000000000000E1 /* GridScrollProbe.swift in Sources */,
 				AB1000000000000000000003 /* AppleMusicViews.swift in Sources */,
 				AB1970000000000000000001 /* OfficialCoverLookup.swift in Sources */,
@@ -495,7 +520,6 @@
 				AD97BA78DBA23FC9318B5903 /* AlbumDetailView.swift in Sources */,
 				460C5A7E57AC010000000002 /* HomeCrateStackView.swift in Sources */,
 				3ADF51BA70FBFB74CC87141C /* SleeveArtwork.swift in Sources */,
-				C379DC07D8AA82F8AF684B96 /* NativeGlassCatalog.swift in Sources */,
 				A9261CF18ECB34519A6E4CED /* PlayerBars.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

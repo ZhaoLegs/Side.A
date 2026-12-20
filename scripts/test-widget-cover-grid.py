@@ -187,10 +187,10 @@ for unsupported in ["Timer", "repeatForever", "TimelineView", ".transaction("]:
     assert unsupported not in view, unsupported
 print("PASS: timeline provider, grid/flip rendering, reduced motion, stable snapshot publishing")
 
-assert '.containerBackground(for: .widget) {\n            Color(uiColor: .systemBackground)\n        }' in view
+assert '.containerBackground(for: .widget) {\n            Color.black\n        }' in view
 assert 'ArtistPileDeepLink.url(forAlbumID: album.id)' in view
 assert 'entry.snapshot.albums[tile.albumIndex]' in view
-print("PASS: medium-only neutral background and album-specific links preserved")
+print("PASS: dark widget background and album-specific links preserved")
 
 assert 'coverLink(album, tile: tile, size: frame.size)' in view
 assert '.frame(width: size.width, height: size.height)' in view

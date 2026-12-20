@@ -28,27 +28,6 @@ enum MiniGlyph {
     static let forward: CGFloat = 14
 }
 
-/// A quick press and soft release shared by the transport controls.
-struct PressShrinkButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        let isPressed = configuration.isPressed
-        let animation: Animation = isPressed
-            ? .easeOut(duration: 0.07)
-            : .spring(response: 0.24, dampingFraction: 0.82)
-        configuration.label
-            .animation(reduceMotion ? nil : animation) { label in
-                label.scaleEffect(isPressed && !reduceMotion ? 0.85 : 1)
-            }
-            .preference(key: GlassCapsulePressPreferenceKey.self, value: isPressed)
-    }
-}
-
-extension ButtonStyle where Self == PressShrinkButtonStyle {
-    static var pressShrink: PressShrinkButtonStyle { PressShrinkButtonStyle() }
-}
-
 /// Keep tap feedback through request acceptance and transient startup state changes.
 struct PlaybackButtonFeedback {
     private(set) var target: Bool?
@@ -85,18 +64,8 @@ struct SystemPlaybackButton: View {
     /// t631u: hit frame height (mini player 48, detail waveform bar 40)
     var height: CGFloat = 40
     let action: () -> Void
-    private struct Observation: Equatable {
-        let generation: Int
-        let target: Bool?
-        let actual: Bool
-        let accepted: Bool
-        let preparing: Bool
-    }
     var body: some View {
         let displayed = feedback.displayed(actual: isPlaying)
-        let observation = Observation(generation: feedback.generation, target: feedback.target,
-                                      actual: isPlaying, accepted: feedback.accepted,
-                                      preparing: music.isPreparing)
         Button {
             feedback.begin(isPlaying: isPlaying)
             action()
@@ -112,40 +81,61 @@ struct SystemPlaybackButton: View {
         .onChange(of: music.playbackRequestRevision) { _, _ in
             feedback.finish(accepted: music.playbackRequestAccepted)
         }
-        .onChange(of: music.demoUnavailable) { _, unavailable in
-            if unavailable { feedback.finish(accepted: false) }
-        }
-        .task(id: observation) {
-            guard observation.target == observation.actual, observation.accepted,
-                  !observation.preparing else { return }
-            do { try await Task.sleep(for: .milliseconds(650)) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            feedback.confirm(actual: observation.actual, generation: observation.generation)
-        }
-        .task(id: feedback.generation) {
-            guard feedback.target != nil else { return }
-            let generation = feedback.generation
-            do { try await Task.sleep(for: .seconds(12)) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            feedback.expire(generation: generation)
-        }
+        .modifier(PlaybackFeedbackLifecycle(feedback: $feedback, isPlaying: isPlaying))
     }
 }
 
-/// t132u：迷你播放条「下一首」：forward.fill，与 PlaybackSymbol 同 13pt semibold、同墨色；
-/// 可见槽 36×40pt，点击热区外扩到 44×48pt；每次点击轻触觉。
+/// Mini player and detail controls share confirmation, cancellation and timeout rules.
+struct PlaybackFeedbackLifecycle: ViewModifier {
+    @EnvironmentObject private var music: AppleMusicStore
+    @Binding var feedback: PlaybackButtonFeedback
+    let isPlaying: Bool
+
+    private struct Observation: Equatable {
+        let generation: Int
+        let target: Bool?
+        let actual: Bool
+        let accepted: Bool
+        let preparing: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let observation = Observation(generation: feedback.generation, target: feedback.target,
+                                      actual: isPlaying, accepted: feedback.accepted,
+                                      preparing: music.isPreparing)
+        content
+            .onChange(of: music.demoUnavailable) { _, unavailable in
+                if unavailable { feedback.finish(accepted: false) }
+            }
+            .task(id: observation) {
+                guard observation.target == observation.actual, observation.accepted,
+                      !observation.preparing else { return }
+                do { try await Task.sleep(for: .milliseconds(650)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                feedback.confirm(actual: observation.actual, generation: observation.generation)
+            }
+            .task(id: feedback.generation) {
+                guard feedback.target != nil else { return }
+                let generation = feedback.generation
+                do { try await Task.sleep(for: .seconds(12)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                feedback.expire(generation: generation)
+            }
+    }
+}
+
+/// 首页和详情共用的「下一首」。切歌可能立即替换播放条，在提交动作前触发一次触感。
 struct NextTrackButton: View {
     var size: CGFloat = 13
     var height: CGFloat = 40   // t631u
     var color: Color = DS.ink  // t633u: detail bar passes its theme ink
     var disabled = false       // t633u: detail bar, album not the one playing
     let action: () -> Void
-    @State private var taps = 0
     var body: some View {
         Button {
-            taps += 1
+            OpenHaptic.fire()
             action()
         } label: {
             Image(systemName: "forward.fill")
@@ -158,34 +148,7 @@ struct NextTrackButton: View {
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
         .animation(.easeOut(duration: 0.2), value: disabled)
-        .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .accessibilityLabel(L("下一首"))
-    }
-}
-
-/// t692u / t720u: shuffle toggle — same size / weight / press style as NextTrackButton; on = full ink, off = dimmed
-/// ink, no background
-struct ShuffleButton: View {
-    let on: Bool
-    var color: Color = DS.ink
-    let action: () -> Void
-    @State private var taps = 0
-    var body: some View {
-        Button {
-            taps += 1
-            action()
-        } label: {
-            Image(systemName: "shuffle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color.opacity(on ? 1 : 0.55))
-                .frame(width: 36, height: 40)
-                .contentShape(Rectangle().inset(by: -4))
-        }
-        .buttonStyle(.pressShrink)
-        .animation(.easeOut(duration: 0.2), value: on)
-        .sensoryFeedback(.impact(weight: .light), trigger: taps)
-        .accessibilityLabel(L("随机播放"))
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -196,10 +159,9 @@ struct PlayModeButton: View {
     var color: Color = DS.ink
     var disabled = false
     let action: () -> Void
-    @State private var taps = 0
     var body: some View {
         Button {
-            taps += 1
+            OpenHaptic.fire()
             action()
         } label: {
             Image(systemName: mode == 2 ? "shuffle" : (mode == 1 ? "repeat.1" : "repeat"))
@@ -212,35 +174,7 @@ struct PlayModeButton: View {
         .buttonStyle(.pressShrink)
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
-        .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .accessibilityLabel(mode == 2 ? L("随机播放") : (mode == 1 ? L("单曲循环") : L("列表循环")))
-    }
-}
-
-/// t720u: repeat — off = `repeat` dimmed, all = `repeat` full, one = `repeat.1` full; no background; disabled → greyed
-struct RepeatButton: View {
-    let state: Int
-    var color: Color = DS.ink
-    var disabled = false
-    let action: () -> Void
-    @State private var taps = 0
-    var body: some View {
-        Button {
-            taps += 1
-            action()
-        } label: {
-            Image(systemName: state == 2 ? "repeat.1" : "repeat")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color.opacity(state == 0 ? 0.55 : 1))
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 36, height: 40)
-                .contentShape(Rectangle().inset(by: -4))
-        }
-        .buttonStyle(.pressShrink)
-        .disabled(disabled)
-        .opacity(disabled ? 0.35 : 1)
-        .sensoryFeedback(.impact(weight: .light), trigger: taps)
-        .accessibilityLabel(state == 2 ? L("单曲循环") : (state == 1 ? L("列表循环") : L("循环关闭")))
     }
 }
 
@@ -272,21 +206,24 @@ struct MiniPlayerContentSnapshot {
 
 /// 首页底部正在播放条：有真实 Apple Music 曲目时显示其标题 / 艺人 / 播放状态，否则显示演示内容。
 struct MiniPlayer: View {
+    @Environment(\.discBackStyle) private var backStyle
     @EnvironmentObject private var music: AppleMusicStore
     @EnvironmentObject private var zm: LibraryZoomModel
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 点击播放条（除右侧播放键外）= 打开当前专辑的播放页
     var open: () -> Void = {}
-    /// t184u：还没播放过时显示的默认条目（首页第一个专辑 + 它的第一首）；nil = 沿用原逻辑
+    /// The focused album can preview a song while an unrelated queue is paused.
     var suggestion: MiniSuggestion? = nil
+    var previewingSelection = false
     /// 详情从 mini 打开/缩回期间只隐藏封面标签，黑胶盘面保留。
     var hideDisc: Bool = false
     var onDiscFrame: (CGRect) -> Void = { _ in }
-    var onLabelFrame: (CGRect) -> Void = { _ in }
     /// t226u：标签封面与首页格子 / 详情封套同源（官方封面优先，否则同一个 Apple Artwork + 同一缓存尺寸）
     var coverArtwork: Artwork? = nil
     var coverOfficial: OfficialCoverQuery? = nil
+    var homeCoverURL: URL? = nil
+    @State private var homeCover: (url: URL, image: UIImage?)?
     /// When set (standing-in bar copy), keep the exact title/artist the primary bar
     /// was already showing. Do not re-bind to a later player or album-title string.
     var lockedTitle: String? = nil
@@ -296,19 +233,22 @@ struct MiniPlayer: View {
 
     /// Browsing may retain metadata, but an accepted new track always supersedes it.
     private var displaySnapshot: MiniPlayerContentSnapshot? {
-        guard let frozenContent, frozenContent.playbackID == music.currentSongID?.rawValue else { return nil }
+        guard let frozenContent, frozenContent.playbackID == music.currentSongID?.rawValue,
+              !music.isPlaying || frozenContent.suggestion == nil else { return nil }
         return frozenContent
     }
 
-    /// 没有正在播放的曲目、且不是演示模式时才用默认条目
+    private var usesCurrentTrack: Bool {
+        music.hasCurrentTrack && (!previewingSelection || music.isPlaying)
+    }
     private var sug: MiniSuggestion? {
-        guard !music.hasCurrentTrack, !DemoMode.enabled else { return nil }
+        guard !usesCurrentTrack, !DemoMode.enabled else { return nil }
         if let snapshot = displaySnapshot { return snapshot.suggestion }
         return suggestion
     }
-    private var title: String { lockedTitle ?? displaySnapshot?.title ?? (music.hasCurrentTrack ? music.currentTitle : (sug?.title ?? music.demoMiniTitle)) }
-    private var artist: String { lockedArtist ?? displaySnapshot?.artist ?? (music.hasCurrentTrack ? music.currentArtistDisplay : (sug?.artist ?? AlbumData.artist)) }
-    private var durationValue: Double { displaySnapshot?.duration ?? (music.hasCurrentTrack ? music.duration : (sug.map { $0.duration } ?? AppleMusicStore.demoDuration)) }
+    private var title: String { lockedTitle ?? displaySnapshot?.title ?? (usesCurrentTrack ? music.currentTitle : (sug?.title ?? music.demoMiniTitle)) }
+    private var artist: String { lockedArtist ?? displaySnapshot?.artist ?? (usesCurrentTrack ? music.currentArtistDisplay : (sug?.artist ?? AlbumData.artist)) }
+    private var durationValue: Double { displaySnapshot?.duration ?? (usesCurrentTrack ? music.duration : (sug.map { $0.duration } ?? AppleMusicStore.demoDuration)) }
     private var discCoverName: String { displaySnapshot?.coverName ?? music.demoCoverName }
     private var discOfficial: OfficialCoverQuery? {
         if let snapshot = displaySnapshot { return snapshot.official }
@@ -318,13 +258,48 @@ struct MiniPlayer: View {
     private var trackKey: String { title + "\u{1}" + artist }
     private var discArtwork: Artwork? {
         if let snapshot = displaySnapshot { return snapshot.artwork }
-        return coverArtwork ?? (music.hasCurrentTrack ? music.currentArtwork : sug?.artwork)
+        return coverArtwork ?? (usesCurrentTrack ? music.currentArtwork : sug?.artwork)
     }
-    /// The mini CD uses the render-cache key as its identity so a focused home
-    /// album change retains the old cover long enough to crossfade.
-    private var discArtworkKey: String {
-        MiniArtworkSnapshot(coverName: discCoverName, artwork: discArtwork,
-                            official: discOfficial, scale: displayScale).cacheKey
+
+    // A shelf thumbnail, a full-size Apple image and a late official match
+    // can all represent the same album. Only the album owns a transition.
+    private struct DiscRequest: Equatable {
+        let id: String
+        let url: URL?
+        let waiting: Bool
+    }
+    private struct DiscPrint: Identifiable {
+        let id: String
+        let snapshot: MiniArtworkSnapshot?
+    }
+    @State private var prints: [DiscPrint] = []
+
+    private var discRequest: DiscRequest {
+        let pixels = ArtworkFill.pixels(side: ArtworkFill.detailSide, scale: displayScale)
+        let art = discArtwork
+        let url = art?.url(width: pixels, height: pixels)
+        let key = discOfficial.map { "album:\($0.id)" } ?? url?.absoluteString
+            ?? art.map { "local:\($0.hashValue)" }
+            ?? (DemoMode.enabled ? "asset:\(discCoverName)" : "silver")
+        let pending = zm.coverPlaybackPending.map { music.isCurrentPlaybackRequest($0.request) } == true
+        let emptyEntry = music.isPlaying && music.currentSongID == nil && art == nil && discOfficial == nil
+        return DiscRequest(id: key, url: url, waiting: pending || music.isPreparing || emptyEntry ||
+                           (homeCoverURL != nil && homeCover?.url != homeCoverURL))
+    }
+
+    // Hold just the current image if the shared cache evicts it. A delayed
+    // response for another URL must never paint over a new selection.
+    private func homeImage(for url: URL) -> UIImage? {
+        if homeCover?.url == url, let image = homeCover?.image { return image }
+        return ArtworkCache.shared.cachedHomeCover(for: url)
+    }
+
+    private func resolveHomeCover() async {
+        guard let url = homeCoverURL else { homeCover = nil; return }
+        var image = homeImage(for: url)
+        if image == nil { image = await ArtworkCache.shared.homeCrateImage(for: url) }
+        guard !Task.isCancelled else { return }
+        homeCover = (url, image)
     }
 
     /// Keep the already rendered bitmap when a detail page returns. Artwork
@@ -332,12 +307,112 @@ struct MiniPlayer: View {
     /// object value is not a stable cache identity; the render cache key is.
     private var discSnapshot: MiniArtworkSnapshot? {
         let art = discArtwork
+        // A missing library image must not fall back to a sample album's asset.
+        guard art != nil || discOfficial != nil || DemoMode.enabled else { return nil }
+        if let url = homeCoverURL, let image = homeImage(for: url) {
+            return MiniArtworkSnapshot(coverName: discCoverName, artwork: art, homeURL: url, image: image)
+        }
         let expected = MiniArtworkSnapshot(coverName: discCoverName, artwork: art,
                                            official: discOfficial, scale: displayScale)
+        if art == nil, let official = discOfficial, expected.image == nil {
+            return zm.miniRenderedArtwork.flatMap { $0.cacheKey == "official:\(official.id)" ? $0 : nil }
+        }
         for snap in [zm.miniArtwork, zm.miniRenderedArtwork].compactMap({ $0 }) {
             if snap.image != nil, snap.cacheKey == expected.cacheKey { return snap }
         }
+        if expected.image == nil {
+            let pixels = ArtworkFill.pixels(side: ArtworkFill.detailSide, scale: displayScale)
+            if let image = ArtworkCache.shared.detailPreview(for: art, official: discOfficial, pixels: pixels) {
+                var preview = expected
+                preview.image = image
+                return preview
+            }
+        }
         return expected.image == nil ? nil : expected
+    }
+
+    // Never mount a blank loader as a replacement for the visible print.
+    // Awaiting the shared cache here also prevents a retired view's callback
+    // from putting a previous album back into the return cache.
+    private func resolveDisc(_ request: DiscRequest, initial: MiniArtworkSnapshot?) async {
+        guard !request.waiting, !Task.isCancelled else { return }
+        if let shown = prints.last, shown.id == request.id, shown.snapshot != nil { return }
+        var ready = initial ?? discSnapshot
+        if ready == nil {
+            let art = discArtwork, official = discOfficial, name = discCoverName
+            let pixels = ArtworkFill.pixels(side: ArtworkFill.detailSide, scale: displayScale)
+            var snap = MiniArtworkSnapshot(coverName: name, artwork: art, official: official, scale: displayScale)
+            if art != nil, !snap.remote {
+                // MusicKit renders device-only artwork directly, without a bitmap callback.
+                ready = snap
+            } else if let url = request.url, snap.remote,
+                      let image = await ArtworkCache.shared.image(for: url, pixelSize: pixels) {
+                snap.image = image
+                ready = snap
+            } else if !Task.isCancelled, let official,
+                      let image = await OfficialCoverStore.shared.image(for: official, pixelSize: pixels) {
+                snap = MiniArtworkSnapshot(coverName: name, artwork: art, official: official, scale: displayScale)
+                snap.image = image
+                ready = snap
+            }
+        }
+        guard !Task.isCancelled, request == discRequest else { return }
+        let next = DiscPrint(id: request.id, snapshot: ready)
+        if let ready, ready.image != nil { zm.miniRenderedArtwork = ready }
+        guard let old = prints.last, old.id != next.id, !reduceMotion else {
+            withoutAnimation { prints = [next] }
+            return
+        }
+        // Keep the outgoing pixels fully opaque below the incoming layer.
+        // Fading both at once lets the bright glass background show through.
+        withAnimation(.easeInOut(duration: 0.24)) {
+            prints = [old, next]
+        } completion: {
+            guard prints.count == 2, prints.last?.id == next.id else { return }
+            withoutAnimation { prints.removeFirst() }
+        }
+    }
+
+    private var discFace: some View {
+        let request = discRequest
+        let initial = prints.isEmpty ? discSnapshot : nil
+        let layers = prints.isEmpty ? [DiscPrint(id: request.id, snapshot: initial)] : prints
+        return ZStack {
+            ForEach(layers) { layer in
+                Group {
+                    if let snap = layer.snapshot {
+                        CaseCD(open: 1, turn: 0, coverName: snap.coverName, artwork: snap.artwork,
+                               official: nil, snapshot: snap, spinClock: nil,
+                               angle: .zero, showsPrint: !hideDisc, onResolved: { resolved in
+                                   // Local MusicKit prints use this path to retain the CD rim.
+                                   guard resolved.image != nil, prints.last?.id == layer.id else { return }
+                                   zm.miniRenderedArtwork = resolved
+                               })
+                    } else if !hideDisc {
+                        Image(uiImage: backStyle.image).resizable().interpolation(.high)
+                    }
+                }
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
+        }
+        .task(id: request) { await resolveDisc(request, initial: initial) }
+        .task(id: homeCoverURL) { await resolveHomeCover() }
+        .frame(width: DS.disc, height: DS.disc)
+        // The full-size jewel case has a dark cut edge from radius 0.978.
+        // Crop only the mini face inside that lip, keeping the 32pt footprint.
+        .scaleEffect(MiniBar.faceScale)
+        .clipShape(CDRing(inner: MiniBar.hubRatio), style: FillStyle(eoFill: true))
+    }
+
+    /// Leave the whole hub transparent, including when the silver placeholder is visible.
+    private var centerRing: some View {
+        let diameter = MiniBar.disc * MiniBar.hubRatio
+        return CDRing(inner: 0.127 / 0.31)
+            .stroke(.linearGradient(colors: [.white.opacity(0.9), .black.opacity(0.32)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.55)
+            .frame(width: diameter, height: diameter)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -345,39 +420,20 @@ struct MiniPlayer: View {
             HStack(spacing: 7) {
                 // t631u: 48pt slot (was 40) is the capsule's leading circular cap. The disc is
                 // centered inside that cap, not inset by an extra leading pad.
-                // 480: reuse the playback-page jewel-case tray disc (`CaseCD`) at DS.disc
-                // (234pt), then scale it into the 32pt cap so the cover fills the disc
-                // the same way, hub and spindle included. Not a second disc, not DiscFace.
-                CaseCD(open: 1, turn: 0,
-                       coverName: discCoverName,
-                       artwork: discArtwork,
-                       official: discOfficial,
-                       snapshot: discSnapshot,
-                       spinClock: nil,
-                       angle: .zero,
-                       showsPrint: !hideDisc,
-                       onResolved: { snap in
-                           guard snap.image != nil else { return }
-                           if zm.miniRenderedArtwork != snap { zm.miniRenderedArtwork = snap }
-                       })
-                    .id(discArtworkKey)
-                    .transition(.opacity)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: discArtworkKey)
-                    .frame(width: DS.disc, height: DS.disc)
+                discFace
                     .scaleEffect(MiniBar.disc / DS.disc)
                     .frame(width: MiniBar.disc, height: MiniBar.disc)
                     // t122u：播放时小唱片匀速旋转（5s 一圈），暂停停在当前角度，继续时从该角度接着转
                     .modifier(MiniDiscRotation(phase: zm.miniPhase,
-                                              playing: music.hasCurrentTrack ? music.isPlaying : (sug == nil && music.demoPlaying)))
+                                              playing: usesCurrentTrack ? music.isPlaying : (sug == nil && music.demoPlaying),
+                                              offscreen: zm.presented && zm.landed && zm.barOut == 1 && !zm.closing))
                 .frame(width: MiniBar.disc, height: MiniBar.disc)
+                // The hub stays centered while the printed cover spins or crossfades.
+                .overlay { if !hideDisc { centerRing } }
                 // Cover now fills the disc, so report the full 32pt circle (not the old vinyl sticker).
                 .onGeometryChange(for: CGRect.self) { geo in
                     geo.frame(in: .global)
                 } action: { onDiscFrame($0) }
-                // 测量放在旋转修饰器外：正圆直径恒定，不采用旋转矩形的包围盒。
-                .onGeometryChange(for: CGRect.self) { geo in
-                    geo.frame(in: .global)
-                } action: { onLabelFrame($0) }
                 // t631u: 唱片居中于 48pt 胶囊左端圆帽（(48-27)/2 = 10.5pt 左边距；Apple Music mini player 实测 48pt 高），
                 // 右侧不留空白：唱片右缘 → 文字左缘 = HStack spacing。
                 .padding(.leading, MiniBar.discInset)
@@ -390,8 +446,11 @@ struct MiniPlayer: View {
                                  color: DS.ink)
                     // 第二行：艺人 · 歌曲时长（灰色，m:ss 用 SF Mono）；比第一行稍晚开始
                     FloatingText(key: trackKey,
-                                 tokens: FloatingText.words(artist + " ·", font: .system(size: MiniText.artist))
-                                    + [.init(text: musicTime(durationValue), font: .system(size: MiniText.artist, design: .monospaced))],
+                                 tokens: FloatingText.words(artist, font: .system(size: MiniText.artist))
+                                    + (durationValue > 0 ? [
+                                        .init(text: "·", font: .system(size: MiniText.artist)),
+                                        .init(text: musicTime(durationValue), font: .system(size: MiniText.artist, design: .monospaced))
+                                    ] : []),
                                  color: DS.ink,          // t130u：第二行与歌名同为黑色
                                  startDelay: 0.08)
                 }
@@ -410,11 +469,14 @@ struct MiniPlayer: View {
             // 播放键 / 下一首独立于整条的点击
             HStack(spacing: 0) {
                 // Keep one button identity when the suggested track becomes the real queue entry.
-                SystemPlaybackButton(isPlaying: music.hasCurrentTrack ? music.isPlaying : (sug == nil && music.demoPlaying),
-                                     size: MiniGlyph.playPause, height: MiniBar.height) {
+                SystemPlaybackButton(isPlaying: usesCurrentTrack ? music.isPlaying : (sug == nil && music.demoPlaying),
+                                     size: MiniGlyph.playPause,
+                                     disabled: music.freezesTransportWithoutMembership,
+                                     height: MiniBar.height) {
+                    guard !music.freezesTransportWithoutMembership else { return }
                     if music.isRestoringPlayback {
                         music.pausePlayback()
-                    } else if music.hasCurrentTrack {
+                    } else if usesCurrentTrack {
                         Task { await music.togglePlayback() }
                     } else if let sug {
                         sug.play(0)
@@ -422,12 +484,14 @@ struct MiniPlayer: View {
                         music.selectDemo(music.demoTrack)
                     }
                 }
-                // t132u：下一首（forward.fill，与暂停键同字号 / 字重 / 颜色），热区 44pt，轻触觉
+                // 下一首的触感由共用按钮触发。
                 NextTrackButton(size: MiniGlyph.forward, height: MiniBar.height,
-                                disabled: music.isRestoringPlayback || (sug?.canPlayNext == false)
-                                    || (music.hasCurrentTrack && !music.hasNextTrack)) {   // t704u
+                                disabled: music.freezesTransportWithoutMembership
+                                    || music.isRestoringPlayback || (sug?.canPlayNext == false)
+                                    || (usesCurrentTrack && !music.hasNextTrack)) {   // t704u
+                    guard !music.freezesTransportWithoutMembership else { return }
                     onNext()
-                    if music.hasCurrentTrack { Task { await music.skip(next: true) } }
+                    if usesCurrentTrack { Task { await music.skip(next: true) } }
                     else if let sug { sug.play(1) }      // t184u：下一首 = 第 2 首
                     else { music.nextDemo() }
                 }
@@ -442,20 +506,10 @@ struct MiniPlayer: View {
 /// t631u: home / tab mini player capsule = Apple Music's (iPhone 16 Pro screenshot: 181px / 3.73 ≈ 48pt; was 40)
 enum MiniBar {
     static let height: CGFloat = 48
+    static let faceScale: CGFloat = 1.04
+    static let hubRatio: CGFloat = faceScale * 0.31
     static let disc: CGFloat = 32   // t696u: 27 → 32 (+18.5%), still centred in the 48pt cap
     static var discInset: CGFloat { (height - disc) / 2 }   // 8
-}
-
-/// 详情页底部波形控制条：112 根竖线，已播放部分为深色。
-/// `levels` 为 0…1 的振幅（本地音频 = RMS 实测；Apple Music = 歌曲 ID 种子伪波形）；
-/// 为 nil 时用原片风格的演示波形。
-/// 304: per-album playhead tint (the detail page sets it from the album's artwork colours); nil = theme ink
-private struct PlayheadTintKey: EnvironmentKey { static let defaultValue: Color? = nil }
-extension EnvironmentValues {
-    var playheadTint: Color? {
-        get { self[PlayheadTintKey.self] }
-        set { self[PlayheadTintKey.self] = newValue }
-    }
 }
 
 /// Global frame of the detail-page waveform capsule, so the page-wide album swipe can ignore drags that start inside it.
@@ -467,21 +521,44 @@ enum WaveformScrubFrameKey: PreferenceKey {
     }
 }
 
-/// Visual/tactile observer only: existing taps remain the action, GestureState resets on cancellation.
-struct CapsulePressFeedback: ViewModifier {
-    @GestureState private var down = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(down && !reduceMotion ? 0.97 : 1)
-            .animation(down ? .easeOut(duration: 0.09) : .spring(response: 0.30, dampingFraction: 0.65), value: down)
-            .simultaneousGesture(DragGesture(minimumDistance: 0).updating($down) { _, state, _ in state = true })
-            .onChange(of: down) { _, pressed in
-                if pressed { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-            }
+/// Use points for the fractional stroke. Drawing and feedback share the same fixed centres.
+private struct WaveformAxis {
+    static let barWidth: CGFloat = 1.2
+    static let pressedWidth: CGFloat = 2
+    static let pitch = barWidth + 4
+
+    let width: CGFloat
+    let count: Int
+    let firstCenter: CGFloat
+
+    init(width: CGFloat) {
+        self.width = max(1, width)
+        // Reserve room at both ends so pressing the first or last bar never clips it.
+        count = 1 + Int(max(0, self.width - Self.pressedWidth) / Self.pitch)
+        firstCenter = (self.width - CGFloat(count - 1) * Self.pitch) / 2
+    }
+
+    func center(at index: Int) -> CGFloat {
+        firstCenter + CGFloat(index) * Self.pitch
+    }
+
+    static func headWidth(growth: CGFloat) -> CGFloat {
+        barWidth + (pressedWidth - barWidth) * min(1, max(0, growth))
+    }
+
+    func fraction(at x: CGFloat) -> Double {
+        min(1, max(0, Double(x / width)))
+    }
+
+    func index(at fraction: Double) -> Int {
+        let index = ((CGFloat(fraction) * width - firstCenter) / Self.pitch).rounded()
+        return min(count - 1, max(0, Int(index)))
     }
 }
 
+/// 详情页底部波形控制条，竖线数量随可用宽度变化。
+/// `levels` 为 0…1 的振幅（本地音频 = RMS 实测；Apple Music = 歌曲 ID 种子伪波形）；
+/// 为 nil 时用原片风格的演示波形。
 struct WaveformBar: View {
     let progress: Double
     var levels: [Double]? = nil
@@ -496,30 +573,28 @@ struct WaveformBar: View {
     var playModeCycle: (() -> Void)? = nil
     var playMode = 0
     var playModeEnabled = true
-    /// 提交 seek（0…1）。轻点立即调用；长按拖动时实时调用并在松手时再提交一次。
+    /// 波形内按下立即预览，轻点或拖动松手时只提交一次 seek（0…1）。
     var seek: ((Double) -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.playheadTint) private var playheadTint   // 304
-    @State private var scrub: Double? = nil
+    @GestureState private var dragFraction: Double? = nil
+    @State private var committedFraction: Double?
+    @State private var seekRevision = 0
+    private var scrub: Double? { dragFraction ?? committedFraction }
     @GestureState private var capsulePressOrigin: CGPoint? = nil
     private var capsulePressed: Bool { capsulePressOrigin != nil }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// t180u：已播放竖条 / 播放头 / 时间气泡 = 主题色，未播放 = 主题色低透明度
     @Environment(\.detailTheme) private var theme
     /// 擦洗时手指所在的竖条序号：每跨进一根新竖条触发一次 selection「刻度」触觉
-    @State private var scrubBar: Int? = nil
-    /// t124u：直接抓住播放头拖动（不需要长按）
-    @State private var grabbed = false
+    private var scrubBar: Int? { dragFraction.map { axis.index(at: $0) } }
     /// t167u：按下播放头 / 擦洗中 → 播放头变粗（0 = 常态，1 = 选中）
-    @State private var headDown = false
     @State private var headGrow: CGFloat = 0
     /// t385u: the bar heights morph between two level sets (A ⇄ B) instead of swapping: phase 0 = A, 1 = B
     @State private var waveA: [Double]? = nil
     @State private var waveB: [Double]? = nil
     @State private var wavePhase: CGFloat = 0
     static let morphSpring = Animation.spring(response: 0.45, dampingFraction: 0.85)
-    private var headActive: Bool { headDown || scrubBar != nil }
-    @State private var width: CGFloat = 1
+    private var headActive: Bool { dragFraction != nil }
     /// 竖条区域在整条胶囊坐标系（"wave"）里的 frame：手指 x → 进度
     @State private var barsFrame: CGRect = CGRect(x: 0, y: 0, width: 1, height: 26)
     /// 歌曲总时长（秒），用于时间气泡
@@ -536,15 +611,14 @@ struct WaveformBar: View {
     /// Keep the final content mounted while the live label becomes nil, so its exit can fade.
     @State private var displayedNowPlayingLabel: String?
     @State private var displayedNowPlayingArtist: String?
-    @State private var globalMinX: CGFloat = 0
-    /// t318u: both bubbles sit on the screen's vertical centre line (not the bars' centre, which the play button offsets)
-    private var screenCenterX: CGFloat { UIScreen.main.bounds.width / 2 - globalMinX }
     private let count = Waveform.barCount
-
-    /// 线宽 1.6pt → 3x 屏 4.8px，按整像素取整为 5px（所有竖线同一像素宽）；间距固定 2pt = 6px。
-    static func pixelMetrics(scale: CGFloat) -> (bar: Int, gap: Int) {
-        (max(1, Int((1.6 * scale).rounded())), max(1, Int((2.0 * scale).rounded())))
+    private static let bubbleHeight: CGFloat = 24
+    /// The glass sits 12 pt above the waveform. Keep the transparent tap margin outside that measurement.
+    private static func bubbleOffset(hitSlop: CGFloat = 0) -> CGFloat {
+        -(bubbleHeight + 12 + hitSlop)
     }
+
+    private var axis: WaveformAxis { WaveformAxis(width: barsFrame.width) }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -560,7 +634,7 @@ struct WaveformBar: View {
                 .frame(height: 32)
                 .padding(.vertical, -3)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("wave")) } action: {
-                    barsFrame = $0; width = max(1, $0.width)
+                    barsFrame = $0
                 }
                 // （t167u：进度去隐式动画移到 bars 内部 transaction(value: shown)，播放头变粗动画不受影响）
 
@@ -584,30 +658,24 @@ struct WaveformBar: View {
         .padding(.horizontal, 14)
         .playButtonGlassCapsule(height: 42, pressed: capsulePressed)
         .contentShape(Capsule())
-        // t124u：播放头热区（44pt 宽、整条高），按下横向移动 > 4pt 立即开始擦洗，优先于页面滚动
+        // Keep the hit area fixed as the head moves. The 6pt reach stops before the transport buttons.
         .overlay(alignment: .topLeading) {
-            Color.clear
-                .contentShape(Rectangle())
-                .frame(width: 44, height: 42)
-                .position(x: max(barsFrame.minX + 16, barsFrame.minX + CGFloat(shown) * barsFrame.width), y: 21)
-                .highPriorityGesture(handleGesture)
-                // t167u：手指一按下（还没开始拖）播放头就变粗
-                .simultaneousGesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !headDown { headDown = true } }
-                    .onEnded { _ in headDown = false })
+            if seek != nil, duration.isFinite, duration > 0 {
+                Color.clear
+                    .frame(width: barsFrame.width + 12, height: 42)
+                    .contentShape(Rectangle())
+                    .gesture(scrubGesture)
+                    .position(x: barsFrame.midX, y: 21)
+            }
         }
         .coordinateSpace(.named("wave"))
-        // t318u: the capsule's global x → screen centre line in the overlay's (unscaled) coordinates
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { globalMinX = $0 }
         // Global capsule frame: AlbumDetailView's page-wide albumSwipe must not run when a drag starts here.
         .background {
             GeometryReader { g in
                 Color.clear.preference(key: WaveformScrubFrameKey.self, value: g.frame(in: .global))
             }
         }
-        // t117u：整条胶囊任意位置按住 0.25s 后左右拖 = 时间擦洗；没有点按跳转（播放键照常点）
-        .gesture(scrubGesture)
-        // Observe the whole capsule, including the playhead overlay, alongside its existing seek gestures.
+        // Observe the whole capsule, including the waveform and transport controls.
         .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
             .updating($capsulePressOrigin) { value, origin, _ in origin = value.startLocation })
         .onChange(of: capsulePressed) { _, down in
@@ -618,22 +686,17 @@ struct WaveformBar: View {
             }
         }
         .sensoryFeedback(.selection, trigger: scrubBar) { old, new in old != nil && new != nil }
-        // Existing press state drives the shared glass feedback; seek recognizers stay unchanged.
         // 时间气泡：跟随手指 / 播放头，SF Mono
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: .top) {
             if let s = scrub {
                 Text(duration > 0 ? "\(musicTime(s * duration)) / \(musicTime(duration))" : musicTime(s * duration))
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(theme.ink)
                     .padding(.horizontal, 9)
-                    .frame(height: 24)              // 气泡固定 24pt 高（文字 + 上下 5pt）
+                    .frame(height: Self.bubbleHeight)
                     .fixedSize()
                     .modifier(BubbleGlass())
-                    // Bubble stays 12pt above the untransformed layout capsule;
-                    // interactive glass owns its transient touch deformation.
-                    // t318u: was x = barsFrame.minX + s · barsFrame.width (followed the finger / play head)
-                    .position(x: screenCenterX,
-                              y: -(12 + 12))
+                    .offset(y: Self.bubbleOffset())
                     .transaction { $0.animation = nil }
                     .transition(.opacity)
                     .allowsHitTesting(false)
@@ -641,7 +704,7 @@ struct WaveformBar: View {
         }
         .animation(.easeOut(duration: 0.2), value: scrub == nil)
         // t306u / 404: same 24pt height, 12pt gap and BubbleGlass as the time bubble; width hugs the text
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: .top) {
             if let label = displayedNowPlayingLabel, scrub == nil {
                 NowPlayingGlassLabel(
                     title: label,
@@ -651,7 +714,7 @@ struct WaveformBar: View {
                     maxWidth: max(80, barsFrame.width),
                     action: onLabelTap
                 )
-                    .position(x: screenCenterX, y: -(12 + 12))
+                    .offset(y: Self.bubbleOffset(hitSlop: NowPlayingGlassLabel.hitSlop))
                     .opacity(labelVisible ? 1 : 0)
                     .transition(.opacity)
                     .allowsHitTesting(labelVisible && onLabelTap != nil)
@@ -670,8 +733,14 @@ struct WaveformBar: View {
             displayedNowPlayingArtist = artist
         }
         .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("--demo-scrub") { scrub = 0.42 }
+            if ProcessInfo.processInfo.arguments.contains("--demo-scrub") { committedFraction = 0.42 }
             if labelPulse > 0 { pulseLabel() }
+        }
+        .task(id: seekRevision) {
+            // Let the player clock catch up. A newer release cancels the previous hold.
+            guard seekRevision != 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            committedFraction = nil
         }
         .onChange(of: headActive) { _, on in
             // t167u：选中 = 弹性 0.25s（轻微回弹）；松手 = 平滑 0.3s 回到常态
@@ -691,10 +760,8 @@ struct WaveformBar: View {
         labelVisible = true
     }
 
-    // 所有几何都在像素网格上算：x、宽、间距都是整数像素，再除以 scale 回到 pt。
     /// t167u：播放头选中态参数
     enum Head {
-        static let activeWidth: CGFloat = 4.5     // 常态 = 竖条宽（3x 屏 5px ≈ 1.67pt）
         static let restHeight: CGFloat = 24
         static let activeHeight: CGFloat = 26.4   // ×1.1
         static let pressDuration = 0.25, pressBounce = 0.3, releaseDuration = 0.3
@@ -721,29 +788,24 @@ struct WaveformBar: View {
         let a = waveA ?? levels
         let b = waveB ?? levels
         return Canvas { context, size in
-            let scale = max(1, displayScale)
-            let (barPx, gapPx) = Self.pixelMetrics(scale: scale)
-            let widthPx = Int((size.width * scale).rounded(.down))
-            let n = max(1, (widthPx + gapPx) / (barPx + gapPx))
-            let usedPx = n * barPx + (n - 1) * gapPx
-            let x0Px = (widthPx - usedPx) / 2
-            let bar = CGFloat(barPx) / scale
-            // t120u：按整根竖条走（刻度感），不在竖条内部做亚像素进度
-            let playedBars = min(n, Int((Double(n) * shown).rounded(.down)))
-            // 播放头 = 最后一根已播放的竖条（吸附在竖条上，不在竖条之间滑动）
-            // 295: the playhead is always drawn (paused / progress 0 too) — at progress 0 it sits on the first bar
-            let headIndex = max(0, playedBars - 1)
+            let axis = WaveformAxis(width: size.width)
+            let scale = displayScale
+            let n = axis.count
+            let headWidth = WaveformAxis.headWidth(growth: g)
+            let headIndex = axis.index(at: shown)
+            let playedBars = shown == 0 ? 0 : headIndex + 1
+            let theme = self.theme
             for i in 0..<n {
                 let head = i == headIndex
                 // t167u：播放头宽 / 高按 g 插值，以竖条中心为轴向两侧变粗（不位移、不影响其它竖条）
                 let headH = Head.restHeight + (Head.activeHeight - Head.restHeight) * g
                 // t385u: same bar, height interpolated between the old and new level set (spring-driven phase)
-                let hA = barHeight(i, of: n, levels: a), hB = barHeight(i, of: n, levels: b)
+                let hA = barHeight(i, of: n, levels: a)
+                let hB = morph == 0 ? hA : barHeight(i, of: n, levels: b)
                 let h = head ? headH : ((hA + (hB - hA) * morph) * scale).rounded() / scale
-                let x = CGFloat(x0Px + i * (barPx + gapPx)) / scale
-                let w = head ? bar + (Head.activeWidth - bar) * g : bar
+                let w = head ? headWidth : WaveformAxis.barWidth
                 let y = head ? (size.height - h) / 2 : (((size.height - h) / 2) * scale).rounded() / scale
-                let rect = CGRect(x: x + (bar - w) / 2, y: y, width: w, height: h)
+                let rect = CGRect(x: axis.center(at: i) - w / 2, y: y, width: w, height: h)
                 // t183u：两端始终是正圆（圆形 Capsule；默认 continuous 圆角在 r = w/2 时两端会发平）
                 // t384u: every bar incl. the thickened head = capsule, corner radius exactly w / 2 (circular ends)
                 let path = Path(roundedRect: rect, cornerRadius: min(rect.width, rect.height) / 2, style: .circular)
@@ -756,88 +818,16 @@ struct WaveformBar: View {
         }
     }
 
-    /// 与 Canvas 相同的像素网格算法得到竖条根数，进度 → 竖条序号
-    private func bar(for f: Double) -> Int {
-        let scale = max(1, displayScale)
-        let (barPx, gapPx) = Self.pixelMetrics(scale: scale)
-        let n = max(1, (Int((width * scale).rounded(.down)) + gapPx) / (barPx + gapPx))
-        return min(n - 1, Int(f * Double(n)))
-    }
-
-    /// 竖条总数（与 Canvas 同一像素网格算法）
-    private var barTotal: Int {
-        let scale = max(1, displayScale)
-        let (barPx, gapPx) = Self.pixelMetrics(scale: scale)
-        return max(1, (Int((width * scale).rounded(.down)) + gapPx) / (barPx + gapPx))
-    }
-    /// 擦洗位置吸附到整根竖条：k 根已播放 → 进度 k / n
-    private func snapped(_ f: Double) -> (steps: Int, fraction: Double) {
-        let n = barTotal
-        let k = min(n, max(0, Int((f * Double(n)).rounded())))
-        return (k, Double(k) / Double(n))
-    }
-
-    private func fraction(_ x: CGFloat) -> Double {
-        Double(min(1, max(0, (x - barsFrame.minX) / max(1, barsFrame.width))))
-    }
-
-    /// 长按 0.25s 后水平拖动 = 实时擦洗；开始时轻触觉，松手提交
-    /// 抓住播放头直接拖：吸附整根竖条、每格一次刻度触觉，松手 seek
-    private var handleGesture: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .named("wave"))
-            .onChanged { drag in
-                if scrub == nil {
-                    // Capsule press already emitted one light impact; keep seek tick feedback only.
-                    grabbed = true
-                    let snap = snapped(shown)
-                    scrub = snap.fraction
-                    scrubBar = snap.steps
-                }
-                let snap = snapped(fraction(drag.location.x))
-                if snap.steps != scrubBar {
-                    scrub = snap.fraction
-                    scrubBar = snap.steps
-                }
+    private var scrubGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
+            .updating($dragFraction) { drag, fraction, _ in
+                fraction = axis.fraction(at: drag.location.x - barsFrame.minX)
             }
             .onEnded { drag in
-                seek?(snapped(fraction(drag.location.x)).fraction)
-                scrubBar = nil
-                grabbed = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrub = nil }
-            }
-    }
-
-    private var scrubGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.25)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("wave")))
-            .onChanged { value in
-                switch value {
-                case .first(true):
-                    break
-                case .second(true, let drag):
-                    if scrub == nil {
-                        // The capsule's touch-down owns the single press impact.
-                        let snap = snapped(shown)
-                        scrub = snap.fraction
-                        scrubBar = snap.steps
-                    }
-                    if let drag {
-                        // 一根竖条一格：只有跨进新的一格才更新进度，并触发一次刻度触觉
-                        let snap = snapped(fraction(drag.location.x))
-                        if snap.steps != scrubBar {
-                            scrub = snap.fraction
-                            scrubBar = snap.steps
-                        }
-                    }
-                default: break
-                }
-            }
-            .onEnded { value in
-                if case .second(true, let drag) = value, let drag { seek?(snapped(fraction(drag.location.x)).fraction) }
-                else if let s = scrub { seek?(s) }
-                // 等播放器状态追上后再释放本地进度，避免回跳一帧
-                scrubBar = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrub = nil }
+                let target = axis.fraction(at: drag.location.x - barsFrame.minX)
+                committedFraction = target
+                seekRevision &+= 1
+                seek?(target)
             }
     }
 
@@ -856,27 +846,6 @@ struct WaveformBar: View {
 
 
 // MARK: - 迷你播放条：旋转唱片
-
-/// 播放中按角速度累计旋转；暂停冻结当前角度，恢复时从该角度继续（不回 0）。
-struct SpinWhilePlaying: ViewModifier {
-    let playing: Bool
-    var degreesPerSecond: Double = 72      // 5s 一圈
-    @State private var base: Double = 0
-    @State private var start: Date? = nil
-
-    func body(content: Content) -> some View {
-        // 343 perf: capped at 60 Hz (was the display's 120 Hz for as long as music plays; 72°/s = 1.2° per frame)
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !playing)) { context in
-            let running = start.map { context.date.timeIntervalSince($0) * degreesPerSecond } ?? 0
-            content.rotationEffect(.degrees(base + running))
-        }
-        .onAppear { if playing { start = Date() } }
-        .onChange(of: playing) { _, now in
-            if now { start = Date() }
-            else if let s = start { base += Date().timeIntervalSince(s) * degreesPerSecond; start = nil }
-        }
-    }
-}
 
 /// 只在播放/暂停及交接时发布状态；TimelineView 的逐帧角度不广播到整个首页。
 @MainActor
@@ -917,6 +886,7 @@ final class MiniDiscPhase: ObservableObject {
 struct MiniDiscRotation: ViewModifier {
     @ObservedObject var phase: MiniDiscPhase
     let playing: Bool
+    let offscreen: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Restore t122u spin (t266u had left the disc static). Reuses MiniDiscPhase so pause keeps the
@@ -925,7 +895,7 @@ struct MiniDiscRotation: ViewModifier {
     /// Reduce Motion matches the detail disc: no spin, angle 0.
     func body(content: Content) -> some View {
         let spin = playing && !reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !spin || phase.start == nil)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: offscreen || !spin || phase.start == nil)) { context in
             let angle = reduceMotion ? 0 : phase.angle(at: context.date)
             content.rotationEffect(.degrees(angle))
                 .onChange(of: angle, initial: true) { _, value in phase.presentedAngle = value }
@@ -1075,55 +1045,6 @@ private struct WordFloat: AnimatableModifier {
 }
 
 
-/// t126u：迷你唱片中心标签。尺寸按大唱片比例缩放；换封面时新旧交叉淡入（不闪白），随盘一起转。
-struct MiniDiscLabel: View {
-    @Environment(\.displayScale) private var displayScale
-    var coverName: String
-    var artwork: Artwork?
-    var official: OfficialCoverQuery? = nil
-    var key: String
-    var discSize: CGFloat
-    var snapshot: MiniArtworkSnapshot? = nil
-    var onResolved: (MiniArtworkSnapshot) -> Void = { _ in }
-
-    private var labelSize: CGFloat { discSize * DS.discLabel / DS.disc }   // 32 → 9.85pt
-
-    var body: some View {
-        ZStack {
-            Group {
-                if let snapshot {
-                    snapshot.content.frame(width: labelSize, height: labelSize)
-                } else if artwork != nil || official != nil {
-                    // t226u：原来是播放队列条目的 Artwork（ArtworkImage 75px，不走缓存、也不是官方封面）；
-                    // 现在用与格子同一个 ArtworkFill（同 render 尺寸 → 同一缓存键），官方封面优先
-                    ArtworkFill(artwork: artwork, official: official, animatesOfficial: false, onResolved: { image in
-                        var resolved = MiniArtworkSnapshot(coverName: coverName, artwork: artwork,
-                                                           official: official, scale: displayScale)
-                        resolved.image = image
-                        onResolved(resolved)
-                    })
-                        .frame(width: labelSize, height: labelSize)
-                } else {
-                    Image(coverName).resizable().scaledToFill()
-                        .frame(width: labelSize, height: labelSize)
-                        .onAppear { reportAsset() }
-                        .onChange(of: coverName) { _, _ in reportAsset() }
-                }
-            }
-            .clipShape(Circle())
-            .id(snapshot?.cacheKey ?? key)
-            .transition(.opacity)
-        }
-        .frame(width: labelSize, height: labelSize)
-        .animation(snapshot == nil ? .easeInOut(duration: 0.25) : nil, value: key)
-    }
-
-    private func reportAsset() {
-        onResolved(MiniArtworkSnapshot(coverName: coverName, artwork: nil, official: nil, scale: displayScale))
-    }
-}
-
-
 /// t127u：时间气泡背景 = 系统 Liquid Glass（iOS 26+），旧系统退回 material
 struct BubbleGlass: ViewModifier {
     func body(content: Content) -> some View {
@@ -1148,16 +1069,6 @@ struct WaveMorphLayer<Content: View>: View, Animatable {
         set { grow = newValue.first; phase = newValue.second }
     }
     var body: some View { content(grow, phase) }
-}
-
-struct HeadGrowLayer<Content: View>: View, Animatable {
-    var grow: CGFloat
-    let content: (CGFloat) -> Content
-    var animatableData: CGFloat {
-        get { grow }
-        set { grow = newValue }
-    }
-    var body: some View { content(grow) }
 }
 
 /// t184u：首页 mini player 的默认条目（还没播放任何歌时）

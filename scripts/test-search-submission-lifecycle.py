@@ -111,8 +111,8 @@ swift += key + r"""
           "A superseded same-term request must not clear the newer Loading state or publish old albums")
     Server.release("song:new-night")
     await new.value
-    check(repeatRace.shownAlbums.map(\.id) == ["album-new"] && SideATelemetry.events.count == 1,
-          "Only the latest same-term request may publish and report completion")
+    check(repeatRace.shownAlbums.map(\.id) == ["album-new"] && repeatRace.music.verified == [["album-new"]],
+          "Only the latest same-term request may publish results and verify albums")
 
     Server.reset()
     let sourceRace = Search()
@@ -140,4 +140,6 @@ with tempfile.TemporaryDirectory(prefix="vinyl-search-lifecycle-") as temp:
     subprocess.run(["xcrun", "swiftc", str(folder / "main.swift"), "-o", str(folder / "check")], check=True)
     subprocess.run([str(folder / "check")], check=True, timeout=15)
 assert view.count(".task(id: searchTaskKey) { await runSearch() }") == 2
-assert ".onSubmit { zm.submitSearch(zm.searchQuery) }" in view
+assert ".onSubmit { submitSearch() }" in view
+header = extract(view, "private final class NativeSearchHeaderController:")
+assert "searchBar.delegate = self" in header and "zm.submitSearch(term)" in native_submit

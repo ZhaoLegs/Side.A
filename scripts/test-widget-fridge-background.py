@@ -8,7 +8,7 @@ case = (root / "Vinyl/WidgetShared/WidgetJewelCase.swift").read_text()
 start = view.index("struct VintageFridgeBackground: View")
 background = view[start:]
 assert "VintageFridgeBackground()" not in view[:start]
-assert "Color(uiColor: .systemBackground)" in view[:start]
+assert "Color.black" in view[:start] and "Color(uiColor: .systemBackground)" not in view[:start]
 assert ".containerBackground(for: .widget)" in view[:start]
 assert "Canvas { context, size in" in background
 assert "seamY = h * 0.34" in background

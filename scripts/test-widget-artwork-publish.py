@@ -89,6 +89,15 @@ final class WidgetTestDefaults {
     var isConnecting = false
 }
 @MainActor final class LibraryZoomModel {}
+@MainActor enum FrameRamp {
+    enum Channel { case lid }
+    static var running = false
+    static var checks = 0
+    static func isRunning(_ channel: Channel) -> Bool {
+        checks += 1
+        return running
+    }
+}
 @MainActor final class WidgetCenter {
     static let shared = WidgetCenter()
     var reloads = 0
@@ -146,6 +155,14 @@ final class WidgetTestDefaults {
               let data = try? Data(contentsOf: url) else { return nil }
         return String(data: data, encoding: .utf8)
     }
+    func waitForLidCheck() async {
+        let initial = FrameRamp.checks
+        for _ in 0..<100 {
+            if FrameRamp.checks > initial { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        check(false, "widget work must check the lid before touching the snapshot or exporting artwork")
+    }
     let temporary = FileManager.default.temporaryDirectory
         .appendingPathComponent("widget-publish-\(UUID().uuidString)")
     try! FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
@@ -195,6 +212,29 @@ final class WidgetTestDefaults {
     check(dimensions(memoryAlbum) == nil && dimensions(diskAlbum) == nil && dimensions(networkAlbum) == nil,
           "unreferenced artwork must be pruned")
 
+    // A track change during the lid animation must supersede the old request.
+    FrameRamp.running = true
+    let idleReloads = WidgetCenter.shared.reloads
+    music.collections = [diskAlbum]
+    ArtistPileWidgetBridge.schedulePublish(from: music)
+    await waitForLidCheck()
+    check(ArtistPileStore.load()?.albums.isEmpty == true && WidgetCenter.shared.reloads == idleReloads,
+          "the widget must leave the prior snapshot alone while the lid moves")
+    let pending = ArtistPileWidgetBridge.publishTask
+    music.collections = [memoryAlbum]
+    ArtistPileWidgetBridge.schedulePublish(from: music)
+    await pending?.value
+    check(pending?.isCancelled == true, "a superseded publish must stop waiting for the lid")
+    await waitForLidCheck()
+    check(ArtistPileStore.load()?.albums.isEmpty == true, "the replacement must also wait for the lid")
+    FrameRamp.running = false
+    await ArtistPileWidgetBridge.publishTask?.value
+    await ArtistPileWidgetBridge.artworkTask?.value
+    check(ArtistPileStore.load()?.albums.map(\.id) == ["memory"] && dimensions(memoryAlbum) == "360,360",
+          "the newest scheduled publish must run after the lid stops")
+    check(WidgetCenter.shared.reloads == idleReloads + 1 && dimensions(diskAlbum) == nil,
+          "only the newest scheduled snapshot may reload the widget")
+
     let old = album("cancelled")
     cache.delayed.insert(old.artwork!.source)
     music.collections = [old]
@@ -216,8 +256,11 @@ final class WidgetTestDefaults {
     changedCover.artwork = Artwork(source: URL(string: "https://music.example/memory-v2")!)
     cache.memory[changedCover.artwork!.source] = UIImage(180, 240)
     music.collections = [changedCover]
-    ArtistPileWidgetBridge.publish(from: music)
-    await flush()
+    let scheduledAt = ContinuousClock.now
+    ArtistPileWidgetBridge.schedulePublish(from: music)
+    await ArtistPileWidgetBridge.publishTask?.value
+    check(ContinuousClock.now - scheduledAt >= .milliseconds(250), "idle publication must preserve the debounce")
+    await ArtistPileWidgetBridge.artworkTask?.value
     check(dimensions(memoryAlbum) == nil && dimensions(changedCover) == "180,240",
           "a changed artwork URL must replace the cover for the same album")
 
@@ -228,10 +271,18 @@ final class WidgetTestDefaults {
     await flush()
     check(cache.waiting[revoking.artwork!.source] != nil, "revocation must exercise a pending artwork task")
     WidgetTestDefaults.shared.values[ArtistPileWidgetBridge.pendingKey] = changedCover.id
+    FrameRamp.running = true
     ArtistPileWidgetBridge.schedulePublish(from: music)
+    await waitForLidCheck()
+    let deferred = ArtistPileWidgetBridge.publishTask
+    cache.waiting.removeValue(forKey: revoking.artwork!.source)?.resume(returning: UIImage(1200, 1200))
+    await flush()
+    check(dimensions(revoking) == nil, "artwork arriving mid-animation must wait before JPEG export")
     MusicAuthorization.currentStatus = .denied
     ArtistPileWidgetBridge.clearOnAuthorizationLoss()
-    cache.waiting.removeValue(forKey: revoking.artwork!.source)?.resume(returning: UIImage(1200, 1200))
+    check(ArtistPileStore.load() == nil, "revocation must clear the snapshot even while the lid is moving")
+    FrameRamp.running = false
+    await deferred?.value
     await flush()
     check(ArtistPileStore.load() == nil, "revocation must delete the personal snapshot")
     check(dimensions(changedCover) == nil && dimensions(revoking) == nil,
@@ -264,7 +315,7 @@ final class WidgetTestDefaults {
         failures.forEach { FileHandle.standardError.write(Data("FAIL: \($0)\n".utf8)) }
         exit(1)
     }
-    print("PASS: cold cover hydration, 360px export, reuse, pruning, source changes, cancellation and revocation")
+    print("PASS: widget artwork hydration, 360px export, reuse, pruning, lid deferral, cancellation and revocation")
 }
 @main struct TestMain {
     static func main() async { await run() }
@@ -277,4 +328,4 @@ with tempfile.TemporaryDirectory(prefix="vinyl-widget-artwork-") as tmp:
     source.write_text(swift)
     subprocess.run(["swiftc", "-parse-as-library", "-swift-version", "5", str(source),
                     "-o", str(directory / "test")], check=True)
-    subprocess.run([str(directory / "test")], check=True)
+    subprocess.run([str(directory / "test")], check=True, timeout=20)

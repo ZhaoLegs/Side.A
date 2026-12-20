@@ -10,6 +10,15 @@ enum WaveformSource { case audioFile, seeded }
 enum Waveform {
     static let barCount = 112
 
+    // Only playback progress changes on a clock tick. Retain one immutable envelope.
+    @MainActor private static var lastPlayback: (seed: String, levels: [Double])?
+    @MainActor static func playbackLevels(_ seed: String) -> [Double] {
+        if let lastPlayback, lastPlayback.seed.utf8.elementsEqual(seed.utf8) { return lastPlayback.levels }
+        let levels = seeded(seed)
+        lastPlayback = (seed, levels)
+        return levels
+    }
+
     /// 以字符串（歌曲 ID）为种子的确定性伪波形，值域 0.15…1。
     static func seeded(_ seed: String, count: Int = barCount) -> [Double] {
         var hash: UInt64 = 0xcbf29ce484222325          // FNV-1a

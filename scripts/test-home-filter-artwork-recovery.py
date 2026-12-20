@@ -16,6 +16,7 @@ spec.loader.exec_module(blocks)
 warm = blocks.block(artwork, "func warmHomeAppleArtwork(")
 initial_warm = blocks.block(artwork, "func warmInitialHomeAppleArtwork(")
 retry = blocks.block(artwork, "func homeCrateImage(") if "func homeCrateImage(" in artwork else ""
+visible = blocks.block(crate, "private var visibleArtwork: UIImage?").replace("private ", "")
 if "private func loadMissingArtwork()" in crate:
     load = blocks.block(crate, "private func loadMissingArtwork()").replace("private ", "")
 else:
@@ -87,6 +88,7 @@ final class ArtworkCache: Sendable {
     static let shared = ArtworkCache()
     static let homeCrateCoverPixelSize = 448
     let requests = Requests()
+    func cached(for url: URL, pixelSize: Int?) -> Int? { nil }
     func image(for url: URL, pixelSize: Int) async -> Int? { await requests.load(url) }
     func rememberPreview(_ url: URL, pixelSize: Int, source: String) {}
 """ + retry + "\n" + warm + "\n" + initial_warm + r"""
@@ -102,14 +104,19 @@ final class ArtworkCache: Sendable {
         hydrations += 1; image = diskImage
     }
 }
-enum HomeCrateCoverSource { case official, apple(URL), local, placeholder }
+enum ShownCover {
+    static func image(artwork: Artwork?, official: OfficialCoverQuery?, pixels: [Int]) -> UIImage? {
+        artwork?.id == 900 && official?.id == "official" && pixels == [448] ? 77 : nil
+    }
+}
+enum HomeCrateCoverSource: Equatable { case official, apple(URL), local, placeholder }
 @MainActor final class Face {
     let collection = MusicCollection(id: "official", artwork: Artwork(id: 900))
     var source = HomeCrateCoverSource.official
     var displayedArtwork: Int?
-""" + load + r"""
+""" + visible + "\n" + load + r"""
 }
-struct HomeCrateSnapshot { let key: Int; let items: [MusicCollection] }
+""" + blocks.block(library, "private struct HomeCrateSnapshot").replace("private ", "").replace("HomeCratePreparationKey", "Int") + r"""
 struct RefreshGate { mutating func postpone(at time: Double) {} }
 struct FollowRefresh { var pending = false; var showsSpinner = false }
 """ + task_key + r"""
@@ -125,6 +132,7 @@ struct Selection {
 enum Authorization { case notDetermined, authorized, denied }
 enum DemoMode { static let enabled = false }
 enum DemoLibrary {
+    static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") }
     static func isDemo(_ collection: MusicCollection) -> Bool { collection.id.hasPrefix("demo-") }
 }
 struct Music {
@@ -215,10 +223,22 @@ struct Music {
     check(await stalled.requests.total == 1,
           "the initial wait must end even when the active shared request is still blocked")
     await stalled.requests.release()
+    let cached = Face()
+    cached.displayedArtwork = 83
+    let before = OfficialCoverStore.shared.hydrations
+    await cached.loadMissingArtwork()
+    check(cached.visibleArtwork == 83 && OfficialCoverStore.shared.hydrations == before,
+          "a warm shelf must keep the full cover without another load")
     let face = Face()
+    check(face.visibleArtwork == 77 && face.displayedArtwork == nil,
+          "on a cache miss show the same wall image while the original is restored")
     OfficialCoverStore.shared.diskImage = 81
     await face.loadMissingArtwork()
-    check(face.displayedArtwork == 81, "a selected official cover evicted from RAM must hydrate from disk")
+    check(face.displayedArtwork == 81 && face.visibleArtwork == 81,
+          "a selected official cover evicted from RAM must hydrate from disk and replace the preview")
+    let local = Face()
+    local.source = .local
+    check(local.visibleArtwork == nil, "local artwork must retain its native renderer")
     OfficialCoverStore.shared.image = nil
     OfficialCoverStore.shared.diskImage = nil
     let fallback = Face()
@@ -237,7 +257,7 @@ struct Music {
     check(home.homeCrateArtworkTaskID == activeKey,
           "foregrounding must rearm the same preparation without another filter choice")
     check(!home.homeStartupReady, "an empty shelf must wait for initial metadata")
-    check(home.homeCrateInitialLoading, "an empty shelf with pending metadata must show in-home loading")
+    check(home.homeCrateInitialLoading, "an empty shelf with pending metadata must keep launch pending")
     home.music.isLoading = false
     home.music.homeLoadedOnce = true
     check(home.homeStartupReady && !home.homeCrateInitialLoading,
@@ -245,8 +265,10 @@ struct Music {
     check(!home.homeCrateShowsLoading, "a resolved empty shelf must remain clear of all loading indicators")
     home.music.isRefreshingFollowedHome = true
     home.music.followedArtists = ["Artist"]
-    check(home.homeCrateShowsLoading, "loading followed albums with an empty shelf must keep the spinner")
+    check(home.homeCrateShowsLoading && !home.homeStartupReady,
+          "loading followed albums with an empty shelf must keep the launch screen")
     home.music.isRefreshingFollowedHome = false
+    check(home.homeStartupReady, "empty or failed discovery must release the launch screen")
     home.homeCrateLoading = true
     home.homeCrateFadingOut = true
     check(!home.homeCrateShowsLoading, "sorting must wait for old CDs to fade before showing the spinner")
@@ -256,8 +278,9 @@ struct Music {
     home.items = items
     home.music.isLoading = true
     check(!home.homeStartupReady && home.homeCrateInitialLoading,
-          "an unresolved shelf must show loading and defer Widget navigation")
+          "an unresolved shelf must keep launch pending and defer Widget navigation")
     home.homeCrateSnapshotReady = true
+    check(!home.homeStartupReady, "preparing images alone cannot dismiss launch before layout")
     home.homeCrateContentReady = true
     check(home.homeStartupReady, "a ready cached shelf must not wait for metadata refresh")
     check(!home.homeCrateInitialLoading, "an already published shelf must stay visible during metadata refresh")

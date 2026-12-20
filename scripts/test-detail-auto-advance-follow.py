@@ -52,7 +52,17 @@ final class AppleMusicStore {
     var autoAdvanceTo: MusicCollection?
 """ + identity + r"""
 }
+final class CaseHaptics {
+    enum Motion { case closing }
+    var closes = 0
+    func play(_ motion: Motion, duration: Double) {
+        precondition(duration == Lyrics.merge)
+        closes += 1
+    }
+}
 final class Zoom {
+    let caseHaptics = CaseHaptics()
+    var crateDetail = true
     var autoFollowDone = 0
     var autoFollowSourceToken = 0
     var autoFollowSource: MusicCollection?
@@ -74,6 +84,7 @@ final class Detail {
     var flipBusy = false
     var albumSwipeInFlight = false
     var scenePhase = Phase.active
+    var reduceMotion = false
     var flip = 0.0
     var pull = 1.0
     var jumps: [MusicCollection] = []
@@ -115,11 +126,23 @@ check(ordinary.nowPlayingCollection == b, "Now-playing follows immediately")
 check(ordinary.zm.autoFollowDone == 0, "Scheduling an animation cannot consume the boundary")
 ordinary.followAutoAdvance("landed")
 check(ordinary.scheduler.callbacks.count == 1, "Duplicate observers cannot queue duplicate animations")
+check(ordinary.zm.caseHaptics.closes == 1, "One continuous haptic for the auto-advance closure")
 ordinary.scheduler.run()
 check(ordinary.zm.autoFollowTick == 1 && ordinary.albumSwipeInFlight, "Dispatch the existing page animation once")
 check(ordinary.zm.autoFollowDone == 0, "Wait for the actual page content")
 ordinary.settle(on: b)
 check(ordinary.zm.autoFollowDone == 1 && ordinary.selectedCollection == b, "Complete only once the target is displayed")
+
+for state in 0..<4 {
+    let silent = Detail()
+    silent.selectedCollection = a
+    if state == 0 { silent.reduceMotion = true }
+    if state == 1 { silent.zm.crateDetail = false }
+    if state == 2 { silent.pull = 0 }
+    if state == 3 { silent.flip = 180 }
+    silent.advance(from: a, to: b)
+    check(silent.zm.caseHaptics.closes == 0, "No haptic without a visible moving lid")
+}
 
 let aliased = Detail()
 aliased.selectedCollection = alias

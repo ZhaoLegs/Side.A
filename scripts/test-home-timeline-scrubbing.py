@@ -25,7 +25,6 @@ assert "timelineScrubbing" in crate, "programmatic browsing must suppress interm
 swift = r"""
 import Foundation
 """ + nodes + "\n" + state + "\n" + dot_window + "\n" + request + r"""
-struct MusicCollection { let id: String }
 final class Engine {
     var targets = [Int]()
     func focus(on index: Int) { targets.append(index) }
@@ -35,7 +34,7 @@ final class Shelf {
     var isActive = true
     var didLayout = true
     var dragging = false
-    var items = [MusicCollection(id: "a1"), MusicCollection(id: "b"), MusicCollection(id: "c1")]
+    var itemIDs = ["a1", "b", "c1"]
     var browseRequest: CrateBrowseRequest?
     var appliedBrowseToken: UUID?
     var browseTargetID: String?
@@ -213,6 +212,10 @@ check(shelf.engine.targets == [2], "a hidden shelf must not move")
 shelf.isActive = true
 shelf.followBrowseRequest()
 check(shelf.engine.targets == [2, 0], "a fresh selection must remain usable after cancellation")
+shelf.itemIDs = ["b", "c1", "a1"]
+shelf.browseRequest = CrateBrowseRequest(collectionID: "a1")
+shelf.followBrowseRequest()
+check(shelf.engine.targets == [2, 0, 2], "browsing must follow the reordered album IDs")
 print("PASS: continuous four-dot movement and edge scaling, semantic targeting, magnetic hold and cancellation")
 """
 with tempfile.TemporaryDirectory(prefix="side-a-home-timeline-scrub-") as temp:

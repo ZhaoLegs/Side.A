@@ -10,8 +10,8 @@ def block(marker, until):
     return source[start:source.index(until, start)]
 
 
-commit_swipe = block("private func commitSwipe", "\n    /// pre-t368u")
-legacy_swipe = block("private func legacyCommitSwipe", "\n    /// t347u")
+commit_swipe = block("private func commitSwipe", "\n    /// Use the same out/swap/in")
+slide = block("private func slideAlbum", "\n    /// t347u")
 commit_jump = block("private func commitJump", "\n    /// 300:")
 
 checks = {
@@ -29,12 +29,13 @@ checks = {
     and "pagerArrivalScale = 1" in commit_swipe,
     "seamless_swipe_does_not_shrink_outgoing_cd": "pagerArrivalScale"
     not in commit_swipe[:commit_swipe.index("onPage(dir)")],
-    "legacy_swipe_grows_main_page_after_stop": "pagerArrivalScale = Self.pagerArrivalStartScale" in legacy_swipe
-    and "withAnimation(Self.pagerArrivalCurve" in legacy_swipe
-    and "pagerArrivalScale = 1" in legacy_swipe,
-    "programmatic_jump_grows_main_page_after_stop": "pagerArrivalScale = Self.pagerArrivalStartScale" in commit_jump
-    and "withAnimation(Self.pagerArrivalCurve" in commit_jump
-    and "pagerArrivalScale = 1" in commit_jump,
+    "legacy_swipe_uses_shared_slide": "slideAlbum(dir: dir)" in commit_swipe and "onPage(dir)" in slide,
+    "programmatic_jump_uses_shared_slide": "slideAlbum(dir: dir, target: c)" in commit_jump
+    and "if let target { onJump(target) }" in slide,
+    "shared_slide_grows_main_page_after_stop": slide.index("pagerArrivalScale = Self.pagerArrivalStartScale")
+    < slide.index("swipeX = 0") < slide.index("withAnimation(Self.pagerArrivalCurve") < slide.index("pagerArrivalScale = 1"),
+    "only_jump_recovers_late_rows": slide.index("onSwipeSettled()") < slide.index("guard target != nil")
+    < slide.index('ensureRowsVisible("jump settle")'),
 }
 
 failed = [name for name, passed in checks.items() if not passed]

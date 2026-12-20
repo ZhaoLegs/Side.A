@@ -19,7 +19,9 @@ assert "HomeTimelineTouchSurface(" in scrubber
 layout = blocks.block(source, "enum HomeTimelineLayout")
 assert ".frame(height: HomeTimelineLayout.touchHeight)" in timeline, \
     "the native bar must own the entire press surface instead of clipping the raised letter"
-assert ".padding(.bottom, zm.tab == .library ? -2 * HomeTimelineLayout.contentOffset : 0)" in source, \
+reserves = blocks.block(source, "private var reservesHomeTimeline:")
+assert "zm.tab == .library && homeLayout == .shelf" in reserves and "caseRowReady" in reserves
+assert ".padding(.bottom, reservesHomeTimeline ? -2 * HomeTimelineLayout.contentOffset : 0)" in source, \
     "enlarging the native bar must retain the CD viewport"
 assert "height: HomeTimelineLayout.touchHeight)" in scrubber
 assert "HomeTimelineLayout.contentOffset" in scrubber

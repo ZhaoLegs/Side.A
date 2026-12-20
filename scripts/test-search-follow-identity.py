@@ -35,12 +35,13 @@ struct MusicCatalogSearchRequest {
         return Response(artists: Server.artists)
     }
 }
-@MainActor enum SideATelemetry {
-    enum Signal { case artistFollowChanged }
-    static var changes: [[String: String]] = []
-    static func signal(_ s: Signal, parameters: [String: String]) { changes.append(parameters) }
+func L(_ string: String) -> String { string }
+final class Feedback {
+    var messages = [String]()
+    func show(_ text: String) { messages.append(text) }
 }
 @MainActor final class Store {
+    let actionFeedback = Feedback()
     struct FollowedArtist { let id: String; let name: String }
     var followedArtists: [FollowedArtist] = []
     var accessGeneration = 0
@@ -62,12 +63,14 @@ struct MusicCatalogSearchRequest {
     await wrong.toggleFollow(artistName: "Artist")
     assert(wrong.followedArtists.isEmpty && wrong.saved == 0 && wrong.refreshes == 0,
            "A non-matching first candidate must never be saved as the selected artist")
+    assert(wrong.actionFeedback.messages.isEmpty)
     assert(!wrong.isAddingHomeFollows && wrong.homeFollowAdditionTokens.isEmpty,
            "Unresolved artist identity must release the pending follow transaction")
     let exact = Store()
     Server.artists += [Artist(id: MusicItemID(rawValue: "correct"), name: "ARTIST")]
     await exact.toggleFollow(artistName: "Artist")
     assert(exact.followedArtists.map(\.id) == ["correct"], "An exact match must win over the first partial candidate")
+    assert(exact.actionFeedback.messages == ["关注成功"])
     let scripts = Store()
     Server.artists = [Artist(id: MusicItemID(rawValue: "jam"), name: "蕭敬騰")]
     await scripts.toggleFollow(artistName: "萧敬腾")
@@ -86,6 +89,9 @@ struct MusicCatalogSearchRequest {
     assert({predicate} && existing.followedArtists.count == 1 && existing.saved == 0,
            "A repeated Follow action must remain followed without writing or accidentally unfollowing")
 """ + r"""
+    assert(existing.actionFeedback.messages.isEmpty)
+    await existing.toggleFollow(artistName: "周杰伦", catalogArtistID: "jay")
+    assert(existing.actionFeedback.messages == ["已取消关注"])
     print("PASS: reject wrong candidate, choose exact match, normalize script variants and follow verified catalog ID")
 }
 Task { await run(); exit(0) }

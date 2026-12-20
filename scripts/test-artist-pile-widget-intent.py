@@ -21,7 +21,13 @@ detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
 
 assert "struct SearchArtistPile" not in lib
 assert "willEnterForegroundNotification" in app and "displayPosition" in detail
-build_versions = re.findall(r"CURRENT_PROJECT_VERSION = (\d+);", pbx)
+# Match the host and its extension only. SideASpotify is a separate product.
+configs = re.findall(r"isa = XCBuildConfiguration;.*?\n\t\t};", pbx, re.S)
+build_versions = [
+    re.search(r"CURRENT_PROJECT_VERSION = (\d+);", config)[1]
+    for config in configs
+    if re.search(r"PRODUCT_BUNDLE_IDENTIFIER = com\.zhaolegs\.Vinyl(?:\.ArtistPileWidget)?;", config)
+]
 assert len(build_versions) == 4
 assert len(set(build_versions)) == 1, "App and widget build versions must match"
 assert "productType = \"com.apple.product-type.app-extension\"" in pbx
@@ -39,7 +45,8 @@ assert "private var labels" not in view and "private var controls" not in view
 assert "countText" not in view
 assert ".ultraThinMaterial" not in view
 assert "VintageFridgeBackground()" not in view
-assert "Color(uiColor: .systemBackground)" in view
+assert r".environment(\.colorScheme, .dark)" in view and "Color.black" in view
+assert plistlib.loads((root / "Vinyl/SideAWidget/Info.plist").read_bytes())["UIUserInterfaceStyle"] == "Dark"
 assert ".containerBackground(for: .widget)" in view
 assert "glassEffect(" not in view
 assert "0xeb" not in view

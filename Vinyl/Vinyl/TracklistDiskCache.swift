@@ -20,6 +20,14 @@ actor TracklistDiskCache {
         let savedAt: Date
         let songs: [Song]
     }
+    // Pruning only needs the immutable expiry of an unchanged record. Never
+    // retain Song objects here or bypass the full validation on a real read.
+    private struct Stamp {
+        let size: Int
+        let accessed: Date
+        let savedAt: Date
+    }
+    private var stamps: [String: Stamp] = [:]
     private let directory: URL
     private let limit: Int
     private let byteLimit: Int
@@ -50,11 +58,13 @@ actor TracklistDiskCache {
               record.schema == 1, record.descriptor == descriptor,
               now >= record.savedAt, now.timeIntervalSince(record.savedAt) < Self.lifetime,
               descriptor.trackCount > 0, record.songs.count >= descriptor.trackCount else {
+            stamps[file.lastPathComponent] = nil
             try? FileManager.default.removeItem(at: file)
             return nil
         }
         // LRU access time is separate from the immutable metadata expiry.
         try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+        stamps[file.lastPathComponent] = Stamp(size: size, accessed: now, savedAt: record.savedAt)
         return record.songs
     }
 
@@ -68,7 +78,7 @@ actor TracklistDiskCache {
             let file = directory.appendingPathComponent(Self.filename(for: descriptor))
             try data.write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
-            prune(now: now)
+            prune(written: file.lastPathComponent, now: now)
         } catch {
             // A cache failure must never delay or prevent MusicKit playback.
         }
@@ -76,32 +86,51 @@ actor TracklistDiskCache {
 
     func reset(to generation: Int) {
         self.generation = generation
+        stamps.removeAll()
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func prune(now: Date) {
+    private func prune(written: String, now: Date) {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: directory,
             includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
-        var entries: [(url: URL, size: Int, accessed: Date)] = []
+        var entries: [(url: URL, stamp: Stamp)] = []
         for file in files where file.pathExtension == "json" {
             guard let values = try? file.resourceValues(forKeys: keys),
-                  let size = values.fileSize, size <= entryByteLimit,
-                  let data = try? Data(contentsOf: file),
-                  let record = try? JSONDecoder().decode(Record.self, from: data),
-                  record.schema == 1, now >= record.savedAt,
-                  now.timeIntervalSince(record.savedAt) < Self.lifetime else {
+                  let size = values.fileSize, size <= entryByteLimit else {
                 try? FileManager.default.removeItem(at: file)
                 continue
             }
-            entries.append((file, size, values.contentModificationDate ?? .distantPast))
+            let name = file.lastPathComponent
+            let accessed = values.contentModificationDate ?? .distantPast
+            let savedAt: Date
+            if name == written {
+                savedAt = now
+            } else if let known = stamps[name], known.size == size, known.accessed == accessed {
+                savedAt = known.savedAt
+            } else {
+                // Validate pre-existing or externally replaced files once.
+                guard let data = try? Data(contentsOf: file),
+                      let record = try? JSONDecoder().decode(Record.self, from: data),
+                      record.schema == 1 else {
+                    try? FileManager.default.removeItem(at: file)
+                    continue
+                }
+                savedAt = record.savedAt
+            }
+            guard now >= savedAt, now.timeIntervalSince(savedAt) < Self.lifetime else {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
+            entries.append((file, Stamp(size: size, accessed: accessed, savedAt: savedAt)))
         }
-        entries.sort { $0.accessed < $1.accessed }
-        var bytes = entries.reduce(0) { $0 + $1.size }
+        entries.sort { $0.stamp.accessed > $1.stamp.accessed }
+        var bytes = entries.reduce(0) { $0 + $1.stamp.size }
         while entries.count > limit || bytes > byteLimit {
-            let old = entries.removeFirst()
-            bytes -= old.size
+            let old = entries.removeLast()
+            bytes -= old.stamp.size
             try? FileManager.default.removeItem(at: old.url)
         }
+        stamps = Dictionary(uniqueKeysWithValues: entries.map { ($0.url.lastPathComponent, $0.stamp) })
     }
 }

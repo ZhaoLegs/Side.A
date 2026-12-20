@@ -42,6 +42,21 @@ header = detail.split("private var header: some View", 1)[1].split("private var 
 assert "var onLyricsClose: () -> Void = {}" in detail
 assert "if lyricsMode || flip >= 90 { onLyricsClose() } else { onClose() }" in header
 assert "onLyricsClose: { closeLyricsDirectly(haptic: true) }" in source
+# A tap on the parked case straightens it first. Do not wait for spring removal before turning.
+park = detail.split("enum LyricsCoverPark {", 1)[1].split("struct JewelCaseHitShape", 1)[0]
+assert "static let park = Animation.spring(duration: 0.34, bounce: 0.06)" in park
+assert "static let unparkDuration: Double = 0.32" in park
+assert "active ? LyricsCoverPark.park : LyricsCoverPark.unpark" in park
+assert "withAnimation(LyricsCoverPark.park) { lyricsParked = true }" in source
+assert "let expected = reduce ? 0.2 : LyricsCoverPark.unparkDuration" in source
+return_path = source.split("private func returnFromLyrics()", 1)[1].split("private func playOpenedCase", 1)[0]
+assert "completionCriteria: .logicallyComplete) { lyricsParked = false }" in source
+assert return_path.index("await unparkLyricsCover()") < return_path.index("token == openToken") < return_path.index("await turnCase(to: 0")
+assert "Task.sleep" not in return_path.split("await turnCase(to: 0", 1)[0]
+assert "completionCriteria: .logicallyComplete) { flip = angle }" in source
+handoff = source.split("await turnCase(to: 180,", 1)[1].split("withAnimation(LyricsCoverPark.park)", 1)[0]
+assert handoff.count("FrameRamp.nextFrame") == 1
+assert handoff.index("flipBusy = false") < handoff.index("FrameRamp.nextFrame")
 direct_lyrics_close = source.split("private func closeLyricsDirectly", 1)[1].split("private func close(haptic:", 1)[0]
 assert "prepareLyricsThenClose" not in direct_lyrics_close
 assert "beginCloseFlight()" in direct_lyrics_close

@@ -43,6 +43,22 @@ has_claim = (blocks.block(modifier, "private var hasEntranceClaim").replace("pri
 record = (blocks.block(modifier, "private func recordEntrance").replace("private ", "")
           if "private func recordEntrance" in modifier else "func recordEntrance(_ visible: Bool) {}")
 model = blocks.block(source, "struct TrackRowModel")
+art = (root / "Vinyl/Vinyl/Components/SleeveArtwork.swift").read_text()
+make_inlay = blocks.block(art, "private func trackInlay(onDisc: Bool)")
+assert "accent: backInlayAccent" in make_inlay and "cover: onDisc ? nil" in make_inlay
+inlay = blocks.block(art, "struct CaseBackTrackInlay:")
+lines = blocks.block(inlay, "ForEach(tracks.lines)")
+assert "cover" not in lines and "cover == nil ? Color.black" not in inlay
+assert ".foregroundStyle(playing ? accent : Color.white.opacity(0.95))" in lines
+columns = lines.split("if tracks.hasFeature", 1)[0]
+titles = columns.split("Text(line.title)", 1)[1].split("Spacer(", 1)[0]
+assert ".foregroundStyle(accent)" in titles and ".opacity(" not in titles, "Keep every printed song title at full opacity"
+assert "weight: playing ? .bold : .semibold" in titles
+assert columns.count(".sideATextStyle(.footnote,") == 3 and ".minimumScaleFactor(" not in columns
+assert 'Text(line.durationText ?? "")' in columns, "The time shares the number and title size"
+assert ".lineLimit(1)" in titles and ".truncationMode(.tail)" in titles
+assert "reduceMotion ? nil" in inlay and ".id(tracks.sideStart)" in inlay
+page = blocks.block(art, "struct CaseTrackPage:")
 rows = blocks.block(source, "final class TrackRows").replace("@Published ", "")
 if "pageID:" not in rows:
     rows = rows.replace("func prepare(_ songs: [Song]) {",
@@ -66,6 +82,9 @@ struct Song: Equatable {
     var duration: Double? = 180
     var playParameters: Int? = 1
 }
+enum DemoLibrary {
+    static func lyricsDuration(for song: Song) -> Double? { song.duration }
+}
 enum ArtistNames { static func display(id: String, raw: String) -> String { raw } }
 enum TracklistProfile { static func count(_ label: String) {} }
 func musicTime(_ seconds: Double) -> String { "\(seconds)" }
@@ -74,7 +93,7 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
     static func nextFrame(_ callback: @escaping () -> Void) { pending.append(callback) }
     static func commitFrame() { let work = pending; pending = []; work.forEach { $0() } }
 }
-""" + state + "\n@MainActor " + history + "\n" + model + "\n@MainActor " + rows + r"""
+""" + state + "\n@MainActor " + history + "\n" + model + "\n" + page + "\n@MainActor " + rows + r"""
 @MainActor final class Row {
     static let visibleRows = 12
     static let maxSteps = 8
@@ -105,6 +124,64 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
 @MainActor func run() {
     var failures = [String]()
     func check(_ ok: Bool, _ message: String) { if !ok { failures.append(message) } }
+    check(CaseTrackPage(nil, playingIndex: 0) == nil && CaseTrackPage([], playingIndex: 1) == nil,
+          "a pending or empty album must not reuse the previous insert")
+    for (raw, artist, expected) in [
+        ("驚嘆號（Live）", "周杰倫", "驚嘆號"),
+        ("蓝 (2024Ver.) [现场版]", "表情银行", "蓝"),
+        ("Starboy (feat. Daft Punk)", "The Weeknd", "Starboy"),
+        ("Closer feat. Halsey", "The Chainsmokers", "Closer"),
+        ("Cold Heart (PNAU Remix)", "Elton John & Dua Lipa", "Cold Heart"),
+        ("Die For You (Remix) [ft. Ariana Grande]", "The Weeknd", "Die For You"),
+        ("Don't Stop Believin'  (2022 Remaster)", "Journey", "Don't Stop Believin'"),
+        ("São Paulo (Live From São Paulo)", "The Weeknd", "São Paulo"),
+        ("All Too Well (Taylor’s Version) (From The Vault)", "Taylor Swift", "All Too Well"),
+        ("晴天 - 周杰伦 (Live)", "周杰伦", "晴天"),
+        ("周杰伦 - 七里香【演唱会版】", "周杰伦", "七里香"),
+        ("Who (Jimin)", "Jimin", "Who"),
+        ("Die For You (Ariana Grande) - (Remix)", "The Weeknd & Ariana Grande", "Die For You"),
+        ("Numb / Jay-Z", "Jay-Z", "Numb"),
+        ("晴天（演唱：周杰伦）现场版", "周杰伦", "晴天"),
+        ("Song - feat.Guest", "Artist", "Song"),
+        ("Sunflower (Spider-Man: Into the Spider-Verse)", "Post Malone & Swae Lee", "Sunflower"),
+        ("Re-Live", "Artist", "Re-Live"),
+        ("Wake Up – Radio Edit", "Artist", "Wake Up"),
+        ("Song - Live at Wembley - 2011 Remaster", "Artist", "Song"),
+        ("🎧 春天 (with Guest)", "甲", "🎧 春天"),
+        ("I'm Good (Blue)", "David Guetta & Bebe Rexha", "I'm Good (Blue)"),
+        ("(I Can't Get No) Satisfaction", "The Rolling Stones", "(I Can't Get No) Satisfaction"),
+        ("BIRDS OF A FEATHER", "Billie Eilish", "BIRDS OF A FEATHER"),
+        ("Long Live", "Taylor Swift", "Long Live"),
+        ("Love - Part II (Live)", "Artist", "Love - Part II"),
+        ("(Live)", "Artist", "(Live)")
+    ] {
+        let song = Song(id: MusicItemID(rawValue: "cd"), title: raw, artistName: artist)
+        let page = CaseTrackPage([song], playingIndex: nil)!
+        check(page.lines.first?.title == expected, "CD insert title: \(raw) → \(expected)")
+    }
+    for n in [1, 2, 5, 12, 16, 17, 18, 33, 79, 160] {
+        let tracks = (0..<n).map { Song(id: MusicItemID(rawValue: "\($0)"), title: "Track \($0 + 1)") }
+        let table = TrackRows()
+        table.prepare(tracks, pageID: "album-\(n)")
+        let split = (n + 1) / 2
+        check(table.rows.firstIndex { $0.side == "B" } ?? n == split, "wrong table boundary")
+        let initial = CaseTrackPage(tracks, playingIndex: nil)!
+        check(initial.lines.map(\.id) == Array(0..<min(split, 8)), "default to the first eight of side A")
+        check(initial == CaseTrackPage(tracks, playingIndex: n), "stale indices must not select another page")
+        check(initial == CaseTrackPage(tracks, playingIndex: -1), "ignore negative playback indices")
+        for i in Array(0..<n) + (0..<n).reversed() {
+            let page = CaseTrackPage(tracks, playingIndex: i)!
+            let side = i < split ? 0..<split : split..<n
+            let expected = Array(side.prefix(max(8, i - side.lowerBound + 1)).suffix(8))
+            check(page.sideStart == side.lowerBound && page.lines.map(\.id) == expected,
+                  "slide one line at a time within each side, including backwards")
+            check(page.numberTemplate == String(format: "%02d.", n), "keep a stable number column")
+            check(page.lines.count <= 8 && page.lines.allSatisfy {
+                ($0.id < split) == (i < split) && $0.title == tracks[$0.id].title
+            }, "a printed page must not cross sides or renumber songs")
+            check(page.playingIndex == i && page.lines.contains { $0.id == i }, "current row must remain visible")
+        }
+    }
     for direction: CGFloat in [-1, 1] {
         let rows = TrackRows()
         var songs = [Song(id: MusicItemID(rawValue: "library:first"), title: "First"),
@@ -177,7 +254,19 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
     check(expanded.rowShown && expanded.rowOffsetX == 0,
           "expanding a displayed single row into a full playlist must not restart its first slot")
     let waitingRows = TrackRows()
+    check(!waitingRows.isReady(for: nil, pageID: "waiting-playlist"),
+          "pending songs must not expose a blank table")
+    check(!waitingRows.isReady(for: [firstSong], pageID: "waiting-playlist"),
+          "received songs must wait for the current page's prepared rows")
+    check(waitingRows.isReady(for: [], pageID: "waiting-playlist"),
+          "a completed empty request must show the empty state")
     waitingRows.prepare([firstSong], pageID: "waiting-playlist")
+    check(waitingRows.isReady(for: [firstSong], pageID: "waiting-playlist"),
+          "prepared tracks must release the header and list together")
+    check(!waitingRows.isReady(for: nil, pageID: "waiting-playlist"),
+          "pending songs must not reuse rows from an earlier visit")
+    check(!waitingRows.isReady(for: [firstSong], pageID: "next-playlist"),
+          "another album cannot display stale rows, even for matching song IDs")
     let waiting = Row(waitingRows.motion, pageID: "waiting-playlist")
     waiting.shown = false
     waiting.prepareEntrance()
@@ -187,7 +276,7 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
     check(!unreleased.hasEntered && unreleased.rowShown && unreleased.rowOffsetX == 0,
           "a remounted in-flight row must settle in place rather than replay its first entrance")
     if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; exit(1) }
-    print("PASS: first-row remounts, playback/metadata refresh, both directions and stale page epochs")
+    print("PASS: eight-line A/B inserts, first-row remounts, playback/metadata refresh, both directions and stale page epochs")
 }
 Task { @MainActor in run(); exit(0) }
 dispatchMain()

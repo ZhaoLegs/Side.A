@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23501" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="launch-controller">
-    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <device id="retina6_12" orientation="portrait" appearance="dark"/>
     <dependencies>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23501"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
         <capability name="Safe area layout guides" minToolsVersion="9.0"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
@@ -14,27 +15,21 @@
                         <rect key="frame" x="0.0" y="0.0" width="402" height="874"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchLogo" translatesAutoresizingMaskIntoConstraints="NO" id="launch-logo">
-                                <rect key="frame" x="133.8" y="369.8" width="134.4" height="134.4"/>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="SideAWordmark" translatesAutoresizingMaskIntoConstraints="NO" id="launch-logo">
+                                <rect key="frame" x="152.616" y="388.616" width="96.768" height="96.768"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="134.4" id="logo-width"/>
-                                    <constraint firstAttribute="height" constant="134.4" id="logo-height"/>
+                                    <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="96.768" id="logo-min-width"/>
+                                    <constraint firstAttribute="width" relation="lessThanOrEqual" constant="120.96" id="logo-max-width"/>
+                                    <constraint firstAttribute="height" constant="96.768" id="logo-height"/>
                                 </constraints>
                             </imageView>
-                            <label opaque="NO" userInteractionEnabled="NO" contentMode="left" text="Side.A - Start with an album" textAlignment="center" lineBreakMode="tailTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="launch-caption">
-                                <rect key="frame" x="24" y="808" width="354" height="18"/>
-                                <fontDescription key="fontDescription" name="Menlo-Regular" family="Menlo" pointSize="12"/>
-                                <color key="textColor" red="0.0" green="0.0" blue="0.0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
-                            </label>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="launch-safe-area"/>
-                        <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" name="LaunchBackground"/>
                         <constraints>
                             <constraint firstItem="launch-logo" firstAttribute="centerX" secondItem="launch-view" secondAttribute="centerX" id="logo-center-x"/>
                             <constraint firstItem="launch-logo" firstAttribute="centerY" secondItem="launch-view" secondAttribute="centerY" id="logo-center-y"/>
-                            <constraint firstItem="launch-caption" firstAttribute="leading" secondItem="launch-view" secondAttribute="leading" constant="24" id="caption-leading"/>
-                            <constraint firstAttribute="trailing" secondItem="launch-caption" secondAttribute="trailing" constant="24" id="caption-trailing"/>
-                            <constraint firstAttribute="bottom" secondItem="launch-caption" secondAttribute="bottom" constant="48" id="caption-bottom"/>
+                            <constraint firstItem="launch-logo" firstAttribute="width" secondItem="launch-view" secondAttribute="width" multiplier="0.2016" priority="999" id="logo-width"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -43,6 +38,9 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchLogo" width="134.33333333333334" height="134.33333333333334"/>
+        <image name="SideAWordmark" width="201.8" height="54.2"/>
+        <namedColor name="LaunchBackground">
+            <color red="0" green="0" blue="0" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
     </resources>
 </document>

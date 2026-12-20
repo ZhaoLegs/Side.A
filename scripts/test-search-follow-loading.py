@@ -28,6 +28,7 @@ methods = "\n".join(block(marker) for marker in [
 ])
 swift = r"""
 import Foundation
+enum DemoLibrary { static func isDemoID(_ id: String) -> Bool { id.hasPrefix("demo-") || id.hasPrefix("album-demo-") } }
 struct MusicCollection { let id: String }
 struct Zoom { var homeStartupReady = true }
 final class Music {

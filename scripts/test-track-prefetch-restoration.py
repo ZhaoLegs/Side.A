@@ -41,6 +41,9 @@ enum DemoLibrary { static func isDemo(_ c: MusicCollection) -> Bool { c.title ==
     static var blocked = false
     static var partial = false
     static var waiting: CheckedContinuation<Void, Never>?
+    static var catalogCount = 0
+    static var holdCatalog = false
+    static var catalogWaiting: CheckedContinuation<Void, Never>?
 }
 enum MusicCollection: Sendable {
     case album(Album, catalog: Bool)
@@ -70,7 +73,9 @@ enum MusicCollection: Sendable {
         guard let songs = try? await songs(), songs.count <= maximumSongs else { return nil }
         return songs
     }
-    func catalogSongs(librarySongs: [Song]) async -> [Song]? {
+    @MainActor func catalogSongs(librarySongs: [Song]) async -> [Song]? {
+        Reads.catalogCount += 1
+        if Reads.holdCatalog { await withCheckedContinuation { Reads.catalogWaiting = $0 } }
         if case .album(_, catalog: false) = self { return librarySongs + [Song(id: "three"), Song(id: "four")] }
         return nil
     }
@@ -112,6 +117,37 @@ enum MusicCollection: Sendable {
         releaseDate: nil, trackCount: 2, language: descriptor.language)
     let localDisk = await TracklistDiskCache.shared.load(for: localDescriptor, generation: 0)
     precondition(localDisk == nil, "Library albums must not freeze partial lists across launches")
+    let sharing = TrackPrefetch()
+    Reads.count = 0; Reads.catalogCount = 0; Reads.blocked = true; Reads.holdCatalog = true
+    sharing.warm(local)
+    while Reads.waiting == nil { await Task.yield() }
+    let mini = Task { try? await sharing.firstSongs(local) }
+    for _ in 0..<50 { await Task.yield() }
+    Reads.blocked = false; Reads.waiting?.resume(); Reads.waiting = nil
+    while Reads.catalogWaiting == nil { await Task.yield() }
+    let preview = await mini.value
+    let early = try? await sharing.firstSongs(local)
+    precondition(preview == songs && early == songs && Reads.count == 1 && sharing.cached(local) == nil,
+                 "A mini and detail reader must share warm-up and show library rows before catalog completion")
+    let upgrade = Task { await sharing.completedCatalog(local, shown: songs) }
+    for _ in 0..<50 { await Task.yield() }
+    Reads.holdCatalog = false; Reads.catalogWaiting?.resume(); Reads.catalogWaiting = nil
+    let upgraded = await upgrade.value
+    let again = await sharing.completedCatalog(local, shown: songs)
+    precondition(upgraded == full && again == full && Reads.catalogCount == 1 && sharing.cached(local) == full,
+                 "Catalog completion must reuse the same pending request and then the completed cache")
+    let demo = MusicCollection.album(Album(id: MusicItemID(rawValue: "demo"), title: "Demo", trackCount: 2), catalog: false)
+    MusicAuthorization.currentStatus = .denied
+    Reads.count = 0; Reads.catalogCount = 0
+    let demoCache = TrackPrefetch()
+    let warmed = await demoCache.ready(demo, timeout: 0)
+    let repeated = await demoCache.quick(demo)
+    precondition(warmed == songs && repeated == songs && Reads.count == 1 && Reads.catalogCount == 0,
+                 "Bundled songs must not wait for a poll, authorization or catalog completion")
+    let coldDemo = TrackPrefetch()
+    _ = await coldDemo.quick(demo)
+    precondition(coldDemo.cached(demo) == songs, "A first direct demo page read must seed its cache")
+    MusicAuthorization.currentStatus = .authorized
     let lru = TrackPrefetch()
     let albums = (0...61).map {
         MusicCollection.album(Album(id: MusicItemID(rawValue: "lru-\($0)"), title: "LRU \($0)",

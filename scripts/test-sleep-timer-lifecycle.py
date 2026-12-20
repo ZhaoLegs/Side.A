@@ -7,12 +7,24 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec); spec.loader.exec_module(blocks)
 timer = blocks.block(source, "final class SleepTimer:")
+settings = blocks.block(library, "struct SettingsSheet: View")
+menu = blocks.block(library, "struct SleepTimerMenu: View")
+general = settings.split('SettingsHeader(L("通用"))', 1)[1].split('SettingsHeader(L("支持"))', 1)[0]
+assert general.index('title: L("语言")') < general.index("SleepTimerMenu(sleep: music.sleep, inSettings: true)")
+assert settings.count("settings.sleepTimer") == 1
+assert "SleepTimerMenu(sleep: music.sleep)" in blocks.block(library, "struct AlbumMenuContent")
+assert "ForEach(Self.presets," in menu and "albumPresets" not in menu
+assert 'if !inSettings { option(L("播完这张专辑"), .album) }' in menu
+assert "sleep.cancel()" in menu and "sleep.set(mode)" in menu
+assert "sleep.deadline" in menu and "sleep.mode == .album" in menu
+presets = next(line for line in menu.splitlines() if "static let presets =" in line)
 assert "expirationTask" in timer, "Sleep expiry still depends only on foreground polling"
 methods = "\n".join(blocks.block(source, marker).replace("private ", "") for marker in [
-    "private func applyPlayMode()", "private func sleepTimerDidChange()",
+    "private func applyPlayMode(", "private func sleepTimerDidChange()",
     "private func fireSleepTimer()", "private func checkSleepTimer()",
     "private func parkSleepAlbumTail()", "private func parkSleepEntries(",
     "private func captureSleepManualBoundary()", "private var sleepAlbumLastEntryID:",
@@ -85,6 +97,20 @@ enum ZoomLog { static func log(_ s: String) {} }
 """ + methods + r"""
 }
 @MainActor func run() async throws {
+    """ + presets.replace("private static let", "let") + r"""
+    precondition(presets == [10, 20, 30, 60, 90])
+    let start = Date()
+    for n in presets {
+        let store = Store()
+        store.sleep.set(.minutes(n), now: start)
+        let deadline = start.addingTimeInterval(Double(n * 60))
+        precondition(store.sleep.deadline == deadline)
+        store.sleep.checkDeadline(now: deadline.addingTimeInterval(-0.5))
+        precondition(store.isPlaying && store.sleep.isActive)
+        store.sleep.checkDeadline(now: deadline)
+        precondition(!store.isPlaying && store.demoAudio.paused && store.player.state.playbackStatus == .paused)
+        precondition(!store.sleep.isActive && store.sleep.deadline == nil)
+    }
     let s = Store()
     s.sleep.set(.minutes(1), now: Date().addingTimeInterval(-59.95))
     try await Task.sleep(for: .milliseconds(140))

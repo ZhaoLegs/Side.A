@@ -12,12 +12,26 @@ motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
 warm = motion.block(source, "func warmHomeAppleArtwork(")
 retry = motion.block(source, "func homeCrateImage(")
+memory = "\n".join(motion.block(source, marker) for marker in [
+    "static func key(for url:", "func cached(_ key:", "func cached(for url:",
+    "func rememberPreview(", "func preview(for artwork:",
+])
 support = r"""
 import Foundation
-typealias UIImage = Int
+typealias UIImage = NSNumber
+final class URLReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func record() { lock.withLock { count += 1 } }
+    var total: Int { lock.withLock { count } }
+}
 struct Artwork: Sendable {
     let id: Int
-    func url(width: Int, height: Int) -> URL? { URL(string: "https://example.invalid/\(id)/\(width)") }
+    static let reads = URLReads()
+    func url(width: Int, height: Int) -> URL? {
+        Self.reads.record()
+        return URL(string: "https://example.invalid/\(id)/\(width)")
+    }
 }
 struct MusicCollection: Sendable { let artwork: Artwork? }
 actor Requests {
@@ -39,11 +53,22 @@ actor Requests {
     var count: Int { urls.count }
     func fail(_ url: URL) { failedURL = url }
 }
-final class ArtworkCache: Sendable {
+final class ArtworkCache: @unchecked Sendable {
     static let homeCrateCoverPixelSize = 448
     let requests = Requests()
-    func image(for url: URL, pixelSize: Int) async -> Int? { await requests.load(url) }
-    func rememberPreview(_ url: URL, pixelSize: Int, source: String) {}
+    let memory = NSCache<NSString, UIImage>()
+    let lock = NSLock()
+    var previews = [String: String]()
+    func seed(_ artwork: Artwork, urlSize: Int, pixels: Int) {
+        let url = artwork.url(width: urlSize, height: urlSize)!
+        memory.setObject(NSNumber(value: artwork.id), forKey: Self.key(for: url, pixelSize: pixels) as NSString)
+    }
+    func image(for url: URL, pixelSize: Int) async -> UIImage? {
+        guard await requests.load(url) != nil else { return nil }
+        let result = NSNumber(value: -1)
+        memory.setObject(result, forKey: Self.key(for: url, pixelSize: pixelSize) as NSString)
+        return result
+    }
 """
 checks = r"""
 func check(_ condition: Bool, _ message: String) {
@@ -59,10 +84,31 @@ func run() async {
     check(await job.value == false, "cancelled artwork warming must not report that covers are ready")
     check(await cancelled.requests.count == 8,
           "cancelled view must finish its shared in-flight batch without scheduling the remaining 32 covers")
+    check(Artwork.reads.total == 16, "only prepare the first eight artwork and preview URLs before cancellation")
     let complete = ArtworkCache()
     await complete.requests.release()
     check(await complete.warmHomeAppleArtwork(albums), "successful warming must report prepared covers")
     check(await complete.requests.count == albums.count, "active view must be able to warm every cover")
+    for mixed in [false, true] {
+        let cache = ArtworkCache(), size = mixed ? 320 : 448
+        await cache.requests.release()
+        for album in albums {
+            let art = album.artwork!
+            switch mixed ? art.id % 4 : 0 {
+            case 0: cache.seed(art, urlSize: size, pixels: size)
+            case 1: cache.seed(art, urlSize: size, pixels: 96)
+            case 2: cache.seed(art, urlSize: 96, pixels: size)
+            default: break
+            }
+        }
+        check(await cache.warmHomeAppleArtwork(albums, pixelSize: size), "warm batch must succeed")
+        check(await cache.requests.count == (mixed ? 30 : 0), "only exact URL and size hits bypass loading")
+        for album in albums {
+            let id = album.artwork!.id
+            check(cache.preview(for: album.artwork)?.intValue == (mixed && id % 4 != 0 ? -1 : id),
+                  "preview must reference the requested size on hits and misses")
+        }
+    }
     let failed = ArtworkCache()
     await failed.requests.release()
     await failed.requests.fail(URL(string: "https://example.invalid/7/448")!)
@@ -70,7 +116,7 @@ func run() async {
           "a permanently failed cover must report incomplete artwork after bounded retries")
     check(await failed.requests.count == albums.count + 2,
           "only the failed cover may consume the two extra retry attempts")
-    print("PASS: cancelled warming stops after its owned batch; active warming prepares all 40 covers")
+    print("PASS: artwork warm cancellation, retries, full and partial exact-size hits, preview registration")
 }
 Task { await run(); exit(0) }
 dispatchMain()
@@ -78,7 +124,7 @@ dispatchMain()
 with tempfile.TemporaryDirectory(prefix="vinyl-artwork-cancel-") as temp:
     folder = Path(temp)
     swift = folder / "main.swift"
-    swift.write_text(support + retry + "\n" + warm + "\n}\n" + checks)
+    swift.write_text(support + memory + "\n" + retry + "\n" + warm + "\n}\n" + checks)
     binary = folder / "check"
     subprocess.run(["xcrun", "swiftc", "-O", str(swift), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=20)

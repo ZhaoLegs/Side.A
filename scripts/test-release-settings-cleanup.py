@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep development-only and retired settings out of Release and TestFlight builds."""
+"""Keep retired settings out of all builds and development flags out of Release."""
 import json
 from pathlib import Path
 import sys
@@ -9,34 +9,50 @@ library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
 project = (root / "Vinyl/Vinyl.xcodeproj/project.pbxproj").read_text()
 strings = json.loads((root / "Vinyl/Vinyl/Localizable.xcstrings").read_text())["strings"]
 
-
-def debug_block_containing(marker: str) -> str:
-    position = library.index(marker)
-    start = library.rfind("#if DEBUG", 0, position)
-    end = library.find("#endif", position)
-    assert start >= 0 and end >= 0, f"{marker} must be guarded by DEBUG"
-    return library[start:end]
-
-
-demo = debug_block_containing('SettingsRow(icon: "opticaldisc", title: L("演示数据"))')
-tips = debug_block_containing('SettingsHeader(L("请开发者吃点好的")).id("tips")')
 settings = library.split("struct SettingsSheet: View {", 1)[1].split(
     "private struct SettingsHeader: View {", 1
 )[0]
+row = library.split("private struct SettingsRow<Trailing: View>", 1)[1].split("private struct SettingsRowPress", 1)[0]
+brand, symbol = row.split("if isAppIcon {", 1)[1].split("} else {", 1)
 removed_labels = ("音频质量", "空间音频", "由系统管理", "高品质", "无损", "杜比 Atmos")
+tip_labels = (
+    "请开发者吃点好的", "一杯奶茶", "一碗牛肉面", "一张专辑", "打赏",
+    "感谢打赏。", "暂时无法完成打赏。", "购买确认中，请稍后再看。", "购买未能完成。",
+)
 
 checks = {
+    "wordmark_above_version_without_footer_disc": (
+        0 <= settings.find('Image(decorative: "SideAWordmark")') < settings.find("Text(verbatim: Self.version)")
+        and "SpinnableRecord" not in library and "recordPeek" not in settings
+    ),
+    "only_settings_symbols_are_dimmed": (
+        '.renderingMode(.original)' in brand and '.opacity(' not in brand
+        and '.opacity(0.8)' in symbol.split("Text(LocalizedStringKey(title))", 1)[0]
+        and all(f'icon: "{name}AppIcon", isAppIcon: true' in settings for name in ("Music", "Spotify"))
+    ),
+    "apple_music_shows_connection_state_without_album_count": (
+        'Text(authText)' in settings
+        and 'needsMusicConnection ? L("请连接") : L("已连接")' in settings
+        and all(key not in strings for key in ("有 1 张专辑", "有 %lld 张专辑"))
+    ),
     "release_has_no_debug_compilation_condition": 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";' in project
     and 'A05CCCBC25E45D985D9317D7 /* Release */' in project
     and 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";' not in project.split(
         'A05CCCBC25E45D985D9317D7 /* Release */', 1
     )[1].split('0AE11C3EDBD9A60BFA6F6FA6 /* Debug */', 1)[0],
-    "demo_data_controls_are_debug_only": 'SettingsRow(icon: "opticaldisc", title: L("演示数据"))' in demo
-    and 'SettingsFooter(L("打开后首页和收藏显示内置演示专辑，你的资料库和收藏不会被清除。"))' in demo,
-    "tip_section_and_purchase_alert_are_debug_only": 'ForEach(TipOption.allCases)' in tips
-    and "@State private var tipError: String?" in debug_block_containing("@State private var tipError: String?")
-    and '.alert(L("打赏")' in debug_block_containing('.alert(L("打赏")')
-    and "private enum TipOption" in debug_block_containing("private enum TipOption"),
+    "demo_data_controls_removed_in_all_builds": "setDemoLibraryEnabled" not in settings
+    and "演示数据" not in settings and "演示数据" not in strings
+    and "打开后首页和收藏显示内置演示专辑，你的资料库和收藏不会被清除。" not in strings,
+    "tip_section_and_products_removed_in_all_builds": not any(
+        marker in library for marker in (
+            "TipOption", "tipError", "com.zhaolegs.Vinyl.tip.", "--debug-settings-scroll",
+            'SettingsHeader(L("请开发者吃点好的"))', '.alert(L("打赏")',
+        )
+    ),
+    "retired_tip_labels_are_unbundled": not set(tip_labels).intersection(strings),
+    "support_actions_remain": all(
+        marker in settings for marker in ('L("写评价")', "requestReview()", 'L("问题反馈")', 'L("联系我们")')
+    ),
     "retired_audio_rows_and_help_are_absent": not any(
         marker in settings
         for marker in (*removed_labels, "audioSettingsHelp", "AudioSettingsHelp", "currentAudioVariant")
@@ -60,4 +76,4 @@ failed = [name for name, passed in checks.items() if not passed]
 if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
-print("PASS: Release settings omit retired audio options and retain supported preferences.")
+print("PASS: Settings omit tips, the demo switch and retired audio options, keeping preferences and support.")

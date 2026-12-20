@@ -8,7 +8,8 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
 required = [
     "publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))",
-    "if firstHomeLoad || previousDisplay != HomeDisplayIdentity.keys(collections)",
+    "let displayChanged = rebuildHome()",
+    "if firstHomeLoad || displayChanged",
     "if demoPlaying && !hasCurrentTrack",
     "Self.playbackClockInterval(hasCurrentTrack: hasCurrentTrack, demoPlaying: demoPlaying)",
     "static func playbackClockInterval(hasCurrentTrack: Bool, demoPlaying: Bool) -> Duration",

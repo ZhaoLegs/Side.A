@@ -19,6 +19,7 @@ def block(marker):
 
 production = block("enum HomeFollowFilter") + "\n" + block("enum HomePlaybackOrder")
 methods = "\n".join(block(marker) for marker in [
+    "private struct PlaybackQueueContext", "private struct PreparedPlaybackQueue",
     "func setHomePlaybackOrder(", "private var playbackOrderRevision:",
     "private var playbackAlbumItems:", "private func removeUpcomingEntries(",
     "private func resolveAppendedAlbum(", "private func trackAutoNextQueue()",
@@ -111,7 +112,7 @@ enum MusicPlayer {
     var hasCurrentTrack = true
     var isPreparing = false
     var queueGeneration = 0
-    var preparedQueue: Int?
+    var preparedQueue: PreparedPlaybackQueue?
     var appendingNext = false
     var autoNextBusy = false
     var playbackPauseRequested = false
@@ -133,7 +134,7 @@ enum MusicPlayer {
     var autoAdvanceToken = 0
     var fetchWaiting: CheckedContinuation<[Song], Never>?
     var blockFetch = false
-    func playable(_ album: MusicCollection) async -> [Song] {
+    func playable(_ album: MusicCollection, homeOrder: Bool = false) async -> [Song] {
         if blockFetch { return await withCheckedContinuation { fetchWaiting = $0 } }
         return [Song(id: album.id + "1")]
     }
@@ -164,6 +165,21 @@ func album(_ id: String, _ artist: String = "Artist") -> MusicCollection {
     precondition(!pending.autoNextBusy, "Auto-next must not borrow a pending user request")
     pending.trackAutoNextQueue()
     precondition(!pending.appendingNext, "Auto-append must wait for the pending user selection")
+    let tail = Store()
+    tail.collections = [a, b]
+    tail.queueOwnerEntryIDs = ["a1", "a2"]
+    var cached = Store.PreparedPlaybackQueue(identity: ObjectIdentifier(tail.player.queue),
+        context: .init(fromCatalog: true, collectionID: "a", favorites: false), songIDs: ["a1", "a2"])
+    cached.resolve(tail.player.queue.entries)
+    precondition(!cached.matchesPrefix(["a2", "a1", "b1"]))
+    tail.preparedQueue = cached
+    tail.trackAutoNextQueue()
+    while tail.appendingNext { await Task.yield() }
+    precondition(tail.appendedNext?.id == "b" && tail.preparedQueue?.entries?.count == 2)
+    precondition(tail.currentAlbumLastEntryID == "a2" && tail.preparedQueue?.entries?["b1"] == nil)
+    tail.player.queue.currentEntry = tail.player.queue.entries.last
+    tail.resolveAppendedAlbum(from: tail.player.queue)
+    precondition(tail.queueOwner?.id == "b" && tail.preparedQueue == nil)
     let owned = MusicCollection.album("owned", "Owned", "English Name")
     let wrong = MusicCollection.album("wrong", "Wrong", "周杰伦")
     let library = MusicCollection.album("library", "Library", "周杰倫")

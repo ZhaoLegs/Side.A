@@ -1,424 +1,2500 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "跳过": {
+    "先试听": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Überspringen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Skip" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Omitir" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Passer" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "スキップ" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "건너뛰기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "跳过" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "略過" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reinhören"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try previews"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Essayer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試聴する"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "미리 듣기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先试听"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先試聽"
+          }
+        }
       }
     },
     "连接": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Verbinden" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Connect" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Conectar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Connecter" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "接続" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "연결" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "連接" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecter"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接"
+          }
+        }
       }
     },
     "Apple Music 访问已关闭": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Apple-Music-Zugriff deaktiviert" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Apple Music Access Off" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Acceso a Apple Music desactivado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Accès à Apple Music désactivé" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "Apple Musicへのアクセスがオフです" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "Apple Music 접근이 꺼져 있음" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Apple Music 访问已关闭" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "Apple Music 存取已關閉" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple-Music-Zugriff deaktiviert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music Access Off"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acceso a Apple Music desactivado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accès à Apple Music désactivé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Musicへのアクセスがオフです"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 접근이 꺼져 있음"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 访问已关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 存取已關閉"
+          }
+        }
       }
     },
     "在设置中允许访问，即可浏览并播放专辑。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Erlaube den Zugriff in den Einstellungen, um Alben zu entdecken und abzuspielen." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Allow access in Settings to browse and play albums." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Permite el acceso en Ajustes para explorar y reproducir álbumes." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Autorisez l’accès dans Réglages pour parcourir et écouter des albums." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "設定でアクセスを許可すると、アルバムを探して再生できます。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "설정에서 접근을 허용하면 앨범을 탐색하고 재생할 수 있어요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在设置中允许访问，即可浏览并播放专辑。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "在設定中允許存取，即可瀏覽並播放專輯。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube den Zugriff in den Einstellungen, um Alben zu entdecken und abzuspielen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow access in Settings to browse and play albums."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite el acceso en Ajustes para explorar y reproducir álbumes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez l’accès dans Réglages pour parcourir et écouter des albums."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定でアクセスを許可すると、アルバムを探して再生できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 접근을 허용하면 앨범을 탐색하고 재생할 수 있어요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在设置中允许访问，即可浏览并播放专辑。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在設定中允許存取，即可瀏覽並播放專輯。"
+          }
+        }
       }
     },
     "播放你的专辑，\n找到最近听过的歌手。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Spiele deine Alben und entdecke\nKünstler, die du zuletzt gehört hast." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Play your albums and find\nthe artists you’ve been listening to." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Escucha tus álbumes y encuentra\na los artistas que has escuchado." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Écoutez vos albums et retrouvez\nles artistes écoutés récemment." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "アルバムを再生して、\n最近聴いたアーティストを見つけよう。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "내 앨범을 재생하고\n최근에 들은 아티스트를 찾아보세요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "播放你的专辑，\n找到最近听过的歌手。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "播放你的專輯，\n找到最近聽過的歌手。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spiele deine Alben und entdecke\nKünstler, die du zuletzt gehört hast."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play your albums and find\nthe artists you’ve been listening to."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escucha tus álbumes y encuentra\na los artistas que has escuchado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écoutez vos albums et retrouvez\nles artistes écoutés récemment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アルバムを再生して、\n最近聴いたアーティストを見つけよう。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 앨범을 재생하고\n최근에 들은 아티스트를 찾아보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放你的专辑，\n找到最近听过的歌手。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放你的專輯，\n找到最近聽過的歌手。"
+          }
+        }
       }
     },
     "暂无可推荐的歌手": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Keine Künstler zum Folgen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "No artists to suggest" } },
-        "es": { "stringUnit": { "state": "translated", "value": "No hay artistas para sugerir" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Aucun artiste à suggérer" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "おすすめのアーティストがいません" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "추천할 아티스트가 없어요" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "暂无可推荐的歌手" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "暫無可推薦的歌手" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Künstler zum Folgen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No artists to suggest"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay artistas para sugerir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun artiste à suggérer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おすすめのアーティストがいません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추천할 아티스트가 없어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无可推荐的歌手"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫無可推薦的歌手"
+          }
+        }
       }
     },
     "最近听过": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Zuletzt gehört" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Recently Played" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Últimas escuchas" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Écoutes récentes" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "最近聴いた" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "최근 재생" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "最近听过" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "最近聽過" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuletzt gehört"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Played"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Últimas escuchas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écoutes récentes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近聴いた"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 재생"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近听过"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近聽過"
+          }
+        }
       }
     },
     "关注后，专辑会出现在你的 CD 架上。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Folge Künstlern, um ihre Alben in dein CD-Regal zu holen." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Follow artists to see their albums on your CD shelf." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Sigue a artistas para ver sus álbumes en tu estante de CD." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Suivez des artistes pour retrouver leurs albums sur votre étagère à CD." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "フォローしたアーティストのアルバムがCD棚に並びます。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "팔로우한 아티스트의 앨범이 내 CD 선반에 표시돼요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关注后，专辑会出现在你的 CD 架上。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "關注後，專輯會出現在你的 CD 架上。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folge Künstlern, um ihre Alben in dein CD-Regal zu holen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow artists to see their albums on your CD shelf."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sigue a artistas para ver sus álbumes en tu estante de CD."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suivez des artistes pour retrouver leurs albums sur votre étagère à CD."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォローしたアーティストのアルバムがCD棚に並びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팔로우한 아티스트의 앨범이 내 CD 선반에 표시돼요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关注后，专辑会出现在你的 CD 架上。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關注後，專輯會出現在你的 CD 架上。"
+          }
+        }
       }
     },
     "开启音乐之旅": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Los geht’s" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Get Started" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Empezar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Commencer" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "はじめる" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "시작하기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "开启音乐之旅" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "開啟音樂之旅" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los geht’s"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get Started"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empezar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commencer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "はじめる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시작하기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启音乐之旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟音樂之旅"
+          }
+        }
       }
     },
     "关注所有歌手": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Allen Künstlern folgen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Follow All Artists" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Seguir a todos los artistas" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Suivre tous les artistes" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "すべてのアーティストをフォロー" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "모든 아티스트 팔로우" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关注所有歌手" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "關注所有歌手" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allen Künstlern folgen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow All Artists"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seguir a todos los artistas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suivre tous les artistes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのアーティストをフォロー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 아티스트 팔로우"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关注所有歌手"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關注所有歌手"
+          }
+        }
       }
     },
     "提示": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Hinweis" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Notice" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Aviso" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Information" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "お知らせ" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "알림" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "提示" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "提示" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hinweis"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notice"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aviso"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Information"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お知らせ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "알림"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示"
+          }
+        }
       }
     },
     "暂时无法读取最近播放。已保留现有专辑，请稍后重试。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Zuletzt gespielte Musik ist vorübergehend nicht verfügbar. Deine vorhandenen Alben bleiben erhalten. Versuche es später erneut." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Recently played is temporarily unavailable. Your existing albums have been kept. Please try again later." } },
-        "es": { "stringUnit": { "state": "translated", "value": "La música reproducida recientemente no está disponible. Tus álbumes se han conservado. Inténtalo más tarde." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Les écoutes récentes sont temporairement indisponibles. Vos albums ont été conservés. Réessayez plus tard." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "最近再生した音楽を一時的に取得できません。現在のアルバムは保持されています。後でもう一度お試しください。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "최근 재생한 음악을 일시적으로 불러올 수 없습니다. 기존 앨범은 유지됩니다. 나중에 다시 시도해 주세요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "暂时无法读取最近播放。已保留现有专辑，请稍后重试。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "暫時無法讀取最近播放。已保留現有專輯，請稍後重試。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuletzt gespielte Musik ist vorübergehend nicht verfügbar. Deine vorhandenen Alben bleiben erhalten. Versuche es später erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently played is temporarily unavailable. Your existing albums have been kept. Please try again later."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La música reproducida recientemente no está disponible. Tus álbumes se han conservado. Inténtalo más tarde."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les écoutes récentes sont temporairement indisponibles. Vos albums ont été conservés. Réessayez plus tard."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近再生した音楽を一時的に取得できません。現在のアルバムは保持されています。後でもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 재생한 음악을 일시적으로 불러올 수 없습니다. 기존 앨범은 유지됩니다. 나중에 다시 시도해 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法读取最近播放。已保留现有专辑，请稍后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取最近播放。已保留現有專輯，請稍後重試。"
+          }
+        }
       }
     },
     "请检查网络连接后重试。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Prüfe deine Internetverbindung und versuche es erneut." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Check your internet connection and try again." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Comprueba tu conexión a internet e inténtalo de nuevo." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Vérifiez votre connexion Internet et réessayez." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "インターネット接続を確認して、もう一度お試しください。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "인터넷 연결을 확인하고 다시 시도해 주세요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "请检查网络连接后重试。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "請檢查網路連線後重試。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe deine Internetverbindung und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your internet connection and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comprueba tu conexión a internet e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vérifiez votre connexion Internet et réessayez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インターネット接続を確認して、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인터넷 연결을 확인하고 다시 시도해 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查网络连接后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查網路連線後重試。"
+          }
+        }
       }
     },
-    "服务暂时不可用，请稍后重试。": {
+    "%@，%@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Der Dienst ist vorübergehend nicht verfügbar. Versuche es später erneut." } },
-        "en": { "stringUnit": { "state": "translated", "value": "The service is temporarily unavailable. Please try again later." } },
-        "es": { "stringUnit": { "state": "translated", "value": "El servicio no está disponible temporalmente. Inténtalo más tarde." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Le service est temporairement indisponible. Réessayez plus tard." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "サービスを一時的に利用できません。後でもう一度お試しください。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "서비스를 일시적으로 이용할 수 없습니다. 나중에 다시 시도해 주세요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "服务暂时不可用，请稍后重试。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "服務暫時無法使用，請稍後重試。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@。%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@，%@"
+          }
+        }
+      }
+    },
+    "暂时无法启用音频，请稍后重试。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio konnte nicht aktiviert werden. Versuche es später erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio couldn’t start. Please try again later."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo activar el audio. Inténtalo de nuevo más tarde."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’activer le son. Réessayez plus tard."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オーディオを開始できません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오디오를 시작할 수 없습니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法启用音频，请稍后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法啟用音訊，請稍後再試。"
+          }
+        }
+      }
+    },
+    "请稍后重试。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versuche es später erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please try again later."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inténtalo más tarde."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réessayez plus tard."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "잠시 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请稍后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請稍後再試。"
+          }
+        }
       }
     },
     "演示音乐暂时无法播放。请检查网络连接后重试。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Die Demomusik kann gerade nicht abgespielt werden. Prüfe deine Internetverbindung und versuche es erneut." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Demo music cannot play right now. Check your internet connection and try again." } },
-        "es": { "stringUnit": { "state": "translated", "value": "La música de demostración no se puede reproducir. Comprueba tu conexión a internet e inténtalo de nuevo." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "La musique de démonstration ne peut pas être lue. Vérifiez votre connexion Internet et réessayez." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "デモ音楽を再生できません。インターネット接続を確認して、もう一度お試しください。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "데모 음악을 재생할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해 주세요." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "演示音乐暂时无法播放。请检查网络连接后重试。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "示範音樂暫時無法播放。請檢查網路連線後重試。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Demomusik kann gerade nicht abgespielt werden. Prüfe deine Internetverbindung und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Demo music cannot play right now. Check your internet connection and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La música de demostración no se puede reproducir. Comprueba tu conexión a internet e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La musique de démonstration ne peut pas être lue. Vérifiez votre connexion Internet et réessayez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモ音楽を再生できません。インターネット接続を確認して、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 음악을 재생할 수 없습니다. 인터넷 연결을 확인하고 다시 시도해 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "演示音乐暂时无法播放。请检查网络连接后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "示範音樂暫時無法播放。請檢查網路連線後重試。"
+          }
+        }
       }
     },
     "横滑专辑时播放第一首": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Beim Albumwischen ersten Titel abspielen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Play first track on swipe" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Al deslizar de álbum, reproducir la primera pista" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Lire le premier titre en changeant d’album par balayage" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "アルバムをスワイプして最初の曲を再生" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "앨범을 스와이프하면 첫 곡 재생" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "横滑专辑时播放第一首" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "橫滑專輯時播放第一首" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Albumwischen ersten Titel abspielen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play first track on swipe"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al deslizar de álbum, reproducir la primera pista"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lire le premier titre en changeant d’album par balayage"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アルバムをスワイプして最初の曲を再生"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앨범을 스와이프하면 첫 곡 재생"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "横滑专辑时播放第一首"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "橫滑專輯時播放第一首"
+          }
+        }
       }
     },
     "取消收藏": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Aus Favoriten entfernen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Remove from Favorites" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Quitar de favoritos" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Retirer des favoris" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "お気に入りから削除" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "즐겨찾기에서 제거" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "取消收藏" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "取消收藏" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Favoriten entfernen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Favorites"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar de favoritos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer des favoris"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りから削除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기에서 제거"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消收藏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消收藏"
+          }
+        }
       }
     },
     "在首页隐藏此专辑？": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Dieses Album auf der Startseite ausblenden?" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Hide this album from Home?" } },
-        "es": { "stringUnit": { "state": "translated", "value": "¿Ocultar este álbum de Inicio?" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Masquer cet album de l’accueil ?" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "このアルバムをホームで非表示にしますか？" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "홈에서 이 앨범을 숨길까요?" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在首页隐藏此专辑？" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "在首頁隱藏此專輯？" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Album auf der Startseite ausblenden?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide this album from Home?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Ocultar este álbum de Inicio?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer cet album de l’accueil ?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアルバムをホームで非表示にしますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "홈에서 이 앨범을 숨길까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在首页隐藏此专辑？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在首頁隱藏此專輯？"
+          }
+        }
       }
     },
     "取消": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Abbrechen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Cancel" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Cancelar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Annuler" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "キャンセル" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "취소" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "取消" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "取消" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abbrechen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuler"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
       }
     },
     "隐藏": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Ausblenden" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Hide" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Ocultar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Masquer" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "非表示" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "숨기기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "隐藏" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "隱藏" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏"
+          }
+        }
       }
     },
     "隐藏后，此专辑将不再出现在首页。": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Nach dem Ausblenden wird dieses Album nicht mehr auf der Startseite angezeigt." } },
-        "en": { "stringUnit": { "state": "translated", "value": "Once hidden, this album will no longer appear on Home." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Una vez oculto, este álbum ya no aparecerá en Inicio." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Une fois masqué, cet album n’apparaîtra plus sur l’accueil." } },
-        "ja": { "stringUnit": { "state": "translated", "value": "非表示にすると、このアルバムはホームに表示されなくなります。" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "숨긴 앨범은 더 이상 홈에 표시되지 않습니다." } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "隐藏后，此专辑将不再出现在首页。" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "隱藏後，此專輯將不再出現在首頁。" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach dem Ausblenden wird dieses Album nicht mehr auf der Startseite angezeigt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once hidden, this album will no longer appear on Home."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una vez oculto, este álbum ya no aparecerá en Inicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une fois masqué, cet album n’apparaîtra plus sur l’accueil."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "非表示にすると、このアルバムはホームに表示されなくなります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "숨긴 앨범은 더 이상 홈에 표시되지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏后，此专辑将不再出现在首页。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱藏後，此專輯將不再出現在首頁。"
+          }
+        }
       }
     },
     "在首页隐藏": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Auf der Startseite ausblenden" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Hide from Home" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Ocultar de Inicio" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Masquer de l’accueil" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "ホームで非表示" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "홈에서 숨기기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "在首页隐藏" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "在首頁隱藏" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf der Startseite ausblenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide from Home"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar de Inicio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masquer de l’accueil"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ホームで非表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "홈에서 숨기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在首页隐藏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在首頁隱藏"
+          }
+        }
       }
     },
     "连接 Apple Music，开启你的音乐之旅": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Verbinde Apple Music und starte deine Musikreise" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Connect Apple Music and start your music journey" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Conecta Apple Music y comienza tu viaje musical" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Connectez Apple Music et commencez votre voyage musical" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "Apple Musicに接続して、音楽の旅を始めよう" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "Apple Music에 연결하고 음악 여행을 시작하세요" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "连接 Apple Music，开启你的音乐之旅" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "連接 Apple Music，開啟你的音樂之旅" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde Apple Music und starte deine Musikreise"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Apple Music and start your music journey"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta Apple Music y comienza tu viaje musical"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez Apple Music et commencez votre voyage musical"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Musicに接続して、音楽の旅を始めよう"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music에 연결하고 음악 여행을 시작하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接 Apple Music，开启你的音乐之旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接 Apple Music，開啟你的音樂之旅"
+          }
+        }
       }
     },
     "去联接": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Verbinden" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Connect" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Conectar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Connecter" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "接続する" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "연결" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "去联接" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "去連接" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecter"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続する"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去联接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去連接"
+          }
+        }
+      }
+    },
+    "双指张开，放大封面": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Vergrößern zwei Finger spreizen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spread two fingers to zoom in"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separa dos dedos para ampliar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écartez deux doigts pour agrandir"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2本指で広げてカバーを拡大"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "두 손가락을 벌려 커버 확대"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双指张开，放大封面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙指張開，放大封面"
+          }
+        }
+      }
+    },
+    "双指捏合，缩小封面": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zum Verkleinern zwei Finger zusammenziehen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinch to zoom out"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Junta dos dedos para reducir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pincez avec deux doigts pour réduire"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2本指でつまんでカバーを縮小"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "두 손가락을 모아 커버 축소"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双指捏合，缩小封面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙指捏合，縮小封面"
+          }
+        }
+      }
+    },
+    "轻点封面，打开专辑": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe aufs Cover, um das Album zu öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the cover to open the album"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la portada para abrir el álbum"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez la pochette pour ouvrir l’album"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ジャケットをタップしてアルバムを開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "커버를 탭해 앨범을 여세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点封面，打开专辑"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點封面，開啟專輯"
+          }
+        }
+      }
+    },
+    "长按底部时间轴": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halte die Zeitleiste unten gedrückt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press and hold the timeline at the bottom"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantén pulsada la barra inferior"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appuyez longuement sur la barre du bas"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面下のタイムラインを長押し"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하단 타임라인을 길게 누르세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按底部时间轴"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長按底部時間軸"
+          }
+        }
+      }
+    },
+    "长按 CD 盒，查看曲目": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halte die CD-Hülle gedrückt, um die Titel zu sehen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press and hold the CD case to see the tracks"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantén pulsada la caja del CD para ver las pistas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appuyez longuement sur le boîtier pour voir les titres"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースを長押しして曲目を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스를 길게 눌러 곡 목록을 확인하세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按 CD 盒，查看曲目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長按 CD 盒，查看曲目"
+          }
+        }
+      }
+    },
+    "轻点 CD 盒，打开专辑": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe auf die CD-Hülle, um das Album zu öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the CD case to open the album"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la caja del CD para abrir el álbum"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez le boîtier pour ouvrir l’album"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースをタップしてアルバムを開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스를 탭해 앨범을 여세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点 CD 盒，打开专辑"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點 CD 盒，開啟專輯"
+          }
+        }
+      }
+    },
+    "左右滑动 CD 盒，切换专辑": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wische auf der CD-Hülle nach links oder rechts, um das Album zu wechseln"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe left or right on the CD case to switch albums"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desliza la caja del CD a izquierda o derecha para cambiar de álbum"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balayez le boîtier du CD vers la gauche ou la droite pour changer d’album"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースを左右にスワイプしてアルバムを切り替える"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스를 좌우로 쓸어넘겨 앨범을 바꾸세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左右滑动 CD 盒，切换专辑"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左右滑動 CD 盒，切換專輯"
+          }
+        }
+      }
+    },
+    "轻点封面，打开 CD 盒": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe aufs Cover, um die CD-Hülle zu öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the cover to open the CD case"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la portada para abrir la caja del CD"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez la pochette pour ouvrir le boîtier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ジャケットをタップしてCDケースを開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "커버를 탭해 CD 케이스를 여세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点封面，打开 CD 盒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點封面，打開 CD 盒"
+          }
+        }
+      }
+    },
+    "轻点 CD 盒，查看歌词": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe für den Songtext auf die CD-Hülle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the CD case to see the lyrics"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la caja del CD para ver la letra"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez le boîtier pour voir les paroles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースをタップして歌詞を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스를 탭해 가사를 보세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点 CD 盒，查看歌词"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點 CD 盒，查看歌詞"
+          }
+        }
+      }
+    },
+    "轻点左上角 CD 盒，返回曲目": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe für die Titelliste oben links auf die CD-Hülle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the CD case at top left to return to tracks"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la caja de arriba a la izquierda para volver a las pistas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez le boîtier en haut à gauche pour revenir aux titres"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左上のCDケースをタップして曲目に戻る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "좌측 상단 CD 케이스를 탭해 곡 목록으로 돌아가세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点左上角 CD 盒，返回曲目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點左上角 CD 盒，返回曲目"
+          }
+        }
+      }
+    },
+    "轻点右上角 CD 盒，返回曲目": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tippe für die Titelliste oben rechts auf die CD-Hülle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the CD case at top right to return to tracks"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toca la caja de arriba a la derecha para volver a las pistas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touchez le boîtier en haut à droite pour revenir aux titres"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右上のCDケースをタップして曲目に戻る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "우측 상단 CD 케이스를 탭해 곡 목록으로 돌아가세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点右上角 CD 盒，返回曲目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點右上角 CD 盒，返回曲目"
+          }
+        }
       }
     },
     "打开专辑": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Album öffnen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Open Album" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Abrir álbum" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Ouvrir l’album" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "アルバムを開く" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "앨범 열기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "打开专辑" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "開啟專輯" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Album öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Album"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir álbum"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir l’album"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アルバムを開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앨범 열기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开专辑"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟專輯"
+          }
+        }
       }
     },
     "播放 %@，%@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%@ von %@ abspielen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Play %@ by %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Reproducir %@ de %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Lire %@ de %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%@、%@を再生" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%@, %@ 재생" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "播放 %@，%@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "播放 %@，%@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ von %@ abspielen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play %@ by %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reproducir %@ de %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lire %@ de %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@、%@を再生"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, %@ 재생"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放 %@，%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放 %@，%@"
+          }
+        }
       }
     },
     "已关注 %@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%@ wird gefolgt" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Following %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Siguiendo a %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Vous suivez %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%@をフォロー中" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%@ 팔로우 중" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已关注 %@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "已關注 %@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wird gefolgt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siguiendo a %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous suivez %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@をフォロー中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 팔로우 중"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关注 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關注 %@"
+          }
+        }
       }
     },
     "关注 %@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%@ folgen" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Follow %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Seguir a %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Suivre %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%@をフォロー" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%@ 팔로우" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "关注 %@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "關注 %@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ folgen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seguir a %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suivre %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@をフォロー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 팔로우"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关注 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關注 %@"
+          }
+        }
       }
     },
     "提前 %lld ms": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%lld ms früher" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Earlier by %lld ms" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Adelantar %lld ms" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Avancer de %lld ms" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%lld ms早める" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%lld ms 앞당기기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "提前 %lld ms" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "提前 %lld ms" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms früher"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier by %lld ms"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adelantar %lld ms"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avancer de %lld ms"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms早める"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms 앞당기기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提前 %lld ms"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提前 %lld ms"
+          }
+        }
       }
     },
     "延后 %lld ms": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%lld ms später" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Later by %lld ms" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Retrasar %lld ms" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Retarder de %lld ms" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%lld ms遅らせる" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%lld ms 늦추기" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "延后 %lld ms" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "延後 %lld ms" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms später"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later by %lld ms"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retrasar %lld ms"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retarder de %lld ms"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms遅らせる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms 늦추기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延后 %lld ms"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延後 %lld ms"
+          }
+        }
       }
     },
     "最多置顶 %lld 个": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Bis zu %lld Alben anheften" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Pin up to %lld albums" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Fija hasta %lld álbumes" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Épinglez jusqu’à %lld albums" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "最大%lld枚まで固定" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "최대 %lld개 앨범 고정" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "最多置顶 %lld 个" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "最多置頂 %lld 個" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bis zu %lld Alben anheften"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin up to %lld albums"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fija hasta %lld álbumes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Épinglez jusqu’à %lld albums"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大%lld枚まで固定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최대 %lld개 앨범 고정"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多置顶 %lld 个"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多置頂 %lld 個"
+          }
+        }
       }
     },
     "%lld 首歌曲": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "%lld Titel" } },
-        "en": { "stringUnit": { "state": "translated", "value": "%lld songs" } },
-        "es": { "stringUnit": { "state": "translated", "value": "%lld canciones" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "%lld morceaux" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "%lld曲" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "%lld곡" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "%lld 首歌曲" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "%lld 首歌曲" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Titel"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld songs"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld canciones"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld morceaux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld曲"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld곡"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 首歌曲"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 首歌曲"
+          }
+        }
       }
     },
     "搜索失败：%@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Suche fehlgeschlagen: %@" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Search failed: %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Error de búsqueda: %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Échec de la recherche : %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "検索に失敗しました：%@" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "검색 실패: %@" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "搜索失败：%@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "搜尋失敗：%@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche fehlgeschlagen: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search failed: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error de búsqueda: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Échec de la recherche : %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索に失敗しました：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "검색 실패: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索失败：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋失敗：%@"
+          }
+        }
       }
     },
     "读取曲目失败：%@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Titel konnten nicht geladen werden: %@" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t load tracks: %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "No se pudieron cargar las pistas: %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Impossible de charger les pistes : %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "曲を読み込めませんでした：%@" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "트랙을 불러오지 못했습니다: %@" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "读取曲目失败：%@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "讀取曲目失敗：%@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Titel konnten nicht geladen werden: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load tracks: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron cargar las pistas: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de charger les pistes : %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "曲を読み込めませんでした：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "트랙을 불러오지 못했습니다: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取曲目失败：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讀取曲目失敗：%@"
+          }
+        }
       }
     },
     "推荐来源：%@": {
       "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Quelle der Empfehlungen: %@" } },
-        "en": { "stringUnit": { "state": "translated", "value": "Recommendation source: %@" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Fuente de recomendaciones: %@" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Source des recommandations : %@" } },
-        "ja": { "stringUnit": { "state": "translated", "value": "おすすめの取得元：%@" } },
-        "ko": { "stringUnit": { "state": "translated", "value": "추천 출처: %@" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "推荐来源：%@" } },
-        "zh-Hant": { "stringUnit": { "state": "translated", "value": "推薦來源：%@" } }
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quelle der Empfehlungen: %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommendation source: %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fuente de recomendaciones: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source des recommandations : %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "おすすめの取得元：%@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추천 출처: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐来源：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推薦來源：%@"
+          }
+        }
       }
     },
     "演示专辑需要联网播放": {
@@ -521,110 +2597,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "目前是示範專輯"
-          }
-        }
-      }
-    },
-    "演示数据": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Demodaten"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Demo Data"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Datos de demostración"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Données de démonstration"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デモデータ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "데모 데이터"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "演示数据"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "示範資料"
-          }
-        }
-      }
-    },
-    "打开后首页和收藏显示内置演示专辑，你的资料库和收藏不会被清除。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wenn aktiv, zeigen Startseite und Favoriten die enthaltenen Demo-Alben. Mediathek und gespeicherte Alben bleiben erhalten."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When on, Home and Favorites show the bundled demo albums. Your library and saved albums are kept."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Si está activado, Inicio y Favoritos muestran los álbumes de demostración incluidos. Tu biblioteca y los álbumes guardados se conservan."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Une fois activé, Accueil et Favoris affichent les albums de démonstration intégrés. Votre bibliothèque et vos albums enregistrés sont conservés."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オンにすると、ホームと「コレクション」に内蔵デモアルバムが表示されます。ライブラリと保存したアルバムは消えません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "켜면 홈과 컬렉션에 내장 데모 앨범이 표시됩니다. 보관함과 저장한 앨범은 그대로 유지됩니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开后首页和收藏显示内置演示专辑，你的资料库和收藏不会被清除。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開啟後主畫面和收藏會顯示內建示範專輯，你的資料庫和收藏不會被清除。"
           }
         }
       }
@@ -1149,162 +3121,6 @@
         }
       }
     },
-    "一张专辑": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ein Album"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An album"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un álbum"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un album"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アルバム1枚"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "앨범 한 장"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一张专辑"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一張專輯"
-          }
-        }
-      }
-    },
-    "一杯奶茶": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ein Milchtee"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A cup of milk tea"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un té con leche"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un thé au lait"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミルクティー1杯"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "밀크티 한 잔"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一杯奶茶"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一杯奶茶"
-          }
-        }
-      }
-    },
-    "一碗牛肉面": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eine Schüssel Rindfleischnudeln"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A bowl of beef noodles"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un tazón de fideos con ternera"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Un bol de nouilles au bœuf"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "牛肉麺1杯"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "우육면 한 그릇"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一碗牛肉面"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一碗牛肉麵"
-          }
-        }
-      }
-    },
     "下一首": {
       "localizations": {
         "de": {
@@ -1717,58 +3533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "偏好設定"
-          }
-        }
-      }
-    },
-    "元": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CNY"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CNY"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CNY"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CNY"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "元"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "위안"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "元"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "元"
           }
         }
       }
@@ -3801,58 +5565,6 @@
         }
       }
     },
-    "感谢打赏。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Danke für das Trinkgeld."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thanks for the tip."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gracias por la propina."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merci pour le pourboire."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チップをありがとうございます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "후원해 주셔서 감사합니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "感谢打赏。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "感謝打賞。"
-          }
-        }
-      }
-    },
     "我的": {
       "localizations": {
         "de": {
@@ -3953,58 +5665,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開設定"
-          }
-        }
-      }
-    },
-    "打赏": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trinkgeld"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tip"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Propina"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pourboire"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チップ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "후원"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打赏"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打賞"
           }
         }
       }
@@ -5049,54 +6709,54 @@
         }
       }
     },
-    "排序": {
+    "筛选": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sortieren"
+            "value": "Filtern"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sort"
+            "value": "Filter"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ordenar"
+            "value": "Filtrar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trier"
+            "value": "Filtrer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "並べ替え"
+            "value": "絞り込み"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "정렬"
+            "value": "필터"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "排序"
+            "value": "筛选"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "排序"
+            "value": "篩選"
           }
         }
       }
@@ -5617,58 +7277,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "暫無專輯\n前往搜尋頁，發現並關注更多歌手。"
-          }
-        }
-      }
-    },
-    "暂时无法完成打赏。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trinkgeld ist gerade nicht möglich."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tipping isn’t available right now."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ahora no se puede dar propina."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le pourboire est indisponible pour l’instant."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "現在チップを送れません。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "지금은 후원할 수 없습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时无法完成打赏。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暫時無法完成打賞。"
           }
         }
       }
@@ -6297,54 +7905,54 @@
         }
       }
     },
-    "歌词加载失败\n点击重试。": {
+    "歌词加载失败\n点击重试": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Songtext konnte nicht geladen werden\nTippe, um es erneut zu versuchen."
+            "value": "Songtext konnte nicht geladen werden\nTippe, um es erneut zu versuchen"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lyrics failed to load\nTap to retry."
+            "value": "Lyrics failed to load\nTap to retry"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo cargar la letra\nToca para reintentar."
+            "value": "No se pudo cargar la letra\nToca para reintentar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Échec du chargement des paroles\nTouchez pour réessayer."
+            "value": "Échec du chargement des paroles\nTouchez pour réessayer"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "歌詞を読み込めませんでした\nタップして再試行してください。"
+            "value": "歌詞を読み込めませんでした\nタップして再試行してください"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "가사를 불러오지 못했습니다\n탭하여 다시 시도하세요."
+            "value": "가사를 불러오지 못했습니다\n탭하여 다시 시도하세요"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "歌词加载失败\n点击重试。"
+            "value": "歌词加载失败\n点击重试"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "歌詞載入失敗\n點擊重試。"
+            "value": "歌詞載入失敗\n點擊重試"
           }
         }
       }
@@ -6869,6 +8477,110 @@
         }
       }
     },
+    "未开启": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivée"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끔"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未开启"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未開啟"
+          }
+        }
+      }
+    },
+    "取消定时": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timer abbrechen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Timer"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar temporizador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annuler la minuterie"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイマーをキャンセル"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "타이머 취소"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消定时"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消定時"
+          }
+        }
+      }
+    },
     "睡眠定时": {
       "localizations": {
         "de": {
@@ -7073,6 +8785,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "置頂"
+          }
+        }
+      }
+    },
+    "隐私政策": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datenschutz"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy Policy"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Política de privacidad"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Politique de confidentialité"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プライバシーポリシー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개인정보 처리방침"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐私政策"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隱私權政策"
           }
         }
       }
@@ -7649,58 +9413,6 @@
         }
       }
     },
-    "请开发者吃点好的": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dem Entwickler etwas spendieren"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Treat the Developer"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invita al desarrollador"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offrir un petit plaisir au développeur"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開発者を応援"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "개발자 응원하기"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请开发者吃点好的"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請開發者吃點好的"
-          }
-        }
-      }
-    },
     "读取推荐失败": {
       "localizations": {
         "de": {
@@ -7905,110 +9617,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "讀取資料庫失敗"
-          }
-        }
-      }
-    },
-    "购买未能完成。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kauf konnte nicht abgeschlossen werden."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Purchase couldn’t be completed."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No se pudo completar la compra."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’achat n’a pas pu aboutir."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "購入を完了できませんでした。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "구매를 완료하지 못했습니다."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "购买未能完成。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "購買未能完成。"
-          }
-        }
-      }
-    },
-    "购买确认中，请稍后再看。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kauf ausstehend. Schau später noch mal."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Purchase pending. Check back later."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compra pendiente. Vuelve más tarde."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Achat en attente. Revenez plus tard."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "購入を確認中です。しばらくしてから確認してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "구매 확인 중입니다. 나중에 다시 확인하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "购买确认中，请稍后再看。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "購買確認中，請稍後再看。"
           }
         }
       }
@@ -8325,54 +9933,54 @@
         }
       }
     },
-    "还没有收藏专辑\n点击专辑右上角的 ☆，即可添加收藏。": {
+    "还没有收藏专辑\n点击专辑详情页上的 ☆，即可添加收藏。": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Noch keine Lieblingsalben\nTippe oben rechts auf ☆, um ein Album zu deinen Favoriten hinzuzufügen."
+            "value": "Noch keine Lieblingsalben\nTippe in der Albumansicht auf ☆, um das Album zu deinen Favoriten hinzuzufügen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No favorite albums yet\nTap ☆ at the top right of an album to add it to Favorites."
+            "value": "No favorite albums yet\nTap ☆ on the album details page to add it to Favorites."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aún no hay álbumes favoritos\nToca ☆ arriba a la derecha de un álbum para añadirlo a favoritos."
+            "value": "Aún no hay álbumes favoritos\nToca ☆ en la página del álbum para añadirlo a favoritos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun album favori\nTouchez ☆ en haut à droite d’un album pour l’ajouter aux favoris."
+            "value": "Aucun album favori\nTouchez ☆ sur la page de l’album pour l’ajouter aux favoris."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "お気に入りのアルバムはまだありません\nアルバム右上の ☆ をタップして、お気に入りに追加してください。"
+            "value": "お気に入りのアルバムはまだありません\nアルバムの詳細画面で ☆ をタップすると、お気に入りに追加できます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "아직 즐겨찾기한 앨범이 없습니다\n앨범 오른쪽 위의 ☆를 탭하여 즐겨찾기에 추가하세요."
+            "value": "아직 즐겨찾기한 앨범이 없습니다\n앨범 상세 화면에서 ☆를 탭하면 즐겨찾기에 추가됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还没有收藏专辑\n点击专辑右上角的 ☆，即可添加收藏。"
+            "value": "还没有收藏专辑\n点击专辑详情页上的 ☆，即可添加收藏。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "還沒有收藏專輯\n點擊專輯右上角的 ☆，即可加入收藏。"
+            "value": "還沒有收藏專輯\n點一下專輯詳細頁上的 ☆，即可加入收藏。"
           }
         }
       }
@@ -8477,6 +10085,266 @@
           "stringUnit": {
             "state": "translated",
             "value": "這首歌曲目前無法播放，可能尚未在你的地區上架。"
+          }
+        }
+      }
+    },
+    "今天听哪张？": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Was läuft heute?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which album today?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué suena hoy?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On écoute quoi ?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日はどの一枚？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘은 어떤 앨범을 들을까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天听哪张？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天聽哪張？"
+          }
+        }
+      }
+    },
+    "选个音乐平台，或者先试听几首。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle einen Musikdienst oder hör erst mal rein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a music service or preview a few tracks."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige un servicio de música o prueba unos temas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez un service de musique ou écoutez quelques extraits."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音楽サービスを選ぶか、まずは試聴してみましょう。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음악 서비스를 선택하거나 먼저 몇 곡을 미리 들어보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选个音乐平台，或者先试听几首。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選個音樂平台，或先試聽幾首歌。"
+          }
+        }
+      }
+    },
+    "连接 Spotify": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotify verbinden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Spotify"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar Spotify"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecter Spotify"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotifyに接続"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotify 연결"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接 Spotify"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接 Spotify"
+          }
+        }
+      }
+    },
+    "请连接": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se connecter"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결해 주세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請連接"
+          }
+        }
+      }
+    },
+    "请在独立的 Side.A Spotify 应用中连接。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich über die separate App Side.A Spotify."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect in the separate Side.A Spotify app."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conéctate desde la app independiente Side.A Spotify."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez-vous dans l’application distincte Side.A Spotify."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のアプリ「Side.A Spotify」で接続してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "별도의 Side.A Spotify 앱에서 연결하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在独立的 Side.A Spotify 应用中连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在獨立的 Side.A Spotify 應用程式中連線。"
           }
         }
       }
@@ -8845,6 +10713,1514 @@
         }
       }
     },
+    "外观": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erscheinungsbild"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aspecto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apparence"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外観"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화면 스타일"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外觀"
+          }
+        }
+      }
+    },
+    "每行数量": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cover pro Zeile"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Covers per row"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Portadas por fila"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pochettes par ligne"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行あたりの枚数"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 줄당 커버 수"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行数量"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行數量"
+          }
+        }
+      }
+    },
+    "随机": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zufällig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Random"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aleatorio"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aléatoire"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランダム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "무작위"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随机"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隨機"
+          }
+        }
+      }
+    },
+    "每屏 1 张": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 pro Bildschirm"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 per screen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 por pantalla"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 par écran"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1画面に1枚"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 화면에 1장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每屏 1 张"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每屏 1 張"
+          }
+        }
+      }
+    },
+    "关注成功": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gefolgt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Following"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Siguiendo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artiste suivi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォローしました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팔로우했어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关注成功"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關注"
+          }
+        }
+      }
+    },
+    "已取消关注": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht mehr gefolgt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unfollowed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dejaste de seguir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suivi annulé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォローを解除しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팔로우를 취소했어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消关注"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消關注"
+          }
+        }
+      }
+    },
+    "收藏成功": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zu Favoriten hinzugefügt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added to Favorites"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se agregó a Favoritos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajouté aux favoris"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りに追加しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기에 추가했어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收藏成功"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加入收藏"
+          }
+        }
+      }
+    },
+    "已取消收藏": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Favoriten entfernt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from Favorites"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se eliminó de Favoritos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retiré des favoris"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お気に入りから削除しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기에서 삭제했어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消收藏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消收藏"
+          }
+        }
+      }
+    },
+    "每行 %lld 张": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pro Zeile"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld per row"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld por fila"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld par ligne"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行に%lld枚"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 줄에 %lld장"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行 %lld 张"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行 %lld 張"
+          }
+        }
+      }
+    },
+    "布局与筛选": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout und Filter"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout and filters"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diseño y filtros"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disposition et filtres"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "レイアウトとフィルタ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "레이아웃 및 필터"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "布局与筛选"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "佈局與篩選"
+          }
+        }
+      }
+    },
+    "CD 架": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD-Regal"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD Shelf"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estante de CD"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Étagère à CD"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD棚"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 선반"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 架"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 架"
+          }
+        }
+      }
+    },
+    "封面墙": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coverwand"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cover Wall"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muro de portadas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mur de pochettes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カバー一覧"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "커버 모아보기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封面墙"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封面牆"
+          }
+        }
+      }
+    },
+    "竖排 CD 架": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vertikales CD-Regal"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vertical CD Shelf"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estante de CD vertical"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Étagère à CD verticale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縦型CD棚"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "세로형 CD 선반"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "竖排 CD 架"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直式 CD 架"
+          }
+        }
+      }
+    },
+    "CD 盒颜色": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD-Hüllenfarbe"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD Case Color"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Color de la caja"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couleur du boîtier"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースの色"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스 색상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 盒颜色"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 盒顏色"
+          }
+        }
+      }
+    },
+    "多彩": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehrfarbig"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multicolor"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multicolor"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multicolore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マルチカラー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "멀티컬러"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多彩"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多彩"
+          }
+        }
+      }
+    },
+    "透明": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transparent"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transparente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transparent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリア"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "투명"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透明"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透明"
+          }
+        }
+      }
+    },
+    "湖绿": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seegrün"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagoon"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verde lago"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vert lagon"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ラグーングリーン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라군 그린"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "湖绿"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "湖綠"
+          }
+        }
+      }
+    },
+    "海蓝": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meerblau"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocean Blue"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Azul océano"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bleu océan"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オーシャンブルー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오션 블루"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海蓝"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "海藍"
+          }
+        }
+      }
+    },
+    "紫罗兰": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Violett"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Violet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Violeta"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Violet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バイオレット"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "바이올렛"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紫罗兰"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紫羅蘭"
+          }
+        }
+      }
+    },
+    "玫瑰粉": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rosa"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rose Pink"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rosa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rose"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローズピンク"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로즈 핑크"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玫瑰粉"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玫瑰粉"
+          }
+        }
+      }
+    },
+    "琥珀黄": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bernsteingelb"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Amber"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ámbar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ambre"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アンバー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "호박색"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "琥珀黄"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "琥珀黃"
+          }
+        }
+      }
+    },
+    "CD 盒外观": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD-Hülle"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD Case Style"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caja del CD"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boîtier CD"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CDケースの外観"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 케이스"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 盒外观"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 盒外觀"
+          }
+        }
+      }
+    },
+    "背面样式": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD-Rückseite"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disc Back"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reverso del CD"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dos du CD"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスクの裏面"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CD 뒷면"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背面样式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背面樣式"
+          }
+        }
+      }
+    },
+    "原色银": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silber"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silver"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plata"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Argent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "シルバー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실버"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原色银"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原色銀"
+          }
+        }
+      }
+    },
+    "镭射": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Holografisch"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Holographic"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Holográfico"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Holographique"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ホログラム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "홀로그램"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "镭射"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雷射"
+          }
+        }
+      }
+    },
+    "拉丝银": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebürstetes Silber"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brushed Silver"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plata cepillada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Argent brossé"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ヘアラインシルバー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "브러시드 실버"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拉丝银"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "髮絲銀"
+          }
+        }
+      }
+    },
+    "珠光": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perlmutt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pearl"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nácar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nacre"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パール"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "펄"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "珠光"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "珠光"
+          }
+        }
+      }
+    },
+    "花影": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blüten"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloom"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Floración"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Floraison"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "花影"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "꽃그림자"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "花影"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "花影"
+          }
+        }
+      }
+    },
+    "青柠": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limette"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lime"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lima"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Citron vert"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라임"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青柠"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "萊姆"
+          }
+        }
+      }
+    },
     "首页": {
       "localizations": {
         "de": {
@@ -8945,6 +12321,110 @@
           "stringUnit": {
             "state": "translated",
             "value": "首頁依最近播放、最近加入、推薦、資料庫歌曲、播放列表和專輯排列；捲到底部繼續載入，點封面即開始播放。未授權時顯示內建示範封面。"
+          }
+        }
+      }
+    },
+    "连接苹果音乐": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接苹果音乐"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接蘋果音樂"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Apple Music"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Musicに接続"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 연결"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar Apple Music"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecter Apple Music"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music verbinden"
+          }
+        }
+      }
+    },
+    "开启你的音乐之旅": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启你的音乐之旅"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟你的音樂之旅"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start your music journey"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音楽の旅を始めよう"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음악 여행을 시작하세요"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comienza tu viaje musical"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commencez votre voyage musical"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starte deine Musikreise"
           }
         }
       }

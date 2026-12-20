@@ -128,10 +128,12 @@ struct MusicCollection {
         check(host.lidOpens == 0 && !host.zm.crateLidWanted,
               "\(label): preparation must not consume the disc animation")
         check(host.music.requested == ["first-playable"], "\(label): skip unavailable first rows")
+        check(host.nowPlayingCollection?.id == "previous", "\(label): retain ownership while preparing")
         host.music.complete(true)
         await load.value
         check(host.lidOpens == 1 && host.zm.crateLidWanted && host.pull == 1,
               "\(label): accepted swipe playback must start the disc animation")
+        check(host.nowPlayingCollection?.id == album.id, "\(label): transfer ownership after acceptance")
         check(host.browseAutoplayID == nil && host.pendingSwipeAutoplayAlbumID == nil,
               "\(label): consume the accepted expansion request")
         host.music.currentSongID = "first-playable"
@@ -141,11 +143,12 @@ struct MusicCollection {
         check(host.zm.playbackStarting == 0, "\(label): release preparation bookkeeping")
     }
 
-    for reason in ["rejected", "changed page", "revisited page", "closing", "dismissed", "cancelled"] {
+    for reason in ["rejected", "superseded", "changed page", "revisited page", "closing", "dismissed", "cancelled"] {
         let host = Host()
         let load = Task { await host.loadPagedCollection(album, cached: songs, generation: 1) }
         await untilWaiting(host)
         switch reason {
+        case "superseded": _ = host.music.reservePlaybackRequest()
         case "changed page": host.selectedCollection = .init(id: "other")
         case "revisited page": host.detailPageLoadGeneration += 1
         case "closing": host.closing = true
@@ -157,6 +160,10 @@ struct MusicCollection {
         await load.value
         check(host.lidOpens == 0 && !host.zm.crateLidWanted,
               "\(reason): a failed or obsolete request must not expand the CD")
+        if reason == "rejected" || reason == "superseded" {
+            check(host.nowPlayingCollection?.id == "previous" && host.browseAutoplayID == nil,
+                  "\(reason): the unplayed album must remain eligible for a future cover tap")
+        }
     }
 
     let browsing = Host()

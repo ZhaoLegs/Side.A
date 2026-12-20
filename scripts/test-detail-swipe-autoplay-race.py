@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
 store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
@@ -20,8 +21,6 @@ loader = blocks.block(library, "private func loadPagedCollection(")
 assert "await music.playWhenReady(" in loader, \
     "page autoplay must use the retrying player entry point"
 method = blocks.block(store, "func playWhenReady")
-wait_method = blocks.block(store, "private func waitForPlaybackRequest").replace("private ", "")
-current_method = blocks.block(store, "func isCurrentPlaybackRequest")
 play_method = blocks.block(store, "func play(_ song:")
 # The production callee now serializes the second handoff itself; this is not a retry stub.
 assert "guard await waitForPlaybackRequest(request) else { return false }" in play_method
@@ -36,12 +35,10 @@ struct MusicCollection {}
 
 @MainActor final class Store {
     var authorized = true
-    var isPreparing = false
-    var playbackPauseRequested = false
+""" + playback_gate_swift(blocks.block) + r"""
     var attempts = 0
     var starts = 0
     var forceHandoffRace = true
-    var playbackErrorRequest = 0
     var pendingUserPlaybackRequest: Int?
     var rejectPlayback = false
     var waitCount = 0
@@ -69,7 +66,7 @@ struct MusicCollection {}
         starts += 1
         return true
     }
-""" + current_method + "\n" + wait_method + "\n" + method + r"""
+""" + method + r"""
 }
 
 @MainActor func run() async {

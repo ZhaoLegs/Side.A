@@ -82,7 +82,9 @@ struct Root: View {
     }
     var body: some View {
         Color.green.ignoresSafeArea()
-            .fullScreenCover(isPresented: $presented) {
+            // Capture the measured window before presentation. A closure with no
+            // state dependency can otherwise retain the 402 x 874 initial stub.
+            .fullScreenCover(isPresented: $presented) { [viewport] in
 ''' + rendering + r'''
                     .presentationBackground(.clear)
                     .interactiveDismissDisabled(true)
@@ -101,6 +103,9 @@ struct Root: View {
                 var rows: [[String: Any]] = []
                 var failures: [String] = []
                 let initial = Metrics.shared.y
+                if let y = initial["header"], abs(y - window.safeAreaInsets.top) > 0.01 {
+                    failures.append("Header must start at the measured window inset")
+                }
                 let samples: [CGFloat] = [0, 0.25, 0.5, 1, 2, 5, 10, 20, 40, 47.75, 48, 48.25,
                                          50, 62, 80, 100, 180, 100, 80, 50, 48.25, 48, 40, 10, 1, 0]
                 for distance in samples {

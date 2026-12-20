@@ -11,14 +11,26 @@ spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 keys = blocks.block(source, "private func keys(").replace("private ", "")
+upgrade = blocks.block(source, "func upgradedFetch(")
+assert "wordTimingUpdated.send(key)" in source and ".onReceive(LyricsStore.shared.wordTimingUpdated)" in source
+assert "let improved = DemoLibrary.playbackLyrics(full, for: song)" in source
 swift = """
 import Foundation
 struct FirstFrameCache {
-""" + keys + r"""
+    var memory: [String: LyricsCacheEntry] = [:]
+""" + keys + "\n" + upgrade + r"""
 }
-let cache = FirstFrameCache()
+var cache = FirstFrameCache()
 let studio = cache.keys("Song", "Artist", album: "Album", duration: 209)
+let marks = (0..<8).map { "[00:0\($0)]<00:0\($0)>word<00:0\($0).50>" }.joined(separator: "\n")
+let precise = LyricsFetch(result: .synced(LyricsParser.parseLRC(marks)), source: LyricsRepository.yrcSource,
+                          recordID: "42", matchedDuration: 209)
+cache.memory[studio[0]] = LyricsCacheEntry(version: LyricsCacheEntry.current, savedAt: Date(), value: precise)
+precondition(cache.upgradedFetch(key: studio[0], title: "Song", artist: "Artist", album: "Album", duration: 209.8) == precise)
+precondition(cache.upgradedFetch(key: studio[0], title: "Other", artist: "Artist", album: "Album", duration: 209) == nil)
+precondition(cache.upgradedFetch(key: studio[0], title: "Song", artist: "Other", album: "Album", duration: 209) == nil)
 for version in ["Live", "Remix", "Remastered 2011", "Clean", "Explicit"] {
+    precondition(cache.upgradedFetch(key: studio[0], title: "Song", artist: "Artist", album: "Album (\(version))", duration: 209) == nil)
     let alternate = cache.keys("Song", "Artist", album: "Album (\(version))", duration: 209)
     guard Set(studio).isDisjoint(with: alternate) else {
         print("FAIL: first-frame memory cache shares studio and \(version)")

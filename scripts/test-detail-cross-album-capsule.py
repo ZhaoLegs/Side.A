@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile production capsule eligibility and label lifecycle; geometry checks are source invariants only."""
+"""Compile production capsule eligibility, label lifecycle and waveform-relative offsets."""
 from pathlib import Path
 import importlib.util, subprocess, tempfile, re
 root = Path(__file__).resolve().parents[1]
@@ -17,7 +17,17 @@ def eligibility(source, name):
     return "func " + name + "(albumIsPlaying: Bool, music: Music, landed: Bool, songs: [Song]?) -> (show: Bool, pulse: Int, title: String?) {\n" + declarations + "\nreturn (showsNowPlayingLabel, " + pulse + ", " + title + ")\n}"
 
 # The overlay still belongs to the waveform capsule and retains its 12pt gap / 24pt height.
-assert ".position(x: screenCenterX, y: -(12 + 12))" in bars
+capsule = b.block(bars, "struct WaveformBar:")
+assert "UIScreen.main" not in capsule and "globalMinX" not in capsule
+assert capsule.count(".overlay(alignment: .top) {") >= 2
+assert ".offset(y: Self.bubbleOffset())" in capsule
+assert ".offset(y: Self.bubbleOffset(hitSlop: NowPlayingGlassLabel.hitSlop))" in capsule
+label = b.block((root / "Vinyl/Vinyl/DesignTokens.swift").read_text(), "struct NowPlayingGlassLabel:")
+assert ".padding(Self.hitSlop)" in label
+hit_slop = re.search(r"static let hitSlop: CGFloat = (\d+)", label).group(1)
+height = re.search(r"\.frame\(height: (\d+)\)", label).group(1)
+bubble_height = re.search(r"static let bubbleHeight: CGFloat = \d+", capsule).group(0)
+bubble_offset = b.block(capsule, "private static func bubbleOffset(").replace("private ", "")
 assert "action: onLabelTap" in bars
 assert "onLabelTap: showsNowPlayingLabel ? onReturnToPlaying : nil" in wave
 assert "nowPlayingArtist: showsNowPlayingLabel && !music.currentArtistDisplay.isEmpty ? music.currentArtistDisplay : nil" in wave
@@ -60,6 +70,14 @@ final class Bubble {
 """ + pulse + r"""
 }
 func check(_ b: @autoclosure () -> Bool, _ s: String) { if !b() { fatalError(s) } }
+enum Geometry {
+""" + bubble_height + "\n" + bubble_offset + r"""
+}
+let slop: CGFloat = """ + hit_slop + "\nlet labelHeight: CGFloat = " + height + r"""
+let top = Geometry.bubbleOffset(hitSlop: slop)
+check(top + slop + labelHeight == -12, "Glass must sit 12 pt above its waveform")
+check(top + 2 * slop + labelHeight < 0, "Tap area must not overlap playback")
+check(Geometry.bubbleOffset() == top + slop, "Scrub and song bubbles must share the same visible top")
 let music = Music()
 let a = Album(music, "A", [Song(id: "A-song")])
 let browsedB = Album(music, "B", [Song(id: "B-song")])
