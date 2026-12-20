@@ -22,7 +22,7 @@ other sources remains subject to the respective providers’ terms.
 
 ## Podium
 
-The vinyl record rendering in `Vinyl/Vinyl/Components/SleeveArtwork.swift` (`VinylDiscView`, `VinylGrooves`) is adapted from Podium (`Podium/Views/VinylView.swift`), https://github.com/mateuszlomni/podium
+The vinyl record rendering in `Side.A/Side.A/Components/SleeveArtwork.swift` (`VinylDiscView`, `VinylGrooves`) is adapted from Podium (`Podium/Views/VinylView.swift`), https://github.com/mateuszlomni/podium
 
 ```
 MIT License

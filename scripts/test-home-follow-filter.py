@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)

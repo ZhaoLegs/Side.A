@@ -1,7 +1,7 @@
 # 原生模拟器录屏
 
 - 视频：[vinyl-native-ios27.mp4](vinyl-native-ios27.mp4)
-- 构建及录制：[Actions 42477404823](https://github.com/ZhaoLegs/vinyl-player/actions/runs/42477404823)
+- 构建及录制：[Actions 42477404823](https://github.com/ZhaoLegs/Side.A/actions/runs/42477404823)
 - 录制源码：`66596571bb9bfec2a2be9e52627cb467ba34bee8`
 - 环境：Xcode 27.1（27A9275），iOS 27.2（24B8117），iPhone 17 Pro 模拟器。
 - 尺寸：1206×2622；时长：9.926667 秒；135 帧，保留原始可变时间戳。

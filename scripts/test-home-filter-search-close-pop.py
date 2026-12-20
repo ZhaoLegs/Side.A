@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 header_start = source.index("private func header(sideTools: Bool) -> some View")
 header_end = source.index("\n\n    private var homeAlbumSortMenu", header_start)
 header = source[header_start:header_end]

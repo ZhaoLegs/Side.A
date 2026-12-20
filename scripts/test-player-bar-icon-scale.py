@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 waveform = source.split("struct WaveformBar: View", 1)[1].split("// MARK: - 迷你播放条", 1)[0]
 
 checks = {

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-model = (root / "Vinyl/Vinyl/Model.swift").read_text()
+model = (root / "Side.A/Side.A/Model.swift").read_text()
 swift = model[:model.index("\n\n/// 分页位置")] + r"""
 
 typealias Single = HomeFeed.SingleVersion

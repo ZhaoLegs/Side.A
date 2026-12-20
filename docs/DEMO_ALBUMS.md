@@ -1,6 +1,6 @@
 # Demo album previews
 
-The current `Vinyl/Vinyl/Resources/DemoAlbums/catalog.json` contains 201 streamed iTunes previews across 175 albums. Each track has three times in seconds. `seconds` is the playable excerpt length, `previewStart` is its location in the original recording, and `fullSeconds` identifies the recording for lyric searches. Keep the cached lyrics on the original timeline. The panel shifts only overlapping lines and their word timings into the clip.
+The current `Side.A/Side.A/Resources/DemoAlbums/catalog.json` contains 201 streamed iTunes previews across 175 albums. Each track has three times in seconds. `seconds` is the playable excerpt length, `previewStart` is its location in the original recording, and `fullSeconds` identifies the recording for lyric searches. Keep the cached lyrics on the original timeline. The panel shifts only overlapping lines and their word timings into the clip.
 
 When replacing a preview URL, verify its timing again. For this catalog the original duration was estimated from the fourth hexadecimal field of `iTunSMPB` divided by the audio sample rate. The AAC edit lists fit integer start times satisfying `(start * 44100) % 1024 == elst.media_time`. This is an observation about these files, not a guarantee for other encoders. Candidate times repeat every 256 seconds. Listening checks resolved the five ambiguous previews to 48 s for Bohemian Rhapsody, 45 s for Sweet Child O' Mine, 0 s for Apocalypse, 48 s for Sign of the Times and 45 s for Money Trees. Zero is valid. Never substitute it for a missing offset.
 
@@ -17,7 +17,7 @@ Shown on home and 收藏 while Apple Music is not authorized (343). Since 347 th
 
 The compositions are all by composers who died before 1910, so they are public domain too. The licence was read from each item's metadata (`licenseurl`) on 2026-11-13.
 
-**Covers** are original artwork generated for Vinyl (`/workspace/demo2/gen.py`, abstract mid-century designs plus composer and title). They are not scans of any record sleeve. They are bundled as `Resources/DemoAlbums/demoN.jpg` (800 px, about 50 KB each, 1.8 MB total). The folder reference now holds only these covers.
+**Covers** are original artwork generated for Side.A (`/workspace/demo2/gen.py`, abstract mid-century designs plus composer and title). They are not scans of any record sleeve. They are bundled as `Resources/DemoAlbums/demoN.jpg` (800 px, about 50 KB each, 1.8 MB total). The folder reference now holds only these covers.
 
 ## URL check
 

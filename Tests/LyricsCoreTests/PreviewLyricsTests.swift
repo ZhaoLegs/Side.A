@@ -14,7 +14,7 @@ final class PreviewLyricsTests: XCTestCase {
         struct Album: Decodable { let tracks: [Track] }
         struct Catalog: Decodable { let albums: [Album] }
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Vinyl/Vinyl/Resources/DemoAlbums/catalog.json")
+            .appendingPathComponent("../../Side.A/Side.A/Resources/DemoAlbums/catalog.json")
         let catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url))
         let tracks = catalog.albums.flatMap(\.tracks)
         XCTAssertFalse(tracks.isEmpty)

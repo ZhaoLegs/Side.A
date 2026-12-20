@@ -3,8 +3,8 @@
 from pathlib import Path
 import importlib.util, subprocess, tempfile, re
 root = Path(__file__).resolve().parents[1]
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-bars = (root / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 identity = b.block(detail, "private var albumIsPlaying:").replace("private ", "")
@@ -22,7 +22,7 @@ assert "UIScreen.main" not in capsule and "globalMinX" not in capsule
 assert capsule.count(".overlay(alignment: .top) {") >= 2
 assert ".offset(y: Self.bubbleOffset())" in capsule
 assert ".offset(y: Self.bubbleOffset(hitSlop: NowPlayingGlassLabel.hitSlop))" in capsule
-label = b.block((root / "Vinyl/Vinyl/DesignTokens.swift").read_text(), "struct NowPlayingGlassLabel:")
+label = b.block((root / "Side.A/Side.A/DesignTokens.swift").read_text(), "struct NowPlayingGlassLabel:")
 assert ".padding(Self.hitSlop)" in label
 hit_slop = re.search(r"static let hitSlop: CGFloat = (\d+)", label).group(1)
 height = re.search(r"\.frame\(height: (\d+)\)", label).group(1)

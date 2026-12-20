@@ -4,8 +4,8 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-crate = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 
 checks = {
     "library_tracks_content_readiness": "@State private var homeCrateContentReady = false" in library,

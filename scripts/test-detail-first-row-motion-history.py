@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
@@ -43,7 +43,7 @@ has_claim = (blocks.block(modifier, "private var hasEntranceClaim").replace("pri
 record = (blocks.block(modifier, "private func recordEntrance").replace("private ", "")
           if "private func recordEntrance" in modifier else "func recordEntrance(_ visible: Bool) {}")
 model = blocks.block(source, "struct TrackRowModel")
-art = (root / "Vinyl/Vinyl/Components/SleeveArtwork.swift").read_text()
+art = (root / "Side.A/Side.A/Components/SleeveArtwork.swift").read_text()
 make_inlay = blocks.block(art, "private func trackInlay(onDisc: Bool)")
 assert "accent: backInlayAccent" in make_inlay and "cover: onDisc ? nil" in make_inlay
 inlay = blocks.block(art, "struct CaseBackTrackInlay:")

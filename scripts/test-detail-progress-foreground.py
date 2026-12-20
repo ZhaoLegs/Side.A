@@ -3,10 +3,10 @@
 from pathlib import Path
 import importlib.util, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
-bars = (root / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
+bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", root / "scripts/check-crate-motion.py")
 blocks = importlib.util.module_from_spec(spec); spec.loader.exec_module(blocks)
 prop = blocks.block(detail, "private var displayPosition:").replace("private ", "")

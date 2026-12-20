@@ -4,13 +4,13 @@ from pathlib import Path
 import runpy
 import subprocess
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 block = runpy.run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]
 library = (root / "Views/LibraryView.swift").read_text()
 art = (root / "Components/SleeveArtwork.swift").read_text()
 crate = (root / "Views/HomeCrateStackView.swift").read_text()
 mini = (root / "Components/PlayerBars.swift").read_text()
-app = (root / "VinylApp.swift").read_text()
+app = (root / "SideAApp.swift").read_text()
 style = block(art, "enum DiscBackStyle:")
 
 # The old editor, its navigation targets and its preview have been retired.

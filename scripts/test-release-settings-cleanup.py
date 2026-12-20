@@ -5,9 +5,9 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-project = (root / "Vinyl/Vinyl.xcodeproj/project.pbxproj").read_text()
-strings = json.loads((root / "Vinyl/Vinyl/Localizable.xcstrings").read_text())["strings"]
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+project = (root / "Side.A/Side.A.xcodeproj/project.pbxproj").read_text()
+strings = json.loads((root / "Side.A/Side.A/Localizable.xcstrings").read_text())["strings"]
 
 settings = library.split("struct SettingsSheet: View {", 1)[1].split(
     "private struct SettingsHeader: View {", 1
@@ -59,6 +59,18 @@ checks = {
     ),
     "retired_audio_labels_and_help_are_unbundled": not any(
         any(label in key for label in removed_labels) for key in strings
+    ),
+    "single_cover_style_has_its_own_section": (
+        'SettingsHeader(L("个性化设置"))' in settings
+        and 'SettingsRow(icon: "text.alignleft", title: L("单张曲目文字"), divider: false)'
+        in settings.split('SettingsHeader(L("个性化设置"))', 1)[1].split('SettingsHeader(', 1)[0]
+        and strings["个性化设置"]["localizations"].keys() == strings["偏好设置"]["localizations"].keys()
+    ),
+    "single_cover_style_preserves_the_original_default": (
+        '@AppStorage(SleeveTrackStyle.key) private var sleeveTrackStyle = SleeveTrackStyle.black' in settings
+        and 'Picker(L("单张曲目文字"), selection: $sleeveTrackStyle)' in settings
+        and 'Text(L("黑色文字")).tag(SleeveTrackStyle.black)' in settings
+        and 'Text(L("黑底点阵")).tag(SleeveTrackStyle.dots)' in settings
     ),
     "supported_preferences_remain": all(
         marker in settings

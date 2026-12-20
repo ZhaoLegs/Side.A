@@ -3,8 +3,8 @@
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-lib=(root/'Vinyl/Vinyl/Views/LibraryView.swift').read_text()
-bridge=(root/'Vinyl/Vinyl/ArtistPileWidgetBridge.swift').read_text()
+lib=(root/'Side.A/Side.A/Views/LibraryView.swift').read_text()
+bridge=(root/'Side.A/Side.A/ArtistPileWidgetBridge.swift').read_text()
 a=lib.index('    private func openWidgetAlbum(');b=lib.index('    /// 迷你播放条点击',a)
 helper=lib[a:b].replace('private func','func',1)
 a=lib.index('enum DetailCloseReason:');b=lib.index('    /// 关注 crate',a)

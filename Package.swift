@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "VinylLyrics",
+    name: "Side.A",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name: "LyricsCore", path: "Vinyl/Vinyl",
+        .target(name: "LyricsCore", path: "Side.A/Side.A",
                 exclude: ["AppleMusicStore.swift", "AppleMusicViews.swift", "Assets.xcassets",
                           "Components", "ContentView.swift", "DesignTokens.swift", "Info.plist",
                           "Model.swift", "RelatedAlbums.swift", "Resources", "Views",
-                          "VinylApp.swift", "Waveform.swift"],
+                          "SideAApp.swift", "Waveform.swift"],
                 sources: ["LyricsData.swift"]),
         .testTarget(name: "LyricsCoreTests", dependencies: ["LyricsCore"]),
         .executableTarget(name: "LyricsLiveChecks", dependencies: ["LyricsCore"],

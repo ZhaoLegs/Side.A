@@ -6,8 +6,8 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-model = (root / "Vinyl/Vinyl/Model.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+model = (root / "Side.A/Side.A/Model.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 
 feed_start = model.index("enum HomeFeed")
 feed_end = model.index("\n\n/// 分页位置", feed_start)

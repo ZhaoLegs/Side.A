@@ -67,7 +67,7 @@ final class ArtworkCache: Sendable {
         sources = [source]
     else:
         sources = [
-            ROOT / "Vinyl/Vinyl/OfficialCoverLookup.swift",
+            ROOT / "Side.A/Side.A/OfficialCoverLookup.swift",
             ROOT / "scripts/official_covers_check.swift",
         ]
     binary = work / "check"

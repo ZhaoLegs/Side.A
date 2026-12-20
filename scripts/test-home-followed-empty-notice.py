@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 start = source.index("private var homeNotice")
 end = source.index("\n    }", start)
 notice = source[start:end]

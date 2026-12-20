@@ -5,12 +5,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 layout = "import Foundation\nimport CoreGraphics\n" + source[source.index("enum CoverWallDensity:"):source.index("struct HomeCoverWall: View")]
 gates = source[source.index("private struct WallEntrance"):source.index("private extension WallEntrance")]
 wall = source.split("struct HomeCoverWall: View", 1)[1].split("\n}", 1)[0]
-assert "firstIndex(in: group * 3, count: items.count, density: density)" in wall
-assert "Button { onOpen(item) }" in wall
+assert "size: layout.visible, count: items.count, phase: patternPhase" in wall
+assert wall.index("coverPress.begin(slot)") < wall.index("coverPress.release { onOpen(item) }")
+assert wall.index(".animationsDisabled()") < wall.index(".scaleEffect(coverPress.target == slot ? Motion.albumPressScale : 1)")
+assert "coverPress.cancel()" in wall.split(".onChange(of: moving)", 1)[1].split("onMotion(busy)", 1)[0]
 assert "HomeCoverWallBand.extending(groups, near: group)" in wall
 assert "HomeCoverWallBand.neighbors(of: firstGroup, count: items.count, density: density," in wall
 assert "visibleGroups: visible, forward: viewport.forward" in wall
@@ -35,18 +37,35 @@ assert "visibleGroups: visibleGroups, viewport: size" in wall and "await plan.re
 assert "AlbumScrollFeedback.row(" in wall and "width: width, columns: density.columns" in wall
 assert "feedback.observe(row: row, scrolling: moving && isActive)" in wall
 assert "AlbumScrollMotion(moving: $moving)" in wall
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 assert "expandedHome = expanded" in library and "landscapeHome" not in library
 assert "var wallLimit: CoverWallDensity { expandedHome ? .seven : .five }" in library
 single = source.split("struct SingleAlbumWall: View", 1)[1].split("\n}", 1)[0]
+active = library.split("let active = zm.tab == .library", 1)[1].split("let motion:", 1)[0]
+assert "!zm.showSettings" in active and "!zm.inlineSearch" in active
 mode = library.split("if wallDensity == .one {", 1)[1].split("} else {", 1)[0]
 assert "SingleAlbumWall(" in mode and "onFocus: focusPreviewAlbum" in mode
+assert "menuSelection: wallMenuSelection.flatMap" in mode and "$0.session == crateCoverSessionID" in mode
+assert "playbackFocusID:" in mode and "playingAlbumID: music.currentQueueAlbumID" in mode
+assert ".onChange(of: playbackFocusID) { _, id in followPlayback(id) }" in single
+assert "guard !Task.isCancelled, items[index(page)].id == current.id" in single
 assert "onPlayedAlbum:" in mode and "nowPlayingCollection = album" in mode
-assert ".ignoresSafeArea(.container, edges: .vertical)" in mode
+assert ".ignoresSafeArea(.all, edges: .vertical)" in mode, "Cover must extend under both bars and keyboard"
+assert "isActive: active" in mode and "covered: zm.showSettings || zm.inlineSearch" in mode
+assert ".allowsHitTesting(zm.tab == .library && !zm.inlineSearch && !zm.presented && !zm.showSettings" in library
+assert "homeIndex(of: focusCrateID, in: items)" in library and "density.centeredOrigin(" in wall
+assert library.count("prepareLayoutSwitch()") == 3 and "wallMenuSelection = nil" in library
+assert "size: layout.visible, phase: patternPhase" in wall
+assert "density.centerIndex(firstGroup: groups.lowerBound" in wall
 assert "ScrollView(.vertical)" in single and ".scrollTargetBehavior(.paging)" in single
 assert ".frame(width: size.width, height: size.height)" in single
 sleeve = source.split("private struct PrintedSleeve: View", 1)[1].split("\n}", 1)[0]
-assert ".scrollDisabled(items.count == 1 || swipe.locksPaging)" in single and "PrintedSleeve(" in single
+assert ".scrollDisabled(items.count == 1 || swipe.locksPaging || covered)" in single and "PrintedSleeve(" in single
+assert "if centered { centeredPage(position) }" in single
+assert ".scrollPosition(id: $scrollTarget, anchor: .top)" in single and ".onGeometryChange(for: Bool.self)" in single
+assert "transaction.scrollContentOffsetAdjustmentBehavior = .disabled" in single
+assert ".onChange(of: covered) { _, _ in withoutAnimation { scrollProxy.scrollTo(page, anchor: .top) }" in " ".join(single.split()), \
+    "Opening and closing search or settings must both restore the same page"
 assert "LinearGradient(" not in single + sleeve, "The tracklist sits directly on the album artwork"
 assert ".ultraThinMaterial" not in wall and ".mask(LinearGradient" not in wall
 assert ".scrollEdgeEffectHidden(zm.tab == .library && !zm.inlineSearch," in library, "Keep the Favorites top edge visible"
@@ -55,8 +74,13 @@ assert "onPlayedAlbum: onPlayedAlbum" in single and "onOpen(" not in single
 assert ".onTapGesture" not in single, "A cover-wide tap would also fire when interacting with lyrics"
 assert ".simultaneousGesture(lyricsSwipe(width: size.width))" in single
 assert "onFocus(current)" in single and "music.play(" not in single and ".skip(" not in single
-assert "feedback.observe(row: position" in single and "warmHomeAppleArtwork(nearby)" in single
-assert ".defaultScrollAnchor(.center)" in single and ".onGeometryChange(for: Bool.self)" in single
+assert "feedback.observe(row: position" in single and ".task(id: nearby)" in single
+assert "(isActive || covered) && abs(position - page) <= 1 ? pixels : nil" in single
+assert "guard isActive else { return [] }" in single, "Retain loaded artwork while pausing neighbor prefetch"
+assert "for request in nearby where request.cached == nil" in single and "await request.load()" in single
+assert "sleeve: request" in sleeve and "refine: settled" not in sleeve
+for view in (single, sleeve):
+    assert "SleeveCoverRequest(item, source: source, pixels:" in view
 assert "HomeCoverWallBand.extending(" not in single
 assert "guard isActive, !moving else { return }" in single and "recenterIfNeeded(scrollProxy)" in single
 zoom = source.split("private struct CoverWallZoom: ViewModifier", 1)[1].split("\n}", 1)[0]
@@ -68,7 +92,7 @@ assert "begin(at: value.startLocation)" in zoom and zoom.count("track(value.magn
 assert "start == nil && density == maximum && value.magnification <= 1" in zoom
 assert "current.resume(at: point.y, visible: presentation.frame)" in zoom
 assert "viewport.scrollY + crop" in wall and ".padding(.top, -crop)" in wall
-tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 assert "static let homeBackground = Color.black" in tokens
 backdrop = library.split('private var homeBody: some View', 1)[1].split('libraryScroller(in: viewport)', 1)[0]
 assert backdrop.index('if homeLayout == .wall ||') < backdrop.index('DS.homeBackground') < backdrop.index('HomeCrateAurora()')
@@ -93,12 +117,12 @@ assert "Text(item.title)" not in sleeve and "Text(item.artist)" not in sleeve
 assert "bars.width == nil ? nil : DS.barButtonSize + tabTop" in library
 assert "onPinch(pinch)" in zoom and "reduceMotion" in zoom
 assert "density != .random" in zoom and "including: enabled ? .all : .subviews" in zoom
-assert "nearby.map { item(at: $0) }" in wall and "onFocus(item(at: index))" in wall
+assert "nearby.map { item(at: $0, origin: origin) }" in wall and "onFocus(item(at: index, origin: origin))" in wall
 resize = library.split("let resize: (CoverWallPinch) -> Void", 1)[1].split("Group {", 1)[0]
 assert "savedWallDensity = pinch.density" in resize and "wallRevealPending = false" in resize
 assert resize.index("savedWallDensity = pinch.density") < resize.index("completeWallPinch(from: source, to: pinch.density)")
 assert "focusPreviewAlbum(crateItems[pinch.focus])" in resize
-assert "pinchOrigin == nil || viewport.hasScrolled" in wall and "viewport.hasScrolled = true" in wall
+assert "placement == nil || viewport.hasScrolled" in wall and "viewport.hasScrolled = true" in wall
 assert "openFromCrate" not in resize and "play(" not in resize
 pager_methods = single[single.index("private var start:"):single.index("var body: some View")].replace("private ", "")
 favorites = library.split("struct CascadeView<Menu: View>: View {", 1)[1].split("\n}", 1)[0]
@@ -114,24 +138,39 @@ slot = next(line.strip() for line in wall.splitlines() if "let slot =" in line).
 artwork = source.split("private struct WallArtwork: View", 1)[1].split("\n}", 1)[0]
 assert "ArtworkCache.homeCrateCoverPixelSize" in artwork and "source.cachedArtwork(for: item)" in artwork
 assert "ShownCover.image(" in artwork and ".animation(" not in artwork
-assert "let warm = Self.cachedPreview(" in artwork and "_preview = State(initialValue: warm)" in artwork
-warm, miss = artwork.split("if let image = bitmap ?? preview {", 1)[1].split("} else {", 1)
+assert "let full = WallImages.pausesRefinement ? nil : sleeve?.cached" in artwork
+assert "_bitmap = State(initialValue: full)" in artwork and "_preview = State(initialValue: needsPreview ? nil : warm)" in artwork
+preview_state = artwork.split("_bitmap = State(initialValue: full)", 1)[1].split("_preview = State(", 1)[0]
+preview_state = "let needsPreview =" + preview_state.split("let needsPreview =", 1)[1]
+warm, miss = artwork.split("if let image = bitmap ?? preview ?? ", 1)[1].split("} else {", 1)
+assert "sleeve?.cached" in warm, "Reused pages need their warm full-size cover before the task restarts"
 assert ".task(" not in warm and "guard bitmap == nil" in warm and "ShownCover.note(" in warm
 assert miss.index("Self.cachedPreview(") < miss.index(".task(id: moving)") < miss.index("homeCrateImage(")
 assert "guard let loaded, !Task.isCancelled, bitmap == nil" in miss
 assert "wallThumbnail(for: url)" in miss and "Color.black" not in miss
 assert "?? DS.homeBackground" in miss
 assert "if moving, ArtworkCache.shared.wallThumbnail(for: url) != nil" in miss
+preview_check = miss[miss.index("var loaded = cached"):miss.index("if loaded == nil, case let .apple")]
+assert "shortEdge(loaded) >= SleeveCoverRequest.shortEdge(cached)" in miss
 assert "source == .local ? side : side * scale" in wall
 body = artwork.split("var body: some View {", 1)[1].split("@ViewBuilder private var cover:", 1)[0]
-request, upgrade = body.split("cover.task(id: request)")
-assert request.count("if ") == 1 and "if case .apple = source {" in request, \
+page_load, grid_load = body.split("\n        } else {", 1)
+assert page_load.index("await sleeve.load()") < page_load.index("while WallImages.pausesRefinement") < page_load.index("bitmap = image")
+assert ".milliseconds(180)" not in page_load and ".contentTransition(.opacity)" in page_load
+assert "shortEdge(image) > SleeveCoverRequest.shortEdge(old)" in page_load and "guard !Task.isCancelled" in page_load
+assert ".onDisappear { bitmap = nil; preview = nil }" in page_load
+request, upgrade = grid_load.split("cover.task(id: request)")
+assert "if " not in request, \
     "Crossing the preview resolution must not replace a mounted Apple cover"
 request_expression = request.split("let request = ", 1)[1].splitlines()[0]
-cache = (root / "Vinyl/Vinyl/AppleMusicViews.swift").read_text()
+cache = (root / "Side.A/Side.A/AppleMusicViews.swift").read_text()
 preview_pixels = int(cache.split("static let homeCrateCoverPixelSize = ", 1)[1].splitlines()[0])
-assert "(bitmap?.cgImage?.width ?? 0) < target" in upgrade
-assert upgrade.index("guard let target = request") < upgrade.index("Task.sleep") < upgrade.index("ArtworkCache.shared.image(")
+full_pixels = int(cache.split("static let persistedMaximumPixel = ", 1)[1].splitlines()[0])
+resolution = source.split("private struct SleeveCoverRequest:", 1)[1].split("static func resolution", 1)[1].split("\n    }", 1)[0]
+assert "shortEdge(bitmap ?? preview) < target" in upgrade
+assert "SleeveCoverRequest(item, source: source, pixels: target)" in upgrade
+assert upgrade.index("guard let target = request") < upgrade.index("Task.sleep") < upgrade.index("await larger.load()")
+assert upgrade.index("while WallImages.pausesRefinement") < upgrade.index("shortEdge(image) >") < upgrade.index("bitmap = image")
 assert upgrade.index("!Task.isCancelled") < upgrade.index("bitmap = image")
 zoom_cells = source.split("private struct ZoomCover: View", 1)[1].split("\n}", 1)[0]
 assert "NSMapTable<NSString, UIImage>.strongToWeakObjects()" in source
@@ -186,9 +225,54 @@ final class Pager {
     var page = 0
     var scrollTarget: Int?
     var origin: Int?
+    var reachedFirstPage = false
+    var menuSelection: Int?
     var focusID: String? = "B"
+    var playbackFocusID: String?
+    var gridReturn: Item?
+    var moving = false, lyricsMounted = false, isActive = true
+    struct Swipe { var hasTouch = false }
+    var swipe = Swipe()
+    func onFocus(_ item: Item) { focusID = item.id }
+    var visibleID: String { items[index(page)].id }
     """ + pager_methods + r"""
 }
+let landing = Pager()
+landing.menuSelection = 2
+precondition(landing.visibleID == "C", "Use the menu target even if an outgoing view reports a stale focus")
+landing.playbackFocusID = "C"
+landing.gridReturn = .init(id: "A")
+precondition(landing.visibleID == "A", "A pinch still lands on the selected tile")
+landing.gridReturn = nil
+landing.menuSelection = nil
+precondition(landing.visibleID == "C", "Already-playing music owns a fresh single page")
+landing.origin = landing.start
+landing.centeredPage(-64)
+precondition(landing.page == 0 && landing.visibleID == "C", "The initial buffer must not report a false selection")
+landing.centeredPage(0)
+landing.centeredPage(1)
+precondition(landing.visibleID == "A", "Browsing must move freely away from the playing album")
+landing.page = -5
+landing.isActive = false
+landing.centeredPage(-4)
+precondition(landing.page == -5, "Keyboard layout must not select the neighboring page")
+landing.followPlayback("B")
+precondition(landing.visibleID == "B" && landing.focusID == "B" && landing.page == -5,
+             "External playback rebases a mounted wall even while another tab covers it")
+landing.focusID = "A"
+landing.keepSelection()
+precondition(landing.visibleID == "A", "Explicitly paging a mini-player sheet still wins on return")
+landing.isActive = true
+landing.followPlayback("C")
+precondition(landing.visibleID == "C", "A new album can arrive with the same page number")
+landing.followPlayback(nil)
+landing.followPlayback("missing")
+landing.moving = true
+landing.followPlayback("A")
+landing.moving = false
+landing.lyricsMounted = true
+landing.followPlayback("B")
+precondition(landing.visibleID == "C", "Pausing, missing albums, manual swipes and lyrics cannot steal the page")
 let pager = Pager()
 pager.origin = pager.start
 precondition(pager.index(0) == 1)
@@ -208,6 +292,8 @@ for count in [2, 3, 7, 48, 175, 5000] {
             loop.scrollTarget = loop.page
             let expected = ((total % count) + count) % count
             precondition(loop.index(loop.page) == expected)
+            let neighbors = Set([(expected + 1) % count, (expected + count - 1) % count])
+            precondition(Set(loop.neighborSlots) == neighbors && loop.neighborSlots.count == neighbors.count)
             loop.recenterIfNeeded(scrollProxy)
             precondition(loop.index(loop.page) == expected && loop.scrollTarget == loop.page,
                          "Recentering must not change the visible album")
@@ -224,7 +310,7 @@ precondition(pager.items[pager.index(-2)].id == "C", "Refresh must preserve the 
 precondition(pager.items[pager.index(-1)].id == "D", "The last album wraps to the first")
 pager.items = [.init(id: "D")]
 pager.keepSelection()
-precondition(pager.index(-2) == 0 && pager.index(0) == 0)
+precondition(pager.index(-2) == 0 && pager.index(0) == 0 && pager.neighborSlots.isEmpty)
 // Map actual cover widths to the closest supported level, in either direction.
 func pinch(_ source: CoverWallDensity, _ scale: CGFloat, _ point: CGPoint = CGPoint(x: 84, y: 390),
            count: Int = 51, first: Int = 0, offset: CGFloat = 0,
@@ -256,7 +342,36 @@ let upright = CGSize(width: 669, height: 951)
 let sideways = CGSize(width: 951, height: 669)
 let portraitWall = CoverWallViewport(size: upright, expanded: true)
 let landscapeWall = CoverWallViewport(size: sideways, expanded: true)
-enum ArtworkCache { static let homeCrateCoverPixelSize = """ + str(preview_pixels) + r""" }
+enum ArtworkCache {
+    static let homeCrateCoverPixelSize = """ + str(preview_pixels) + r"""
+    static let persistedMaximumPixel = """ + str(full_pixels) + r"""
+}
+// Run the mounted tile's cache decisions with the short edge in pixels.
+enum Source { case apple, official, local, placeholder }
+enum SleeveCoverRequest { static func shortEdge(_ edge: Int?) -> Int { edge ?? 0 } }
+func requestsPreview(_ source: Source, _ edge: Int, side: CGFloat, moving: Bool) -> Bool {
+    let warm: Int? = edge, cached = warm, scale: CGFloat = 3
+    let pixels = ArtworkCache.homeCrateCoverPixelSize
+    """ + preview_state + r"""
+    guard needsPreview else { return false }
+    """ + preview_check.replace("if moving { return }", "if moving { return false }") + r"""
+    return loaded == nil
+}
+for source in [Source.apple, .official] {
+    for side in [CGFloat(134), 268] {
+        for edge in [64, 96, 192] {
+            precondition(!requestsPreview(source, edge, side: side, moving: true))
+            precondition(requestsPreview(source, edge, side: side, moving: false))
+        }
+        precondition(!requestsPreview(source, 448, side: side, moving: false))
+    }
+}
+precondition(!requestsPreview(.local, 64, side: 134, moving: false))
+func resolution""" + resolution + r"""
+}
+precondition(resolution(CGSize(width: 402, height: 874), scale: 3) == 1536)
+precondition(resolution(CGSize(width: 720, height: 375), scale: 2) == 1440)
+precondition(resolution(CGSize(width: 375, height: 720), scale: 2) == 1440)
 func refinement(_ grid: CoverWallViewport, refine: Bool) -> Int? {
     let target = Int((grid.canvas.width / 5 * grid.scale * 3).rounded(.up))
     return """ + request_expression + r"""
@@ -296,6 +411,61 @@ precondition(legacyNine == .seven && legacyNine.rawValue == "seven")
 precondition(legacyNine.limited(to: .five) == .five && legacyNine.limited(to: .seven) == .seven)
 precondition(CoverWallDensity(rawValue:"six") == .seven && CoverWallDensity(rawValue:"unknown") == nil)
 for viewport in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669), CGSize(width: 402, height: 874)] {
+    // Density menus must land on the same album, including across the seam,
+    // on a partial row, and after scrolling the scaled, unfolded canvas.
+    let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+    let layout = CoverWallViewport(size: viewport, expanded: true)
+    // A mixed wall must put the requested artwork in a middle column,
+    // never in a side cell of a double-height band.
+    for phase in 0..<6 {
+        for count in [1, 2, 3, 4, 7, 89, 240] {
+            for selected in [0, count / 2, count - 1] {
+                let level = CoverWallDensity.random
+                let placement = level.centeredOrigin(selected, count: count, size: layout.visible, phase: phase)!
+                let side = layout.visible.width / 3
+                var top = -placement.crop * side
+                var found = false
+                for band in 0..<12 {
+                    let tiles = HomeCoverWallBand.layout(band, count: count, phase: phase)
+                    if case let .row(indices) = tiles {
+                        if abs(top + side / 2 - layout.visible.height / 2) < 0.001 {
+                            let slot = indices[indices.count / 2]
+                            precondition((placement.index + slot) % count == selected)
+                            found = true
+                        }
+                        top += side
+                    } else { top += 2 * side }
+                    if count < 3 { break }
+                }
+                precondition(found)
+                if count >= 3 {
+                    let offset = (CGFloat(96 * 4) + placement.crop) * side
+                    let center = level.centerIndex(firstGroup: -96, scrollY: offset, size: layout.visible,
+                                                   count: count, phase: phase)
+                    precondition((placement.index + center) % count == selected)
+                }
+            }
+        }
+    }
+    for level in levels.dropFirst() {
+        for count in [1, 2, 3, 4, 6, 7, 89, 240] {
+            for selected in [0, count / 2, count - 1] {
+                let start = level.centeredOrigin(selected, count: count, size: viewport)!
+                let side = viewport.width / CGFloat(level.columns)
+                let tile = CoverWallPinch(from: level, at: center, size: viewport, count: count,
+                                          first: start.index, scrollY: start.crop * side, maximum: .seven)!
+                precondition(tile.focus == selected)
+                precondition(abs(tile.fromFrame.midX - center.x) < 0.001 && abs(tile.fromFrame.midY - center.y) < 0.001)
+                guard count >= level.columns else { continue }
+                for rows in [-5, 0, 7] {
+                    let offset = (CGFloat(96 * 3 + rows) + start.crop) * side / layout.scale
+                    let slot = level.centerIndex(firstGroup: -96, scrollY: offset, size: layout.visible, count: count)
+                    let expected = ((selected + rows * level.columns) % count + count) % count
+                    precondition((start.index + slot) % count == expected)
+                }
+            }
+        }
+    }
     let grid = CoverWallPinch(from: .three, at: CGPoint(x: 44, y: 150), size: viewport,
                               count: 89, first: 4, maximum: .seven)!
     precondition(!grid.opensPage(at: grid.frame(scale: 1.30).width))
@@ -338,6 +508,9 @@ for viewport in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669
                 let start = drag.fromFrame.offsetBy(dx: CGFloat(column - 1) * side, dy: 0)
                 let end = plan.toFrame.offsetBy(dx: CGFloat(column - 1) * plan.toFrame.width, dy: 0)
                 precondition(abs(end.midX - viewport.width / 2) < 0.001 && abs(end.midY - viewport.height / 2) < 0.001)
+                precondition(plan.halftoneProgress(in: plan.toFrame) == 1)
+                precondition(back.halftoneProgress(in: back.toFrame) == 0)
+                var lastTone: CGFloat = 0
                 for step in 0...20 {
                     let t = CGFloat(step) / 20
                     let s = side + (end.width - side) * t
@@ -347,6 +520,14 @@ for viewport in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669
                     precondition(tile.index == expected && tile.frame.width == tile.frame.height)
                     let backFrame = reverse.frame(scale: s / end.width)
                     precondition(near(backFrame, tile.frame), "Shrinking should retrace the same tile")
+                    // Only the touched cover gets the dots, including either outside column.
+                    precondition(near(drag.pageTile(in: f), tile.frame))
+                    precondition(near(reverse.pageTile(in: backFrame), tile.frame))
+                    let tone = drag.halftoneProgress(in: f)
+                    precondition(abs(tone - reverse.halftoneProgress(in: backFrame)) < 0.00001)
+                    precondition(tone >= lastTone && tone - lastTone < 0.2, "Halftone jumped during a pinch")
+                    if step == 10 { precondition(tone > 0 && tone < 1) }
+                    lastTone = tone
                     for backTile in reverse.tiles(in: backFrame) {
                         if let forward = tiles.first(where: { near($0.frame, backTile.frame) }) {
                             precondition(forward.index == backTile.index, "No swaps during the return pinch")
@@ -389,6 +570,13 @@ for viewport in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669
             let scale = 0.22 + CGFloat(step) * 0.075
             let center = CGPoint(x: viewport.width / 2, y: touch.y)
             let f = drag.frame(scale: scale)
+            let tone = drag.halftoneProgress(in: f)
+            precondition((0...1).contains(tone))
+            if level == .five || level == .seven || f.width <= viewport.width / 3 {
+                precondition(tone == 0, "Grid-to-grid zoom must preserve unfiltered covers")
+            } else if f.width >= max(viewport.width, viewport.height) {
+                precondition(tone == 1, "Overzoom must keep the single-cover colour")
+            }
             precondition(abs(f.midX - center.x) < 0.001, "Lateral translation while zooming")
             let ratio = f.width / drag.fromFrame.width
             if (viewport.width/7...max(viewport.width,viewport.height)).contains(drag.fromFrame.width * scale) {
@@ -443,8 +631,13 @@ for viewport in [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669
         let visible = drag.frame(scale: level == .one ? 0.85 : 1.12)
         interrupted.resume(at: touch.y, visible: visible)
         precondition(near(interrupted.frame(scale: 1), visible))
+        let resumed = interrupted.halftoneProgress(in: interrupted.frame(scale: 1))
+        precondition(abs(resumed - drag.halftoneProgress(in: visible)) < 0.00001)
+        let cancelled = interrupted.frame(scale: drag.fromFrame.width / visible.width)
+        precondition(abs(interrupted.halftoneProgress(in: cancelled) - (level == .one ? 1 : 0)) < 0.00001)
     }
 }
+print("PASS: continuous halftone, touched tile, reverse pinch, cancellation and grid-only zoom")
 precondition(pinch(.five, 1.7)?.density == .three && pinch(.three, 0.5)?.density == .five)
 // The last grid cannot shrink even for a single frame while fingers are down.
 for (maximum, size) in [(CoverWallDensity.five, CGSize(width: 402, height: 874)),

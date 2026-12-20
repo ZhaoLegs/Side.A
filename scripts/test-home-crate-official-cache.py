@@ -4,9 +4,9 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-artwork = (root / "Vinyl/Vinyl/AppleMusicViews.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-crate = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+artwork = (root / "Side.A/Side.A/AppleMusicViews.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 
 
 def block(source, marker):

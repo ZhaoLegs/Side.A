@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 model = (root / "Model.swift").read_text()
 store = (root / "AppleMusicStore.swift").read_text()
 start = store.index("@MainActor\nfinal class HomeSingleGroup")

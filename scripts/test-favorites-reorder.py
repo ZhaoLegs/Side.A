@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 library = (root / "Views/LibraryView.swift").read_text()
 motion = library.split("private struct CascadeReorder {", 1)[1].split("\n}", 1)[0]
 source = library.split("struct CascadeView<Menu: View>", 1)[1]

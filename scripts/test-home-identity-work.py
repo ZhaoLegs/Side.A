@@ -9,8 +9,8 @@ root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
-feed = motion.block((root / "Vinyl/Vinyl/Model.swift").read_text(), "enum HomeFeed")
-cover = motion.block((root / "Vinyl/Vinyl/OfficialCoverLookup.swift").read_text(), "enum OfficialCoverText")
+feed = motion.block((root / "Side.A/Side.A/Model.swift").read_text(), "enum HomeFeed")
+cover = motion.block((root / "Side.A/Side.A/OfficialCoverLookup.swift").read_text(), "enum OfficialCoverText")
 # Count executions of the actual expensive transform, not calls to the cache API.
 cover = cover.replace("let clean = arabicMonths(cleanTitle(value))",
                       "canonicalRuns += 1\n        let clean = arabicMonths(cleanTitle(value))")

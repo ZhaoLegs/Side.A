@@ -4,8 +4,8 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 detail_start = detail.index("private func detailMenu")
 detail_end = detail.index("\n\n    private func realRow", detail_start)

@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 
 settings_start = source.index("func setAutoNextAlbum(_ on: Bool)")
 settings_end = source.index("\n    /// When browsing detail albums horizontally", settings_start)

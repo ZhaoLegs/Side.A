@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 start = source.index("    private func prepareHomeCrateArtwork() async {")
 end = source.index("    private func receivePreparedHomeCrateSnapshot", start)
 block = source[start:end]

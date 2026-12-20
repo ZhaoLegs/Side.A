@@ -4,9 +4,9 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 settings_start = library.index("SettingsRow(icon: \"square.stack\", title: L(\"专辑播完后接着播放下一张\")")
 settings_end = library.index("\n\n                    // t741u", settings_start)

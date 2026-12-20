@@ -8,8 +8,8 @@ import tempfile
 from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
-detail = (Path(sys.argv[1]) if len(sys.argv) > 1 else root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-bars = (root / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+detail = (Path(sys.argv[1]) if len(sys.argv) > 1 else root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)

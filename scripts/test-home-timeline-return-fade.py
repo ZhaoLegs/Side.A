@@ -3,7 +3,7 @@
 from pathlib import Path
 import importlib.util, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
-s = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+s = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec); spec.loader.exec_module(blocks)
 state = blocks.block(s, "struct HomeTimelineReturnState")

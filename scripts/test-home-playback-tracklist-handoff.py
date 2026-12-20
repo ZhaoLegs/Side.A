@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 mini_start = source.index("private var miniSuggestion:")
 mini_end = source.index("\n    /// t158u：首页无内容", mini_start)

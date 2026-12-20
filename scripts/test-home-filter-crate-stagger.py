@@ -4,8 +4,8 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-crate = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 
 stack_start = library.index("HomeCrateStackView(items:")
 stack_end = library.index("\n            .overlay {", stack_start)

@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 failed = []
 
@@ -38,10 +38,10 @@ check("slide_chrome_keeps_captured_bottom_inset",
 check("native_viewport_uses_stationary_host_for_rotation",
       "let size = pageSize(in: host.size)" in container and "viewport?.size" in container)
 check("player_lock_helpers_still_present",
-      "private var dismissBarOffset" in (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-      and "private func beginDismissDrag(" in (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text())
+      "private var dismissBarOffset" in (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+      and "private func beginDismissDrag(" in (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text())
 
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 check("moving_sheet_has_no_safe_area_expanders", "edges: sheet ? .all : .top" not in detail
       and detail.count("edges: sheet ? [] : .top") == 2)
 check("slide_chrome_keeps_captured_top_inset",

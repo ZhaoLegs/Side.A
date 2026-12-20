@@ -2,7 +2,7 @@
 """Keep the follows and favorites empty copy on one shared vertical anchor."""
 from pathlib import Path
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 
 def block(marker: str) -> str:

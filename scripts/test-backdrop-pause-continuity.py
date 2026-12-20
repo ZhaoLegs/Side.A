@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 
 def block(marker):

@@ -3,8 +3,8 @@
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 
 def block(source: str, marker: str) -> str:

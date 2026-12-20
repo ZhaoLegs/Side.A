@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
@@ -53,6 +53,7 @@ enum JewelCase {{
 {block(art, "struct JewelCaseFit ")}
 {block(optics, "struct JewelCaseOrbit ")}
 {block(optics, "struct JewelCaseTurn ")}
+{block(optics, "struct JewelCaseModel ")}
 struct DetailSizing {{
     var splitDetail = true
     var crateCase = true
@@ -193,6 +194,21 @@ let rect = JewelCase.detailCaseRect
 let depth = JewelCase.caseDepth * JewelCase.detailK
 for i in 0...720 {
     let turn = JewelCaseTurn(degrees: Double(i) / 4)
+    // Compare every corner of the shared renderer against the original
+    // detail camera. Use the rear plane's own outside-facing coordinates.
+    let model = JewelCaseModel(detail: turn)
+    let side: JewelCaseOrbit.Face = turn.rear ? .back : .face
+    let face = ProjectionTransform(model.plane(side))
+    if turn.showsFace {
+        for x in [CGFloat.zero, rect.width] {
+            for y in [CGFloat.zero, rect.height] {
+                let old = project(turn.face, x + rect.minX, y + rect.minY)
+                let new = project(face, x, y)
+                precondition(hypot(old.x - new.x, old.y - new.y) < 0.001, "Changed detail pose")
+            }
+        }
+    }
+    if i == 360 { precondition(model.visible(.left) && !model.visible(.face) && !model.visible(.back)) }
     if i == 0 || i == 720 { precondition(turn.face.isIdentity && !turn.showsSpine) }
     if i == 360 { precondition(!turn.showsFace && turn.showsSpine) }
     guard turn.showsFace else { precondition(turn.showsSpine); continue }
@@ -209,6 +225,35 @@ for i in 0...720 {
     let hitX = x + (x - turn.eyeX) * turn.recess / turn.eyeZ
     precondition(abs(hitX + JewelCase.discOffsetX) < 0.0001)
 }
+// Exercise the shared box at shelf scale and a full free rotation.
+for step in 0...360 {
+    let q = simd_quatf(angle: Float(step) * .pi / 180, axis: SIMD3(0,1,0))
+        * simd_quatf(angle: -0.48, axis: SIMD3(1,0,0))
+    let center = CGPoint(x: 191.5, y: 341.25)
+    let scale: CGFloat = 0.69
+    let box = JewelCaseModel(width: rect.width, rotation: q, center: center, scale: scale, perspective: 0)
+    func checkEdge(_ a: JewelCaseOrbit.Face, _ x: CGFloat, _ y: CGFloat,
+                   _ b: JewelCaseOrbit.Face, _ u: CGFloat, _ v: CGFloat) {
+        let one = project(ProjectionTransform(box.plane(a)), x, y)
+        let two = project(ProjectionTransform(box.plane(b)), u, v)
+        precondition(hypot(one.x - two.x, one.y - two.y) < 0.0001, "Six-face shell seam")
+    }
+    for y in [CGFloat.zero, box.height] {
+        checkEdge(.face, 0, y, .left, box.depth, y)
+        checkEdge(.face, box.width, y, .right, 0, y)
+        checkEdge(.back, 0, y, .right, box.depth, y)
+        checkEdge(.back, box.width, y, .left, 0, y)
+    }
+    for x in [CGFloat.zero, box.width] {
+        checkEdge(.face, x, 0, .top, x, box.depth)
+        checkEdge(.face, x, box.height, .bottom, x, 0)
+        checkEdge(.back, box.width - x, 0, .top, x, 0)
+        checkEdge(.back, box.width - x, box.height, .bottom, x, box.depth)
+    }
+    let middle = project(ProjectionTransform(box.hinge), box.width / 2, box.height / 2)
+    precondition(hypot(middle.x - center.x, middle.y - center.y) < 0.0001)
+}
+print("PASS: shared six-face shell, all detail camera angles and a full shelf rotation")
 print("PASS: both faces join the spine and the hub stays centred in the bore")
 """
 with tempfile.TemporaryDirectory(prefix="vinyl-lid-motion-") as temp:

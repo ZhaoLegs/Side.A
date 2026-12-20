@@ -3,12 +3,12 @@ name: Sheet transition regression
 on:
   push:
     paths:
-      - "Vinyl/Vinyl/Views/LibraryView.swift"
+      - "Side.A/Side.A/Views/LibraryView.swift"
       - "scripts/test-sheet-open-transition.py"
       - ".github/workflows/sheet-transition.yml"
   pull_request:
     paths:
-      - "Vinyl/Vinyl/Views/LibraryView.swift"
+      - "Side.A/Side.A/Views/LibraryView.swift"
       - "scripts/test-sheet-open-transition.py"
       - ".github/workflows/sheet-transition.yml"
 

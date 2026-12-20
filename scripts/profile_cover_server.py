@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @lru_cache(maxsize=200)
 def cover(index, side):
-    path = ROOT / "Vinyl/Vinyl/Assets.xcassets" / f"cover_{index % 28 + 1:02}.imageset"
+    path = ROOT / "Side.A/Side.A/Assets.xcassets" / f"cover_{index % 28 + 1:02}.imageset"
     source = next(path.glob("*.png"))
     image = Image.open(source).convert("RGB").resize((side, side), Image.Resampling.LANCZOS)
     output = BytesIO()

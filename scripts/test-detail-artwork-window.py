@@ -5,7 +5,7 @@ import importlib.util
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 library = (root / "Views/LibraryView.swift").read_text()
 views = (root / "AppleMusicViews.swift").read_text()
 sleeve = (root / "Components/SleeveArtwork.swift").read_text()

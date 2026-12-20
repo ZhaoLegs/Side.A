@@ -26,7 +26,7 @@
 
 录制脚本实际截取 Chromium 渲染结果，按 1/60 秒时间采样编码为 MP4；它是确定性帧导出，不能用来证明设备实时达到 60fps。
 
-SwiftUI 项目为 `Vinyl/Vinyl.xcodeproj`，需要 Xcode 27 SDK。源码同步了尺寸、动作时长、翻面和系统栏显隐；原生弹簧与网页关键帧插值仍有差别。已通过 GitHub Actions 在 macOS 上完成 Xcode 27.1 Release 构建，录制使用 iOS 27.2 的 iPhone 17 Pro 模拟器。
+SwiftUI 项目为 `Side.A/Side.A.xcodeproj`，需要 Xcode 27 SDK。源码同步了尺寸、动作时长、翻面和系统栏显隐；原生弹簧与网页关键帧插值仍有差别。已通过 GitHub Actions 在 macOS 上完成 Xcode 27.1 Release 构建，录制使用 iOS 27.2 的 iPhone 17 Pro 模拟器。
 
 ## Xcode 原生录屏
 

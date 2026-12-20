@@ -5,7 +5,7 @@ No simulator/device UI is used. The recognizers' minimumDistance is checked sepa
 from pathlib import Path
 import importlib.util,re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-s=(root/'Vinyl/Vinyl/Views/AlbumDetailView.swift').read_text()
+s=(root/'Side.A/Side.A/Views/AlbumDetailView.swift').read_text()
 spec=importlib.util.spec_from_file_location('blocks',Path(__file__).with_name('check-crate-motion.py'))
 blocks=importlib.util.module_from_spec(spec);spec.loader.exec_module(blocks)
 cover=blocks.block(s,'private var coverPull: some Gesture')

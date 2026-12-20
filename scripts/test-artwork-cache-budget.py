@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/AppleMusicViews.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/AppleMusicViews.swift").read_text()
 
 
 def block(marker):

@@ -7,7 +7,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 sources = {
-    root / "Vinyl/Vinyl/Views/LibraryView.swift": [
+    root / "Side.A/Side.A/Views/LibraryView.swift": [
         'music.errorMessage = L("暂无可播放的歌曲")',
         'L("尚未连接 Apple Music\\n点击下方授权按钮，连接你的音乐资料库。")',
         'L("Apple Music 访问受限\\n当前设备限制了 Apple Music 的访问权限。")',
@@ -19,7 +19,7 @@ sources = {
         'L("连接 Apple Music") + "\\n" + L("连接后，你在 Side.A 上收藏的专辑将显示在这里。")',
         'L("还没有收藏专辑\\n点击专辑详情页上的 ☆，即可添加收藏。")',
     ],
-    root / "Vinyl/Vinyl/Views/AlbumDetailView.swift": [
+    root / "Side.A/Side.A/Views/AlbumDetailView.swift": [
         'Text(L("暂无可播放的歌曲"))',
         'L("暂无歌词")',
         'L("歌词加载失败\\n点击重试")',
@@ -36,7 +36,7 @@ missing = [
     if needle not in path.read_text()
 ]
 
-catalog = json.loads((root / "Vinyl/Vinyl/Localizable.xcstrings").read_text())
+catalog = json.loads((root / "Side.A/Side.A/Localizable.xcstrings").read_text())
 required_keys = [
     "尚未连接 Apple Music\n点击下方授权按钮，连接你的音乐资料库。",
     "Apple Music 访问受限\n当前设备限制了 Apple Music 的访问权限。",

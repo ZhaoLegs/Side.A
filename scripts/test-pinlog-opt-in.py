@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 start = source.index("enum PinLog {")
 end = source.index("\n}", start) + 3
 block = source[start:end]

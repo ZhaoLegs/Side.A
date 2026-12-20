@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (root / "Components/PlayerBars.swift").read_text()
 detail = (root / "Views/AlbumDetailView.swift").read_text()
 start = source.index("struct WaveformAxis {")

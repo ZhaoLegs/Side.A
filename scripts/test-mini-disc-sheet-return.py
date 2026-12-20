@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 scroller = source.split("private func libraryScroller(", 1)[1]
 scroller = scroller.split("@ViewBuilder private var crateOrGrid", 1)[0]
 expressions = re.findall(r"hideDisc:\s*([^,\n]+)", scroller)

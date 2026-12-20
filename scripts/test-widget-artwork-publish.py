@@ -7,10 +7,10 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("--source", type=Path, default=root / "Vinyl/Vinyl/ArtistPileWidgetBridge.swift")
+parser.add_argument("--source", type=Path, default=root / "Side.A/Side.A/ArtistPileWidgetBridge.swift")
 args = parser.parse_args()
 bridge = args.source.read_text()
-shared = (root / "Vinyl/WidgetShared/ArtistPileSnapshot.swift").read_text()
+shared = (root / "Side.A/WidgetShared/ArtistPileSnapshot.swift").read_text()
 production = (
     bridge[:bridge.index("    static func open(")]
     + r'''

@@ -2,7 +2,7 @@
 """Keep diagonal and vertical shelves and the cover wall on the shared Home host without the retired carousel."""
 from pathlib import Path
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 
 def block(marker: str) -> str:

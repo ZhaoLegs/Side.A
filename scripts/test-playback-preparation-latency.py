@@ -7,8 +7,8 @@ import tempfile
 from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
@@ -58,7 +58,7 @@ enum PlaybackFailureLog { static func record(_ error: Error, stage: String) {} }
         active = value
     }
 }
-""" + "\n@MainActor\n" + motion.block((root / "Vinyl/Vinyl/PlaybackMemory.swift").read_text(), "enum PlaybackPerformance") + "\n" + motion.block(source, "struct PlaybackFailureNotice") + "\n" + motion.block(source, "enum MusicRequestFailure") + audio_session + r"""
+""" + "\n@MainActor\n" + motion.block((root / "Side.A/Side.A/PlaybackMemory.swift").read_text(), "enum PlaybackPerformance") + "\n" + motion.block(source, "struct PlaybackFailureNotice") + "\n" + motion.block(source, "enum MusicRequestFailure") + audio_session + r"""
 enum MusicAuthorization {
     enum Status { case authorized, denied }
     static var currentStatus = Status.authorized

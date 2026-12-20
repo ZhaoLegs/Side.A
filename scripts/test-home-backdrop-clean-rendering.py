@@ -4,8 +4,8 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 home_marker = "private struct HomeCrateAlbumBackdrop"
 home_start = library.index(home_marker)

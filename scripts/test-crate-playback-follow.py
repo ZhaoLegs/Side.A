@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 for marker in ("struct CratePlaybackSelection", "struct CratePlaybackFollowState", "func focus(on"):
     assert marker in source, f"Missing playback-to-crate behavior: {marker}"
 

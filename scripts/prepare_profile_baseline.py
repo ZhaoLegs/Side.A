@@ -26,7 +26,7 @@ def main():
     if archive.wait():
         raise RuntimeError("git archive failed")
     source = OUTPUT / "Vinyl/Vinyl"
-    shutil.copy2(ROOT / "Vinyl/Vinyl/GridScrollProbe.swift", source / "GridScrollProbe.swift")
+    shutil.copy2(ROOT / "Side.A/Side.A/GridScrollProbe.swift", source / "GridScrollProbe.swift")
     replace(source / "AppleMusicStore.swift", "= HomeCache.load()",
             "= GridScrollProfile.collections() ?? HomeCache.load()")
     replace(source / "VinylApp.swift", "scenePhase == .active, !recordingDemo",

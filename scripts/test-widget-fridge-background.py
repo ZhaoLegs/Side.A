@@ -3,8 +3,8 @@
 from pathlib import Path
 import hashlib, json
 root = Path(__file__).resolve().parents[1]
-view = (root / "Vinyl/SideAWidget/ArtistPileWidgetView.swift").read_text()
-case = (root / "Vinyl/WidgetShared/WidgetJewelCase.swift").read_text()
+view = (root / "Side.A/SideAWidget/ArtistPileWidgetView.swift").read_text()
+case = (root / "Side.A/WidgetShared/WidgetJewelCase.swift").read_text()
 start = view.index("struct VintageFridgeBackground: View")
 background = view[start:]
 assert "VintageFridgeBackground()" not in view[:start]

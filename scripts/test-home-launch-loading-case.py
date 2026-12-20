@@ -8,9 +8,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-content = (root / "Vinyl/Vinyl/ContentView.swift").read_text()
-guide = (root / "Vinyl/Vinyl/Views/MusicServiceGuide.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+content = (root / "Side.A/Side.A/ContentView.swift").read_text()
+guide = (root / "Side.A/Side.A/Views/MusicServiceGuide.swift").read_text()
 presentation = content.split("enum AppLaunchPresentation {", 1)[1].split("\n}", 1)[0]
 screen = content.split("private struct AppLaunchScreen: View {", 1)[1].split("\n}", 1)[0]
 
@@ -26,16 +26,16 @@ shelf_ready = readiness_callback("zoomModel.homeStartupReady")
 crate = source.split("private var crateOrGrid: some View", 1)[1].split("// 320:", 1)[0]
 host = source.split("private var homeHost: some View", 1)[1].split("private var gridScroll", 1)[0]
 
-launch = plistlib.loads((root / "Vinyl/Vinyl/Info.plist").read_bytes())
-spotify = plistlib.loads((root / "Vinyl/Spotify/Info.plist").read_bytes())
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
-spotify_app = (root / "Vinyl/Spotify/SpotifyApp.swift").read_text()
-tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
-storyboard = ET.parse(root / "Vinyl/Vinyl/Resources/LaunchScreen.storyboard").getroot()
+launch = plistlib.loads((root / "Side.A/Side.A/Info.plist").read_bytes())
+spotify = plistlib.loads((root / "Side.A/Spotify/Info.plist").read_bytes())
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
+spotify_app = (root / "Side.A/Spotify/SpotifyApp.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
+storyboard = ET.parse(root / "Side.A/Side.A/Resources/LaunchScreen.storyboard").getroot()
 logo = storyboard.find(".//imageView[@id='launch-logo']")
 constraints = {c.attrib["id"]: c.attrib for c in storyboard.findall(".//constraint")}
-colors = json.loads((root / "Vinyl/Vinyl/Assets.xcassets/LaunchBackground.colorset/Contents.json").read_text())
-logos = root / "Vinyl/Vinyl/Assets.xcassets/SideAWordmark.imageset"
+colors = json.loads((root / "Side.A/Side.A/Assets.xcassets/LaunchBackground.colorset/Contents.json").read_text())
+logos = root / "Side.A/Side.A/Assets.xcassets/SideAWordmark.imageset"
 catalog = json.loads((logos / "Contents.json").read_text())
 wordmark = ET.parse(logos / "Side.A.svg").getroot()
 

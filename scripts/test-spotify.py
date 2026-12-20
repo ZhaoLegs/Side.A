@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-spotify = root / "Vinyl/Spotify"
+spotify = root / "Side.A/Spotify"
 sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
 with tempfile.TemporaryDirectory(prefix="sidea-spotify-") as work:
     binary = Path(work) / "check"

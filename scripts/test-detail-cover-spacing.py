@@ -5,7 +5,7 @@ from runpy import run_path
 import sys
 
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (root / "Views/AlbumDetailView.swift").read_text()
 library = (root / "Views/LibraryView.swift").read_text()
 home = (root / "Views/HomeCrateStackView.swift").read_text()

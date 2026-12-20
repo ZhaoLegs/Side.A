@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
-wall = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+wall = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 assert "struct SleeveLyricsChange" in wall, "A cached song currently appears on top of the outgoing lyrics"
 swift = """
 import Foundation

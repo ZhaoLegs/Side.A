@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 start = source.index("private var homeSortTimelineCollection: MusicCollection?")
 end = source.index("\n    /// t158u：首页无内容", start)
 year_label = source[start:end]
@@ -50,7 +50,7 @@ checks = {
             for layout in (modern, legacy)),
     "only_shows_on_standard_home_shelf": "zm.tab == .library && homeLayout == .shelf" in source.split("private var reservesHomeTimeline: Bool {")[1].split("}")[0]
     and player.count("if reservesHomeTimeline {") == 2,
-    "detail_no_longer_owns_year_label": "releaseYearLabel" not in (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text(),
+    "detail_no_longer_owns_year_label": "releaseYearLabel" not in (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text(),
 }
 
 failed = [name for name, passed in checks.items() if not passed]

@@ -6,13 +6,13 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 assert "func resumeRememberedPlayback(" in source, "No explicit playback bookmark restoration"
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 method = blocks.block(source, "func resumeRememberedPlayback(")
-models = (root / "Vinyl/Vinyl/PlaybackMemory.swift").read_text().replace("import MusicKit", "")
+models = (root / "Side.A/Side.A/PlaybackMemory.swift").read_text().replace("import MusicKit", "")
 swift = r"""
 import Foundation
 struct MusicItemID: Codable, Sendable, Equatable { let rawValue: String }

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-snapshot = (root / "Vinyl/WidgetShared/ArtistPileSnapshot.swift").read_text()
+snapshot = (root / "Side.A/WidgetShared/ArtistPileSnapshot.swift").read_text()
 swift = snapshot + r'''
 
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -174,8 +174,8 @@ with tempfile.TemporaryDirectory(prefix="vinyl-cover-grid-") as tmp:
     subprocess.run(["swiftc", "-O", str(source), "-o", str(directory / "test")], check=True)
     subprocess.run([str(directory / "test")], check=True)
 
-view = (root / "Vinyl/SideAWidget/ArtistPileWidgetView.swift").read_text()
-bridge = (root / "Vinyl/Vinyl/ArtistPileWidgetBridge.swift").read_text()
+view = (root / "Side.A/SideAWidget/ArtistPileWidgetView.swift").read_text()
+bridge = (root / "Side.A/Side.A/ArtistPileWidgetBridge.swift").read_text()
 assert "ArtistPileGridLayout(" in view
 assert "ArtistPileFlipTimeline.frames(" in view and "policy: .after(" in view
 assert "SearchArtistPileLayout" not in view and "WidgetJewelCase(" not in view

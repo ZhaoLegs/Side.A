@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 panel_start = source.index("struct LyricsPanel: View")
 panel_end = source.index("\nprivate struct LyricHeightKey", panel_start)
 panel = source[panel_start:panel_end]

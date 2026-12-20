@@ -7,13 +7,13 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-app = root / "Vinyl/Vinyl"
+app = root / "Side.A/Side.A"
 detail = (app / "Views/AlbumDetailView.swift").read_text()
 home = (app / "Views/LibraryView.swift").read_text()
 guide = (app / "Views/AlbumGestureHint.swift").read_text()
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
 
-assert "DetailHintHistory.reset()" in (app / "VinylApp.swift").read_text()
+assert "DetailHintHistory.reset()" in (app / "SideAApp.swift").read_text()
 assert "coverTapped(user: false)" not in detail and "simulatedPress" not in detail
 assert "music.play" not in guide and "onToggleArtwork" not in guide
 assert ".allowsHitTesting(false)" in guide and ".task(id: target)" in guide

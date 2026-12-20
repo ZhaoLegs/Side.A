@@ -3,8 +3,8 @@
 from pathlib import Path
 import subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 state = source.split("// BEGIN DETAIL CLOSE ROUTING\n", 1)[1].split("// END DETAIL CLOSE ROUTING", 1)[0]
 assert "allowsSheetPullDismiss: zm.sheetEntry" in source
 assert "isHomeSurface(" in source
@@ -80,6 +80,9 @@ assert "zm.extPushP = 1" not in rest
 assert "two taps. First pull only" in source
 assert "if displayedPulled == c.id" in source
 assert "assignPulled(c.id, animated: true)" in source
+favorite_tap = source.split("private func tap(_ c: MusicCollection)", 1)[1].split("private func putBack()", 1)[0]
+assert favorite_tap.count("OpenHaptic.fire()") == 1
+assert favorite_tap.index("onOpen(c)") < favorite_tap.index("OpenHaptic.fire()") < favorite_tap.index("assignPulled(c.id")
 assert "every 收藏 tap opens the sheet" not in source
 assert "openAsSheet(c, startPlayback: true)" in source
 assert "openAsSheet(c, startPlayback: false)" in source
@@ -95,7 +98,7 @@ assert "openCollection(c)" in open_at
 assert "openCollection(collection, startPlayback: false)" not in source
 assert "if landed || !presented || closing { return }" not in source
 assert "if landed || closing { return }" in source
-content = (root / "Vinyl/Vinyl/ContentView.swift").read_text()
+content = (root / "Side.A/Side.A/ContentView.swift").read_text()
 assert "zm.tab = .library" not in content.split("private struct FavoritesHost", 1)[1].split("struct SimplePage", 1)[0]
 assert "kind: .openAt(c, r)" in content.split("private struct FavoritesHost", 1)[1]
 harness = r"""

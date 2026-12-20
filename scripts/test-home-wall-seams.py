@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-app = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+app = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (app / "Views/HomeCrateStackView.swift").read_text()
 tokens = (app / "DesignTokens.swift").read_text()
 assert ".modifier(WallTileClip(side: side))" in source

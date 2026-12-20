@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import re
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 start = source.index("struct DemoModeBanner: View")
 end = source.index("\n/// 343", start)
 banner = source[start:end]

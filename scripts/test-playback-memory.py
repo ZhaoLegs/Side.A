@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-path = root / "Vinyl/Vinyl/PlaybackMemory.swift"
+path = root / "Side.A/Side.A/PlaybackMemory.swift"
 assert path.exists(), "Playback progress has no durable bookmark storage"
 source = path.read_text().replace("import MusicKit", "")
 swift = r"""

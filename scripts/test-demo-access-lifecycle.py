@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 assert "enum DemoPresentationPolicy" in source, \
     "Missing preview policy for fresh authorized users and revoked access"
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))

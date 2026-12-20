@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 start = source.index("struct WaveformBar: View")
 end = source.index("\n    private var shown:", start)
 waveform = source[start:end]

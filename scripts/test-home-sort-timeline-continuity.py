@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 spec = importlib.util.spec_from_file_location(
     "motion", Path(__file__).with_name("check-crate-motion.py")
 )
@@ -65,6 +65,7 @@ members = block("private var homeSortTimelineValue: String?")
 members += "\n" + block("private var timelineSort: HomeAlbumSort")
 # The harness uses a class in place of SwiftUI's View struct. Give the binding
 # explicit self captures, leaving the actual getter and setter unchanged.
+members += "\n" + block("private func prepareLayoutSwitch(")
 selection = block("private var homeLayoutSelection: Binding<HomeLayout>")
 members += "\n" + block("private var homeLayout: HomeLayout")
 members += "\n" + selection.replace("get: {", "get: { [self] in").replace("set: {", "set: { [self]")
@@ -130,6 +131,7 @@ struct Zoom {
     var homeCratePreview = true
 }
 struct Music {
+    var isPlaying = false
     var authorized = true
     var homeLoadedOnce = true
     var showingDemo = false
@@ -182,6 +184,9 @@ final class Home {
     var homeCrateSnapshotReady = false
     var homeCrateContentReady = false
     var focusCrateID: String?
+    var resolvedPlayingCollection: MusicCollection?
+    let homeCrateCoverSessionID = UUID()
+    var wallMenuSelection: (session: UUID, index: Int)?
     var focusHomeID: String?
     var cratePlaybackSelection: Selection?
     var suggestedCollection: MusicCollection? {
@@ -209,9 +214,10 @@ func album(_ id: String, year: Int?) -> MusicCollection {
     return value
 }
 
-check(HomeLayout.allCases == [.shelf, .vertical, .wall], "both shelves precede the wall in the layout menu")
-check(HomeLayout.available(onDuo: false) == HomeLayout.allCases, "phones retain all three layouts")
-check(HomeLayout.available(onDuo: true) == [.shelf, .wall], "Duo hides only the vertical shelf")
+check(HomeLayout.allCases == [.shelf, .vertical, .wall], "legacy vertical preferences must remain decodable")
+for isDuo in [false, true] {
+    check(HomeLayout.available(onDuo: isDuo) == [.shelf, .wall], "only the shelf and wall are offered")
+}
 check(HomeLayout.allCases.map(\.title) == ["CD 架", "竖排 CD 架", "封面墙"], "each layout needs its own title")
 check(HomeLayout.allCases.map(\.systemImage) == ["square.stack.3d.down.right", "square.stack", "square.grid.2x2"],
       "each layout needs its own menu icon")
@@ -219,6 +225,26 @@ layoutDefaults.set(true, forKey: "vinyl.homeCoverWall")
 check(HomeLayout.saved == .wall, "existing wall users retain their legacy preference")
 layoutDefaults.set("vertical", forKey: HomeLayout.key)
 check(HomeLayout.saved == .vertical, "restore the saved vertical shelf")
+let playingHome = Home()
+playingHome.homeItems = [album("a", year: 2019), album("b", year: 2021), album("c", year: 2023)]
+playingHome.savedHomeLayout = .shelf
+playingHome.focusCrateID = "a"
+playingHome.music.isPlaying = true
+playingHome.resolvedPlayingCollection = playingHome.homeItems[2]
+playingHome.homeLayoutSelection.wrappedValue = .wall
+check(playingHome.focusCrateID == "c" && playingHome.wallMenuSelection?.index == 2,
+      "switching from the shelf should center the playing CD, even after browsing away")
+playingHome.focusCrateID = "b"
+playingHome.homeLayoutSelection.wrappedValue = .shelf
+check(playingHome.focusCrateID == "c", "return to the playing CD on the shelf")
+playingHome.focusCrateID = "a"
+playingHome.music.isPlaying = false
+playingHome.homeLayoutSelection.wrappedValue = .wall
+check(playingHome.wallMenuSelection?.index == 0, "paused browsing retains the selected CD")
+playingHome.music.isPlaying = true
+playingHome.resolvedPlayingCollection = album("filtered", year: 1984)
+playingHome.homeLayoutSelection.wrappedValue = .shelf
+check(playingHome.focusCrateID == "a", "a filtered-out CD must not replace a visible selection")
 let duo = Home()
 duo.isDuo = true
 check(duo.homeLayout == .shelf && duo.homeLayoutSelection.wrappedValue == .shelf,
@@ -228,7 +254,9 @@ duo.homeLayoutSelection.wrappedValue = .shelf
 check(duo.savedHomeLayout == .vertical && !duo.shelfRevealPending && duo.wallLaunch,
       "reselecting the fallback must not overwrite the saved layout or replay the entrance")
 duo.isDuo = false
-check(duo.homeLayout == .vertical && HomeLayout.saved == .vertical, "the saved vertical shelf is intact on a phone")
+check(duo.homeLayout == .shelf && duo.homeLayoutSelection.wrappedValue == .shelf
+      && duo.savedHomeLayout == .vertical && HomeLayout.saved == .vertical,
+      "phones also display the horizontal shelf without rewriting the legacy preference")
 duo.isDuo = true
 duo.homeLayoutSelection.wrappedValue = .wall
 check(duo.savedHomeLayout == .wall && duo.homeLayout == .wall && duo.revealOnFirstFrame == (true, false),
@@ -304,16 +332,11 @@ for origin in [HomeLayout.shelf, .wall] {
     home.wallRevealPending = false
     home.shelfRevealPending = false
     home.homeLayoutSelection.wrappedValue = .vertical
-    check(home.revealOnFirstFrame == (false, true) && home.homeLayout == .vertical,
-          "entering the vertical shelf from either other layout arms only its own entrance")
-    home.shelfRevealPending = false
-    home.homeLayoutSelection.wrappedValue = .vertical
-    check(!home.shelfRevealPending, "reselecting the vertical shelf must not replay the entrance")
-    check(!home.displayed && !home.reservesHomeTimeline && home.displayedDate == nil,
-          "the vertical shelf hides the timeline and releases its space")
-    check(abs(home.thumbOffset - 52) < 0.001, "the vertical shelf retains the focused CD's thumb position")
-    home.homeLayoutSelection.wrappedValue = origin
-    check(home.reservesHomeTimeline == (origin == .shelf), "restore the rail only for the diagonal shelf")
+    check(home.savedHomeLayout == origin && home.homeLayout == origin && !home.wallRevealPending && !home.shelfRevealPending,
+          "a stale vertical choice must leave the current layout and entrance unchanged")
+    check(home.reservesHomeTimeline == (origin == .shelf) && home.displayedDate == (origin == .shelf ? "2021" : nil),
+          "a stale layout choice must keep the focused year and rail on the CD shelf only")
+    check(abs(home.thumbOffset - 52) < 0.001, "the focused CD must retain its thumb position")
     home.zm.tab = .favorites
     check(!home.reservesHomeTimeline && home.displayedDate == nil, "the rail must stay off Favorites")
     home.zm.tab = .library
@@ -326,8 +349,8 @@ home.homeLayoutSelection.wrappedValue = .wall
 check(home.homeLayout == .wall && home.revealOnFirstFrame == (false, false),
       "Reduce Motion must bypass the wall entrance")
 home.homeLayoutSelection.wrappedValue = .vertical
-check(home.homeLayout == .vertical && home.revealOnFirstFrame == (false, false),
-      "Reduce Motion must bypass the vertical entrance")
+check(home.homeLayout == .wall && !home.wallRevealPending && !home.shelfRevealPending,
+      "Reduce Motion must also ignore the hidden vertical choice")
 home.homeLayoutSelection.wrappedValue = .shelf
 check(home.homeLayout == .shelf && home.revealOnFirstFrame == (false, false),
       "Reduce Motion must bypass the shelf entrance")

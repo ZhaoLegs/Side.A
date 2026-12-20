@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Explicit home cover taps switch albums, retaining playback intent during warmup."""
+"""Home tap playback handoff and single-cover focus after mini-player dismissal."""
 import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec); spec.loader.exec_module(blocks)
 layouts = " ".join(blocks.block(source, "private var crateOrGrid:").split())
@@ -14,6 +14,9 @@ wall, shelf = layouts.split("case .wall:", 1)[1].split("case .shelf, .vertical:"
 assert "HomeCoverWall(" in wall and "onOpen: openFromCrate" in wall
 assert "onFocus: focusPreviewAlbum" in wall.split("SingleAlbumWall(", 1)[1].split("HomeCoverWall(", 1)[0]
 assert "HomeCrateStackView(" in shelf and "onOpen: openFromCrate" in shelf
+closing = blocks.block(source, ".onChange(of: closing)")
+closed = blocks.block(source.split(closing, 1)[1], ".onChange(of: presented)")
+assert "if !open { miniWallEntryID = nil" in " ".join(closed.split())
 methods = "\n".join(blocks.block(source, marker).replace("private ", "") for marker in [
     "private func openFromCrate(", "private func hidesCurrentPlayback(",
     "private func focusPreviewAlbum(", "private var suggestedCollection:", "private var idleHomeAlbum:",
@@ -23,6 +26,7 @@ methods = "\n".join(blocks.block(source, marker).replace("private ", "") for mar
     "private func waitForLanding()", "private func shouldAutoplay(", "private func finishCoverPlayback(",
     "private var autoplayControlsPending:",
 ])
+methods += "\nfunc closingChanged(_ closing: Bool) {" + closing.split("_, closing in", 1)[1]
 swift = r"""
 import Foundation
 import QuartzCore
@@ -43,6 +47,7 @@ struct MusicCollection {
 }
 enum DemoLibrary { static func isDemo(_ c: MusicCollection) -> Bool { false } }
 enum DemoMode { static let enabled = false }
+enum CoverWallDensity { case one, three }
 """ + blocks.block(source, "enum HomeLayout:") + r"""
 @MainActor enum DetailHintHistory {
     enum Scope { case preview, connected }
@@ -117,8 +122,8 @@ enum AlbumData { static let featuredIndex = 0 }
     }
 }
 @MainActor final class Zoom {
-    enum Tab { case library }
-    let tab = Tab.library, inlineSearch = false, homeCratePreview = true
+    enum Tab { case library, favorites }
+    var tab = Tab.library, inlineSearch = false, homeCratePreview = true, detailPaged = false
     var homeSingleGroups = [String: SingleGroup]()
     struct Artwork { var image: Int? }
     var miniArtwork: Artwork?
@@ -134,6 +139,8 @@ enum AlbumData { static let featuredIndex = 0 }
 }
 @MainActor final class Host {
     var homeLayout = HomeLayout.shelf
+    var wallDensity = CoverWallDensity.one
+    var miniWallEntryID: String?
     let music = Music(), zm = Zoom()
     var homeItems = [MusicCollection]()
     let homeHoldsDemoWhileLoading = false
@@ -196,6 +203,7 @@ enum AlbumData { static let featuredIndex = 0 }
                  advancing.collectionSongs?.last?.id == "remix" && advancing.targetKey == nil)
     precondition(advancing.music.requestID == 0 && advancing.music.played.isEmpty &&
                  advancing.music.currentSongID == "remix" && advancing.music.isPlaying)
+    precondition(advancing.miniWallEntryID == nil, "Shelf details do not own a wall return")
     // On the one-cover wall, A is still playing after the swipe to B.
     // Once paused the bar previews B. A late focus callback must not retarget
     // the tap, but resuming A while the sheet warms should locate the live song.
@@ -225,11 +233,51 @@ enum AlbumData { static let featuredIndex = 0 }
         precondition(paused.opens == [target.id] && paused.collectionSongs?.first?.id == target.tracks[0].id,
                      "Preview must open tapped B unless A resumed, got \(paused.opens)")
         precondition(paused.zm.miniEntryAlbumID == (resume ? a.id : nil))
+        precondition(paused.miniWallEntryID == target.id, "Record the resolved mini album, including a paused preview")
+        paused.zm.detailPaged = true
+        paused.selectedCollection = c
+        paused.closingChanged(true)
+        precondition(paused.focusCrateID == c.id && paused.miniAlbum?.id == (resume ? a.id : c.id),
+                     "Only a paused bar should preview the page on return")
         paused.focusPreviewAlbum(a)
         precondition(paused.miniAlbum?.id == a.id && paused.nowPlayingCollection?.id == a.id &&
                      paused.music.currentSongID == a.tracks[0].id && paused.music.isPlaying == resume &&
                      paused.music.position == 42.5 && paused.music.requestID == 0 && paused.music.played.isEmpty)
     }
+    // A plays, B is on the wall, and the user pages the mini detail to C.
+    // Only a committed close on the original single-cover surface can move B.
+    p.cache[a.id] = a.tracks
+    let mini = queue(on: a)
+    mini.homeLayout = .wall
+    mini.music.collections = [a, b, c]
+    mini.homeItems = [a, b, c]
+    mini.focusPreviewAlbum(b)
+    mini.openNowPlaying()
+    await drain()
+    precondition(mini.miniWallEntryID == a.id && mini.selectedCollection?.id == a.id)
+    mini.closingChanged(true)
+    precondition(mini.focusCrateID == b.id, "Dismissal without paging must preserve the current cover")
+    mini.zm.detailPaged = true
+    mini.selectedCollection = c
+    mini.closingChanged(false)
+    precondition(mini.focusCrateID == b.id, "Cancelled dismissal must not move the wall")
+    mini.zm.inlineSearch = true
+    mini.closingChanged(true)
+    mini.zm.inlineSearch = false
+    mini.zm.tab = .favorites
+    mini.closingChanged(true)
+    mini.zm.tab = .library
+    mini.wallDensity = .three
+    mini.closingChanged(true)
+    mini.wallDensity = .one
+    mini.homeItems = [a, b]
+    mini.closingChanged(true)
+    precondition(mini.focusCrateID == b.id, "Other surfaces and filtered-out albums must not move the wall")
+    mini.homeItems = [a, b, c]
+    mini.closingChanged(true)
+    precondition(mini.focusCrateID == c.id && mini.miniAlbum?.id == a.id &&
+                 mini.music.requestID == 0 && mini.music.played.isEmpty,
+                 "Returning to the browsed album must leave the live queue alone")
     p.cache.removeAll()
     // Selecting a followed album while the first cold sheet is pending must
     // preserve the latest request instead of invalidating A and discarding B.
@@ -278,10 +326,12 @@ enum AlbumData { static let featuredIndex = 0 }
                  "A stale open must not supersede or block a newer user operation")
     p.cache.removeAll()
     let preview = Host()
+    preview.homeLayout = .wall
     preview.openAsSheet(b, startPlayback: false)
     await until { p.waiting[b.id] != nil }
     p.release(b); await drain()
-    precondition(preview.opens == [b.id] && preview.music.played.isEmpty, "Mini-player preview stays browsing only")
+    precondition(preview.opens == [b.id] && preview.music.played.isEmpty, "A regular preview stays browsing only")
+    precondition(preview.miniWallEntryID == nil, "A regular sheet must not claim a mini-player return")
     let playing = Host()
     playing.music.isPlaying = true
     p.cache[b.id] = b.tracks
@@ -315,6 +365,7 @@ enum AlbumData { static let featuredIndex = 0 }
         precondition(DetailHintHistory.events.count == 1)
         precondition(DetailHintHistory.events[0] == (layout == .wall ? .wall : .shelf, warm ? .preview : .connected))
         precondition(switching.opens == [b.id] && switching.nowPlayingCollection?.id == b.id)
+        precondition(switching.miniWallEntryID == nil, "A cover tap must not claim a mini-player return")
         precondition(switching.music.played == ["B-second"] && switching.expansions == [b.id],
                      "Switch once to the first playable song, regardless of track cache state")
         precondition(switching.music.releases == [1] && switching.zm.playbackStarting == 0)
@@ -377,7 +428,7 @@ enum AlbumData { static let featuredIndex = 0 }
     await until { dismissed.music.pendingRequest == nil }
     precondition(dismissed.music.played.isEmpty && dismissed.nowPlayingCollection?.id == a.id,
                  "Closing the sheet before its songs arrive must preserve the previous album")
-    print("PASS: all home layouts, warm + cold switching, playable selection, same album, cancellation, browsing, handoff")
+    print("PASS: all home layouts, warm + cold switching, mini-player wall return, cancellation, browsing, handoff")
 }
 Task { await run(); exit(0) }
 dispatchMain()

@@ -4,9 +4,9 @@ from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 toggles = store[store.index("func toggleFollow(artistName:"):store.index("func refreshNewReleases")]
 unfollow = toggles[:toggles.index("let generation = accessGeneration")]
 helper = store[store.index("private func applyUnfollowToHome("):store.index("func toggleFollow(artistName:")]

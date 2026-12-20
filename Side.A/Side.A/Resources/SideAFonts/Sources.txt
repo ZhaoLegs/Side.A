@@ -1,0 +1,14 @@
+Punctum Bold — The Punctum Project Authors, SIL Open Font License 1.1
+https://github.com/sundyme/punctum
+
+Dotted Songti Circle Regular — wixette, GNU GPL v2
+https://github.com/wixette/dotted-chinese-fonts
+Original release v0.1, derived from WenQuanYi Bitmap Song.
+Sources: https://github.com/wixette/dotted-chinese-fonts/tree/ae60462b56/converter
+
+Side A Dots Kana and Side A Dots Hangul — subsets of Tenten v0.100, SIL Open Font License 1.1
+https://github.com/linyiru/tenten/releases/tag/v0.100
+Copyright 2026 The Tenten Project Authors. See Tenten/OFL.txt and Tenten/LICENSES/.
+FontTools static instances at ROND 100, wght 650 from TentenJP-Full.ttf
+(kana and additional CJK glyphs) and TentenKR-KSX.ttf (Hangul).
+Renamed for Side.A. Existing Latin and Han glyphs are excluded.

@@ -5,8 +5,8 @@ import plistlib
 import sys
 
 
-info = plistlib.loads((Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Info.plist").read_bytes())
-project = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl.xcodeproj/project.pbxproj").read_text()
+info = plistlib.loads((Path(__file__).resolve().parents[1] / "Side.A/Side.A/Info.plist").read_bytes())
+project = (Path(__file__).resolve().parents[1] / "Side.A/Side.A.xcodeproj/project.pbxproj").read_text()
 portrait = ["UIInterfaceOrientationPortrait"]
 ipad = portrait + [
     "UIInterfaceOrientationPortraitUpsideDown",
@@ -14,8 +14,8 @@ ipad = portrait + [
     "UIInterfaceOrientationLandscapeRight",
 ]
 
-src = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
-app = (src / "VinylApp.swift").read_text()
+src = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
+app = (src / "SideAApp.swift").read_text()
 root = (src / "ContentView.swift").read_text()
 home = (src / "Views/LibraryView.swift").read_text()
 checks = {

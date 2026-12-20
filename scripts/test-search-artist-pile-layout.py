@@ -4,9 +4,9 @@ from pathlib import Path
 import subprocess, tempfile
 
 root = Path(__file__).resolve().parents[1]
-layout = (root / "Vinyl/WidgetShared/SearchArtistPileLayout.swift").read_text()
-view = (root / "Vinyl/SideAWidget/ArtistPileWidgetView.swift").read_text()
-lib = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+layout = (root / "Side.A/WidgetShared/SearchArtistPileLayout.swift").read_text()
+view = (root / "Side.A/SideAWidget/ArtistPileWidgetView.swift").read_text()
+lib = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 assert "struct SearchArtistPile" not in lib, "current search page must stay unchanged"
 assert "struct SearchArtistGroup" in lib
@@ -21,7 +21,7 @@ assert layout.count("peekSlots") >= 2
 assert "(-1.00, -1.00,  16)" in layout
 assert "families" not in layout
 assert "ArtistPileGridLayout(" in view, "the Widget renders the current cover grid"
-assert ".supportedFamilies([.systemMedium, .systemLarge])" in (root / "Vinyl/SideAWidget/SideAWidget.swift").read_text()
+assert ".supportedFamilies([.systemMedium, .systemLarge])" in (root / "Side.A/SideAWidget/SideAWidget.swift").read_text()
 
 swift = r'''
 import Foundation

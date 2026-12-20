@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source_root = root / "Vinyl/Vinyl"
+source_root = root / "Side.A/Side.A"
 catalog_path = source_root / "Localizable.xcstrings"
 catalog = json.loads(catalog_path.read_text())
 strings = catalog["strings"]

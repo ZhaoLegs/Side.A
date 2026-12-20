@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-crate = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 spec = importlib.util.spec_from_file_location("crate_motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)

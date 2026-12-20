@@ -5,9 +5,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-model = (root / "Vinyl/Vinyl/Model.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-bridge = (root / "Vinyl/Vinyl/ArtistPileWidgetBridge.swift").read_text()
+model = (root / "Side.A/Side.A/Model.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+bridge = (root / "Side.A/Side.A/ArtistPileWidgetBridge.swift").read_text()
 feed = model[model.index("enum HomeFeed"):model.index("\n\n/// 分页位置")]
 start = bridge.index("    private struct Picked")
 selection = bridge[start:bridge.index("    private static func coverFileName", start)]

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Side.A · 液体唱片实验</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:black;color:#f2f0ed;display:grid;place-content:center;min-height:100svh;gap:clamp(18px,5vh,54px)}
+main{width:min( calc(100vw - 44px),74svh,780px);aspect-ratio:1;position:relative;touch-action:none;cursor:grab;user-select:none}
+main:active{cursor:grabbing}
+canvas,main svg{position:absolute;width:100%;height:100%;pointer-events:none}
+nav{display:flex;gap:18px;justify-content:center}
+button{width:44px;height:44px;border:0;border-radius:50%;background:#1c1b1a;color:inherit;display:grid;place-items:center;cursor:pointer}
+button:hover{background:#363638}
+button svg{width:21px;height:21px}
+#play{background:#f2f0ed;color:black}
+#play[aria-pressed=true] .start,#play[aria-pressed=false] .stop{display:none}
+</style>
+<main aria-label="液体唱片，可拖动旋转">
+<canvas></canvas>
+<svg viewBox="-500 -500 1000 1000" fill="#f2f0ed" text-anchor="middle" font-family="-apple-system,Helvetica,sans-serif">
+<g fill="#26241f" font-family="Helvetica, sans-serif">
+<rect x="-100" y="-102" width="200" height="204" stroke="#393830" stroke-width="1.3" fill="none"/>
+<text y="-56" font-size="33" font-weight="800" letter-spacing="-1.4">Side.A</text>
+<text y="53" font-size="11" font-weight="700" letter-spacing="2">WATERLINES</text>
+<text y="76" font-size="9" letter-spacing="1">STEREO   /   33 ⅓ RPM</text>
+<text x="-128" y="6" font-size="17" font-weight="bold">01</text>
+<text x="128" y="6" font-size="17" font-weight="bold">B</text>
+</g>
+</svg>
+</main>
+<nav>
+<button id="shake" title="激起水波" aria-label="激起水波"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 9Q7 4 12 9T22 9M2 16Q7 11 12 16T22 16"/></svg></button>
+<button id="play" title="旋转或暂停（无音频）" aria-label="旋转" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path class="start" d="M6 3L21 12 6 21Z"/><path class="stop" d="M5 3H10V21H5ZM14 3H19V21H14Z"/></svg></button>
+<button id="reset" aria-label="复位" title="复位"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8.3 8.3 0 1 1 5 17M4 4V10H10"/></svg></button>
+</nav>
+<script id="material" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+uniform float size,disc,flowTime;
+uniform sampler2D ink;
+out vec4 color;
+float hash(vec2 p){
+ vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+ q+=dot(q,q.yzx+33.33);
+ return fract((q.x+q.y)*q.z);
+}
+float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p);
+ f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+            mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y)-.5;
+}
+float cloud(vec2 p){
+ float n=0.,w=.58;
+ for(int i=0;i<5;i++){
+  n+=noise(p)*w;
+  p=mat2(1.66,1.2,-1.2,1.66)*p+4.83;
+  w*=.55;
+ }
+ return n;
+}
+float bell(float x,float w){return exp(-x*x/(w*w));}
+void main(){
+ vec2 p=(2.*gl_FragCoord.xy/size-1.)*vec2(1.,-1.);
+ float r=length(p),px=2./size;
+ if(r>1.){color=vec4(0.,0.,0.,1.);return;}
+ float grain=hash(floor(gl_FragCoord.xy))-.5;
+ vec2 q=mat2(cos(disc),-sin(disc),sin(disc),cos(disc))*p;
+
+
+ // Two depths of suspended pigment share the tracer field.
+ vec2 radial=q/max(.01,r), tangent=vec2(-radial.y,radial.x);
+ float t=flowTime*.1;
+ float z=r-t;
+ vec2 drift=vec2(sin(t*1.7),cos(t*1.43));
+ vec2 base=radial*1.85+drift*.38;
+ float fold=cloud(base+z*.8);
+ vec2 axis=radial+tangent*(.24*fold+.21*(r-.8)+.035*sin(z*6.));
+ float fine=cloud(axis*18.+z*2.);
+ float thread=cloud(axis*72.+z*4.);
+ vec2 uv=.5+.5*q+tangent*(fine*.015+thread*.006);
+ float dye=textureLod(ink,uv,1.75).r;
+ float haze=textureLod(ink,uv,3.6).r;
+ float depth=1.-exp(-2.4*(.25*dye+.75*haze));
+ // Patchy radial pulses travel through the more persistent outer wash.
+ float stream=cloud(base*1.26+vec2(2.8*z,-1.4*z)+5.);
+ float gate=smoothstep(-.18,.27,stream+.42*fold);
+ float crest=exp(2.55*(cos(10.*(z+.29*fold+.1*fine+.13*stream)) - 1.));
+ float front=r-.84+.19*gate*crest+.43*fold+.074*fine+.029*thread+.11*(depth-.32);
+ float pool=cloud(base*1.7+drift+.65*z);
+ float bloom=bell(front,.116+.11*pool);
+ float tail=bell(front+.057,.16)*depth;
+ float lip=bell(front-.038,.051)*(.22+pool*.35);
+ float wash=(.44+.57*pool+.23*fine)*bloom+lip+.47*tail;
+ float fibres=.20*depth*(1.+fine+thread)*smoothstep(.41,.82,r);
+ float pigment=clamp(wash*(1.-.46*gate)+fibres+.63*gate*crest*smoothstep(.36,.67,r),0.,.94);
+ float light=dot(p,vec2(-.51,-.86));
+ float tint=cloud(q*3.)+.27*fold;
+ vec3 blue=mix(vec3(.037,.235,.54),vec3(.146,.496,.797),.51+.3*light+.42*tint);
+ vec3 milk=mix(vec3(.43,.615,.704),vec3(.934,.923,.858),.48+.36*depth+.43*pool+.14*light);
+ vec3 c=mix(blue,milk,pigment);
+ // Fine pressed grooves with a broad, fixed light source.
+ float sheen=pow(abs(dot(p/max(r,.001),vec2(.79,.613))),6.);
+ float groove=sin(960.*r+noise(q*13.)*.6)*.008-.021*bell(sin(20.*r),.062);
+ c+=groove*(.24+.8*sheen)+.023*sheen+.022*cloud(q*19.);
+ c-=.09*bell(r-.989,.006);
+ if(r<.334){
+  c=vec3(.887,.862,.802)+.038*cloud(q*38.)-.055*p.y;
+  c-=.093*bell(r-.331,.003)+.048*bell(r-.077,.002);
+  c+=.042*bell(r-.073,.002);
+  c-=.15*bell(r-.026,.004);
+ }
+ c+=grain*.041;
+ color=vec4(c*smoothstep(.021,.021+px,r)*(1.-smoothstep(.992,.992+px,r)),1.);
+}
+</script>
+<script>
+const stage=document.querySelector('main'), label=stage.querySelector('svg'),canvas=document.querySelector('canvas');
+const gl=canvas.getContext('webgl2',{alpha:false});
+if(!gl){stage.textContent='需要支持 WebGL 2 的浏览器';throw Error(stage.textContent)}
+const program=gl.createProgram();
+function shader(type,source){
+ const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+ gl.attachShader(program,s);
+}
+shader(gl.VERTEX_SHADER,`#version 300 es
+void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`);
+shader(gl.FRAGMENT_SHADER,document.querySelector('#material').textContent);
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+gl.useProgram(program);
+const loc=name=>gl.getUniformLocation(program,name);
+const timeLoc=loc('flowTime');
+const sizeLoc=loc('size'),angleLoc=loc('disc');
+const playButton=document.querySelector('#play');
+// A fixed pool of dye tracers is transported in disc coordinates.
+// The texture is a density estimate, so individual dots never flash on screen.
+const count=78000, W=384, G=80;
+const xs=new Float32Array(count),ys=new Float32Array(count);
+const dx=new Float32Array(G*G),dy=new Float32Array(G*G);
+const density=new Float32Array(W*W),line=new Float32Array(W*W),bytes=new Uint8Array(W*W);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texStorage2D(gl.TEXTURE_2D,9,gl.R8,W,W);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+let seed=7,clock=0,dirty=true;
+function random(){
+ seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+ return seed/4294967296;
+}
+function release(i){
+ const k=Math.floor(random()*9);
+ const angle=k*2.39996+.41*Math.sin(clock*.81+k*7.9)+.13*(random()+random()-1);
+ const radius=.36+.14*random()+.04*Math.sin(clock*1.6+k);
+ xs[i]=Math.cos(angle)*radius;ys[i]=Math.sin(angle)*radius;
+}
+function advance(dt,spin){
+ clock+=dt;
+ // Broad outward drift, differential rotation and smaller counter-rotating eddies.
+ for(let j=0;j<G;j++)for(let i=0;i<G;i++){
+  const x=i*2/(G-1)-1,y=j*2/(G-1)-1,r=Math.sqrt(x*x+y*y)+.001;
+  const speed=(.105+.031*Math.sin(7*x+5*y+clock)+.021*Math.sin(11*y-clock*.7))/r;
+  const slip=spin*(.37-.23*r)+.06*Math.sin(5*x-clock*.63);
+  dx[j*G+i]=x*speed+y*slip;dy[j*G+i]=y*speed-x*slip;
+ }
+ for(let k=0;k<10;k++){
+  const a=k*2.39996+.34*Math.sin(k*19+clock*.62)-clock*.14;
+  const r=.695+.18*Math.cos(k*3.7+clock*.71);
+  const cx=r*Math.cos(a),cy=r*Math.sin(a);
+  const width=k<7 ? .235 : .135, strength=(k%2?1:-1)*(.38+.19*Math.sin(clock*1.5+k*5))/width;
+  for(let j=0;j<G;j++){
+   const v=j*2/(G-1)-1-cy;
+   if(Math.abs(v)>width)continue;
+   for(let i=0;i<G;i++){
+    const u=i*2/(G-1)-1-cx,t=1-(u*u+v*v)/(width*width);
+    if(t<=0)continue;
+    const f=strength*t*t;
+    dx[j*G+i]-=v*f;dy[j*G+i]+=u*f;
+   }
+  }
+ }
+ for(let i=0;i<count;i++){
+  const x=xs[i],y=ys[i],u=(x+1)*(G-1)*.5,v=(y+1)*(G-1)*.5;
+  const a=u|0,b=v|0,k=a+b*G,h=u-a,w=v-b;
+  const l=(1-h)*(1-w),m=h*(1-w),n=(1-h)*w,o=h*w;
+  const X=x+dt*(dx[k]*l+dx[k+1]*m+dx[k+G]*n+dx[k+G+1]*o);
+  const Y=y+dt*(dy[k]*l+dy[k+1]*m+dy[k+G]*n+dy[k+G+1]*o);
+  if(X*X+Y*Y>.977||X*X+Y*Y<.104)release(i);
+  else {xs[i]=X;ys[i]=Y}
+ }
+ dirty=true;
+}
+function resetInk(){
+ seed=7;clock=-5.6;
+ for(let i=0;i<count;i++){
+  const a=random()*Math.PI*2,r=.36+.62*random();
+  xs[i]=Math.cos(a)*r;ys[i]=Math.sin(a)*r;
+ }
+ for(let i=0;i<80;i++)advance(.07,1);
+}
+function upload(){
+ density.fill(0);
+ for(let i=0;i<count;i++){
+  const u=(xs[i]+1)*W*.5-.5,v=(ys[i]+1)*W*.5-.5;
+  const x=u|0,y=v|0,k=y*W+x,h=u-x,w=v-y;
+  density[k]+=(1-h)*(1-w);density[k+1]+=h*(1-w);
+  density[k+W]+=(1-h)*w;density[k+W+1]+=h*w;
+ }
+ for(let i=2;i<density.length-2;i++)
+  line[i]=(density[i-2]+4*density[i-1]+6*density[i]+4*density[i+1]+density[i+2])/16;
+ for(let i=W*2;i<line.length-W*2;i++)
+  bytes[i]=Math.min(255,2.9*(line[i-2*W]+4*line[i-W]+6*line[i]+4*line[i+W]+line[i+2*W]));
+ gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W,W,gl.RED,gl.UNSIGNED_BYTE,bytes);
+ gl.generateMipmap(gl.TEXTURE_2D);
+ dirty=false;
+}
+resetInk();
+let disc=0,velocity=0,motion=0,pulse=0,playing=false,drag=null,last=0,frame=0;
+function wake(){
+ if(!frame){last=performance.now();frame=requestAnimationFrame(draw)}
+}
+function draw(now){
+ const dt=Math.min(.06,Math.max(0,(now-last)/1000));last=now;
+ if(drag && now-drag.time>60)velocity=0;
+ if(!drag){
+  velocity+=((playing? 0.72:0)-velocity)*(1-Math.exp(-3.1*dt));
+  disc+=velocity*dt;
+ }
+ pulse*=Math.exp(-1.65*dt);
+ const target=Math.min(2.5,Math.abs(velocity)*.86+pulse);
+ motion+=(target-motion)*(1-Math.exp(-dt*(target>motion?3:1.65)));
+ if(motion*dt>0.00001)advance(dt*motion*.91,Math.tanh(velocity*2.7));
+ if(dirty)upload();
+ label.style.transform='rotate('+disc+'rad)';
+ gl.uniform1f(angleLoc,disc);gl.uniform1f(timeLoc,clock);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ frame=(playing||drag||motion+Math.abs(velocity)+pulse>.001)?requestAnimationFrame(draw):0;
+}
+new ResizeObserver(()=>{
+ const w=Math.min(1440,Math.round(stage.clientWidth*devicePixelRatio));
+ canvas.width=canvas.height=w;gl.viewport(0,0,w,w);gl.uniform1f(sizeLoc,w);wake();
+}).observe(stage);
+function setPlay(on){playing=on;playButton.setAttribute('aria-pressed',on);wake()}
+playButton.onclick=()=>setPlay(!playing);
+document.querySelector('#shake').onclick=()=>{pulse=4;wake()};
+document.querySelector('#reset').onclick=()=>{
+ disc=velocity=motion=pulse=0;resetInk();drag=null;setPlay(false);
+};
+function point(e){
+ const b=stage.getBoundingClientRect();
+ return {x:2*(e.clientX-b.left)/b.width-1,y:2*(e.clientY-b.top)/b.height-1};
+}
+stage.onpointerdown=e=>{
+ if(drag)return;
+ stage.setPointerCapture(e.pointerId);
+ drag={id:e.pointerId,...point(e),time:e.timeStamp};velocity=0;wake();
+};
+stage.onpointermove=e=>{
+ if(drag?.id!==e.pointerId)return;
+ const p=point(e),dt=Math.max(.008,(e.timeStamp-drag.time)/1000);
+ const limit=v=>Math.max(-5,Math.min(5,v));
+ const delta=Math.atan2(p.y*drag.x-p.x*drag.y,p.x*drag.x+p.y*drag.y);
+ velocity=limit(delta/dt);disc+=velocity*dt;
+ drag={id:e.pointerId,...p,time:e.timeStamp};
+};
+stage.onlostpointercapture=e=>{if(e.pointerId===drag?.id){drag=null;wake()}};
+wake();
+</script>
+</html>

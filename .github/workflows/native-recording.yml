@@ -5,7 +5,7 @@ on:
   push:
     branches: [fix/native-ios27-recording]
     paths:
-      - 'Vinyl/**'
+      - 'Side.A/**'
       - 'scripts/record_native.py'
       - '.github/workflows/native-recording.yml'
 

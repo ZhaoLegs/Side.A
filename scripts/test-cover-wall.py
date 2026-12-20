@@ -5,7 +5,7 @@ from pathlib import Path
 import runpy
 import subprocess
 
-app = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+app = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 resources = app / "Resources/DemoAlbums"
 albums = [item["n"] for item in json.loads((resources / "catalog.json").read_text())["albums"]]
 block = runpy.run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]

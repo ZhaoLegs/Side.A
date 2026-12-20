@@ -6,20 +6,20 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
 parser = block(source, "enum AlbumMotionPage")
-canvas = (root / "Vinyl/Vinyl/Views/WallCanvas.swift").read_text()
+canvas = (root / "Side.A/Side.A/Views/WallCanvas.swift").read_text()
 index = block(canvas, "struct WallCanvasIndex: Sendable")
-wall = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+wall = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 single = block(wall, "struct SingleAlbumWall: View")
 sleeve = block(wall, "private struct PrintedSleeve: View")
 pages = block(wall, "var pages: some View")
-art = (root / "Vinyl/Vinyl/Components/SleeveArtwork.swift").read_text()
+art = (root / "Side.A/Side.A/Components/SleeveArtwork.swift").read_text()
 page = block(art, "struct CaseTrackPage: Equatable")
 line = block(page, "struct Line: Identifiable")
 title = "struct CaseTrackPage {\n" + line + "\n" + block(page, "static func sideBStart(") + "\n}\n"
-tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 assert ".sideATextStyle(.sleeveTrack, weight: .semibold)" in sleeve
 assert "case .sleeveTrack:" in tokens and "ScaledMetric(wrappedValue: 34, relativeTo: .largeTitle)" in tokens
 assert "@ScaledMetric(relativeTo: .largeTitle)" in sleeve
@@ -39,13 +39,42 @@ assert "CaseTrackPage.sideBStart(count: count)" in layout
 assert "music.isPlaying" not in block(sleeve, "private var currentIndex:")
 assert "let playing = music.isPlaying ? current : nil" in sleeve and "music.isCurrent(" in sleeve
 assert "SleeveTrackLine.visible(count: rows.count, current: current" in sleeve
-assert "ThemeColor.fromCoverPixels" in sleeve and ".foregroundStyle(i == playing ? ink : Color.white)" in sleeve
-assert "foregroundColor" not in printed_line and "foregroundStyle" not in printed_line
-assert "settled && !rows.isEmpty" in sleeve and "if busy { revealed = false }" in sleeve
+assert 'case black = "contrast", dots' in wall
+assert ".foregroundStyle(i == playing ? ink : text)" in sleeve
+assert "let text = trackStyle == .dots ? Color.white : Color.black" in sleeve
+assert ".foregroundStyle(text)" in sleeve and "trackTextColor" not in sleeve
+printed = block(wall, "private var printedTracks: some View")
+assert "tracklist.frame(width: size.width, height: size.height)" in printed
+assert "sleeveContrast" not in wall and ".colorEffect(" not in printed
+assert "foregroundColor" not in printed_line
+assert "foregroundStyle" not in printed_line.split("} else {")[-1]
+assert "glyphs.sideATextStyle(.sleeveDots)" in printed_line and "ShaderLibrary.sleeveDots" not in sleeve
+assert "DetailTheme.playback(for: collection" in source and "DetailTheme.playback(for: item" in sleeve
+assert "InkRequest(style: trackStyle, halftone: halftone, cover: cover.map(ObjectIdentifier.init))" in sleeve
+assert "guard trackStyle == .dots || halftone else { return }" in sleeve
+assert "@AppStorage(SleeveHalftone.key) private var halftone = false" in sleeve
+assert sleeve.index("SleeveHalftone(enabled: halftone, ink: dotsInk)") < sleeve.index(".overlay { pages }")
+settings = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+assert "@AppStorage(SleeveHalftone.key) private var sleeveHalftone = false" in settings
+assert 'Toggle(L("彩色网点背景"), isOn: $sleeveHalftone)' in settings
+assert "resolvedInk = theme.ink" in sleeve and "trackStyle == .dots ? dotsInk" in sleeve
+assert "WallImages.noteInk(theme.ink" in sleeve and "ZoomSleeveHalftone(item: items[pinch.pageIndex]" in wall
+assert "tile: pinch.pageTile(in: frame), amount: pinch.halftoneProgress(in: frame)" in wall
+assert "trackStyle == .dots ? dotsInk : text" in sleeve and "DS.accent" not in printed_line
+assert "Punctum-Bold" in tokens and "DottedSongtiCircleRegular" in tokens
+assert "SideADotsKana-Regular" in tokens and "SideADotsHangul-Regular" in tokens
+assert "sampledInk" not in sleeve and "SleeveTrackStyle.black" in settings
+assert "settled && !rows.isEmpty" in sleeve
+exit_motion = block(sleeve, ".onChange(of: scrolling)")
+assert "guard busy, revealed" in exit_motion
+assert exit_motion.index("fadingDots = true") < exit_motion.index("withAnimation(Motion.poolClose") < exit_motion.index("completion:") < exit_motion.index("fadingDots = false")
+assert "let visible = revealed || (trackStyle == .dots && fadingDots)" in printed_line
 assert ".opacity(" not in block(sleeve, "var body: some View"), "Never fade out the cover"
-assert ".opacity(revealed ? 1 : 0)" in printed_line
+assert ".opacity(visible ? 1 : 0)" in printed_line
+assert ".offset(y: visible || reduceMotion ? 0 : 5)" in printed_line
+assert "Motion.sleeveReveal(index: position, count: count)" in printed_line
 assert "Motion.sleeveHold" in sleeve and ".overlay { pages }" in sleeve
-assert "tracklist" in pages and ".allowsHitTesting(settled && !lyricsMounted)" in pages
+assert "printedTracks" in pages and ".allowsHitTesting(settled && !lyricsMounted)" in pages
 assert "songs.enumerated().map" in sleeve and ".prefix(" not in sleeve
 assert "cover(at: index(position)" in single
 assert "PrintedSleeve(" in single and "WallArtwork(" in sleeve
@@ -53,8 +82,25 @@ assert "PrintedSleeve(" not in block(wall, "struct HomeCoverWall: View")
 for forbidden in ("AlbumScene", "MotionArtwork", "WallCanvasIndex", ".shadow(", "LinearGradient", "music.play("):
     assert forbidden not in single + sleeve
 assert "playTappedAlbum(" in pages and "CoverWallZoom(" in single
-assert "focused && isActive && !moving && !revealPending" in single
-assert "ForEach(Array(lines.enumerated())" in sleeve and "completedCatalog" in sleeve
+assert "AlbumTapFeedback(trigger: sleeveTap)" in sleeve and "sleeveTap = UUID()" in block(wall, "func playTappedAlbum(")
+detail_case = block(source, "private var sleeveView: some View")
+assert "AlbumTapFeedback(trigger: sleeveTap)" in detail_case
+assert detail_case.index("guard landed") < detail_case.index("sleeveTap = UUID()") < detail_case.index("coverTapped(user: true)")
+cover = block(single, "private func cover(at slot:")
+assert "scrolling: moving || !focused" in cover, "Opening an overlay must not restart the tracklist reveal"
+assert "settled: focused && (isActive || covered) && !moving && !revealPending" in cover
+assert "progress: focused ? swipe.progress : 0" in cover and "lyricsMounted: focused && lyricsMounted" in cover
+assert "if focused && isActive && !moving" in block(cover, ".accessibilityActions"), \
+    "Keeping the sleeve visible behind a sheet must not expose its actions"
+assert "completedCatalog" in sleeve
+assert 'lines.dropFirst().firstIndex(of: .side("B"))' in sleeve
+assert "VStack(spacing: DS.coverGap)" in sleeve
+side = block(sleeve, "ForEach(sides.indices")
+assert "zip(sides[side].indices, sides[side])" in side, "Keep reveal indices across A and B"
+assert "SleeveDotBacking(enabled: trackStyle == .dots" in side
+assert side.index("SleeveDotBacking(") < side.index(".opacity(trackStyle == .dots && !revealed ? 0 : 1)"), "Fade the finished lettering only once"
+assert "dotFade(" not in side
+assert "glyphs.sideATextStyle(.sleeveDots)" in sleeve
 assert "Motion.sleeveReveal" in sleeve and ".allowsHitTesting(settled && progress == 1)" in pages
 assert "guard source == .three, density == .one" in block(wall, "var openedTile: CGRect?")
 player = block(source, "struct MotionArtworkVideo: UIViewRepresentable")

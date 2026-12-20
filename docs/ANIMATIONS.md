@@ -1,4 +1,4 @@
-# Vinyl 动效清单（以 Build 343 为准）
+# Side.A 动效清单（以 Build 343 为准）
 
 ## Build 533 · 新首页随切歌定位 CD
 
@@ -20,7 +20,7 @@
 - 自动跟随锚点由歌词窗口 1/3 上移至 20%，使当前歌词更靠近标题下方；保留 Build 529 的 72pt 连续顶部渐隐。
 
 > 用途：每次改动后对照本文件逐项核对，**任何曲线 / 时长 / 顺序 / 触发点的变化都必须是用户明确要求的**。
-> 路径相对 `Vinyl/Vinyl/`。LV = `Views/LibraryView.swift`，ADV = `Views/AlbumDetailView.swift`，
+> 路径相对 `Side.A/Side.A/`。LV = `Views/LibraryView.swift`，ADV = `Views/AlbumDetailView.swift`，
 > SA = `Components/SleeveArtwork.swift`，PB = `Components/PlayerBars.swift`，DT = `DesignTokens.swift`，
 > AMS = `AppleMusicStore.swift`。符号名比行号稳定，以符号为准。
 
@@ -136,7 +136,7 @@
 - 按钮行：翻到背面时 play / 关注 / 收藏 / 更多 淡出（`lyricsMode ? 0`，`.easeOut(0.15)`，回来 0.2）；开合盖期间不闪（322）。
 - 横滑换专辑（334 用户要求：**整页任意位置**——盒 / 按钮行 / 固定曲目表头 / 曲目列表）：ADV `albumSwipe` 挂在整页（与 `edgeDismiss` 同层，`simultaneousGesture`），拖过 10pt 时 |dx| > |dy| 判为横向（原为封面区、1.4 倍），否则交给列表纵向滚动 / 下拉；左边缘 28pt 仍是返回手势。拖动 `swipeX` 跟手，松手 >70pt 或预测 >160pt → `commitSwipe`（动画不变），否则 `.spring(response: 0.35, dampingFraction: 0.82)` 回 0；被系统取消的拖动（`swipeLive`）仅在确实已判为横向时回弹。封面自身只保留纵向下拉（`coverPull`，仅 mini 抽屉）。曲目表头固定（326）。
 
-- **342 歌词（用户 t1201u，不改动画）**：① 4Hz 播放时钟（`observePlayback`）以前在每次回到前台时要等 `refreshAccess()`（订阅检查 + 首页刷新，走网络）结束才开始 → 这段时间歌词停住 / 还是上一首；现在与之并行、立即开始（VinylApp）。② `isCurrent` 标题相同、艺人名本地化不同（Jay Chou / 周杰伦）且无 catalogId 时，按时长 ±2s 认定为同一首（否则歌词无当前行、不跟随）。③ 手动拖动歌词被系统取消（没有 onEnded）时，`@GestureState dragLive` 复位 → 照常 5s 后回到自动跟随（以前会一直停在手动模式）。④ 纯音乐占位（「纯音乐，请欣赏」「Instrumental」「♪」等 ≤3 行，`InstrumentalLyrics`）或 LRCLIB `instrumental` = 无歌词，显示与「暂无歌词」完全相同的空状态（`EmptyLyrics`）；342 前已缓存的占位在显示时同样处理。
+- **342 歌词（用户 t1201u，不改动画）**：① 4Hz 播放时钟（`observePlayback`）以前在每次回到前台时要等 `refreshAccess()`（订阅检查 + 首页刷新，走网络）结束才开始 → 这段时间歌词停住 / 还是上一首；现在与之并行、立即开始（SideAApp）。② `isCurrent` 标题相同、艺人名本地化不同（Jay Chou / 周杰伦）且无 catalogId 时，按时长 ±2s 认定为同一首（否则歌词无当前行、不跟随）。③ 手动拖动歌词被系统取消（没有 onEnded）时，`@GestureState dragLive` 复位 → 照常 5s 后回到自动跟随（以前会一直停在手动模式）。④ 纯音乐占位（「纯音乐，请欣赏」「Instrumental」「♪」等 ≤3 行，`InstrumentalLyrics`）或 LRCLIB `instrumental` = 无歌词，显示与「暂无歌词」完全相同的空状态（`EmptyLyrics`）；342 前已缓存的占位在显示时同样处理。
 
 **346 修复（用户 t1221u / t1222u：点 CD 合起后翻到背面的那一下丢了）**：343 为了减少重绘，把封套 / 盒子包进 `LidRead`（只观察盒盖进度）并用一个闭包把 `flip` 等其它参数带进去。闭包没法比较，系统经常把这个包装当成没变，不再重新计算里面的 `SleeveArtwork`，于是翻转的 `withAnimation(flip = 180)` 根本没传到盒子上（日志里翻转的时长正常，画面却不翻）；只有盒盖进度变化时它才会刷新。现在改成普通的值视图 `LiveSleeve`（`flip`、`hold`、页宽都是自己的字段）和 `LiveSleeveAnchor`，翻转 / 翻回的曲线和时长不变（`Lyrics.flip` 弹簧）。所有进歌词的入口都用同一个详情页封套，一起修好。
 
@@ -537,7 +537,7 @@
 
 ### 12zj 补充：具体影响链与导航内容重新引入的键盘区域
 
-- App入口 VinylApp.WindowGroup → ContentView.ZStack → FavoritesHost → FavoritesView.NavigationStack → 导航内容Group/pageTopBar → CascadeView.GeometryReader → 垂直ScrollView/LazyVStack。LibraryView.homeBody有内层ignore，FavoritesView原有ignore只放在NavigationStack外；共同父布局与NavigationStack内部内容是不同提案/安全区边界，不能仅看见已有一条ignore就断言所有层都已排除.keyboard。
+- App入口 SideAApp.WindowGroup → ContentView.ZStack → FavoritesHost → FavoritesView.NavigationStack → 导航内容Group/pageTopBar → CascadeView.GeometryReader → 垂直ScrollView/LazyVStack。LibraryView.homeBody有内层ignore，FavoritesView原有ignore只放在NavigationStack外；共同父布局与NavigationStack内部内容是不同提案/安全区边界，不能仅看见已有一条ignore就断言所有层都已排除.keyboard。
 - CascadeView源码：g.size.height参与 pull（抽出距离）、S（整组步长）与J（行抖动范围），又进入rowH=h+2J、LazyVStack(spacing:S-rowH)和每行offset(J+dys[i]+dy)。因此键盘导致视口高度变化能同时改整组排列，不应归因于单张CD自身动画；视觉上整组随键盘往返与这条链一致，但没有已采集的各层运行时几何就不能断言唯一的UIKit具体层或scroll offset。
 - 共同页面根ignore之外，再在FavoritesView的NavigationStack内部Group/pageTopBar内容边界ignore.keyboard，防原生导航内容宿主重新引入键盘避让。保留外层旧声明，无硬编码尺寸、冻结GeometryReader或CD补偿。新增SEARCH382 shared-page/favorites-page仅几何变化时记CGRect，供用户后续区分父frame与导航视口变化；不主动操控/启动应用验证。
 - 最新视频分析确认0.6–1.0s整组上移/挤压、2.1–2.5s整组回落，并非单张独立动画。时间轴歌曲名+用户名胶囊、单独歌曲名称胶囊按压反馈只排队，本轮未改。

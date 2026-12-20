@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-cache = root / "Vinyl/Vinyl/TracklistDiskCache.swift"
+cache = root / "Side.A/Side.A/TracklistDiskCache.swift"
 assert cache.exists(), "Tracklists have no disk cache across launches"
 source = cache.read_text().replace("import MusicKit", "")
 swift = r"""

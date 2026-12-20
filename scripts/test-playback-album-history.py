@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-crate = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 assert "enum PlaybackAlbumHistory" in store, "Missing persistent last-played album history"
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)

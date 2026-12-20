@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 wall = source.split("struct CratePlaybackSelection:", 1)[0]
 fill = wall[wall.index("private extension Image {"):wall.index("private struct WallArtwork: View")]
 images = [line for line in wall.splitlines() if "Image(uiImage:" in line]

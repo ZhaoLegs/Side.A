@@ -5,7 +5,7 @@ import importlib.util
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'Vinyl/Vinyl/Views/HomeCrateStackView.swift').read_text()
+source = (root / 'Side.A/Side.A/Views/HomeCrateStackView.swift').read_text()
 assert 'engine.dragToSlot(from - dy / rack.travel)' in source
 assert 'translation: v.translation.height' in source and 'v.predictedEndTranslation.height' in source, \
     'vertical drag must agree with landing'
@@ -21,7 +21,57 @@ titles = motion.block(shelf, 'if !vertical, items.indices.contains(current)')
 assert 'HomeCrateTitles(collection: items[current]' in titles
 assert 'HomeCrateTitles(' not in shelf.replace(titles, '') and 'Text(album.' not in shelf, \
     'only the diagonal shelf displays standalone album titles'
-assert 'if let rack, !engine.wasCoasting, let hit = rack.hit(at: v.startLocation, in: poses)' in shelf
+drag = motion.block(shelf, 'private func crateDrag(')
+assert 'casePress.begin(itemIDs[hit.index])' in motion.block(drag, '.onChanged {')
+assert 'hypot(dx, dy) >= 10 { casePress.cancel() }' in drag
+assert motion.block(drag, '.onEnded {').count('casePress.release {') == 2
+assert 'casePress.target == itemIDs[pose.index]' in shelf
+assert 'x: pose.bounds.midX * (1 - pressScale), y: pose.bounds.midY * (1 - pressScale)' in shelf
+assert 'startW: pose.caseW * pressScale' in shelf
+assert '.init(progress, startW)' in motion.block(source, 'private struct CrateFreePlayStage:')
+assert 'vertical ? rack?.hit(at: v.startLocation, in: poses)' in drag
+assert 'poses.first(where: { $0.contains(v.startLocation) })' in drag
+hold = motion.block(drag, 'if !engine.wasCoasting, let hit = pressed')
+assert 'turnPreview(at: hit.index)' in motion.block(hold, 'if vertical {')
+assert 'freePlayAlbumID = albumID' in hold and 'freePlayInertia.reset(showBack: true)' in hold
+assert 'freePlayPhase = .presentingBack' in hold
+turn = motion.block(shelf, 'if phase == .presentingBack')
+feedback = 'dragState.feedback.play(.turning, duration: Motion.flipDuration)'
+assert shelf.count(feedback) == 1 and feedback in motion.block(turn, 'if !reduceMotion')
+assert turn.index(feedback) < turn.index('withAnimation(')
+assert 'dragState.feedback.stop()' in motion.block(shelf, 'private func dismissFreePlay()')
+assert 'dragState.feedback.stop()' in motion.block(shelf, 'private func clearPreview()')
+assert 'vertical || hit.index == engine.chosen' in hold, 'only the selected horizontal CD can expand'
+assert 'MagnifyGesture(' not in shelf, 'spreading two fingers on the shelf must not start a preview'
+assert 'guard freePlayPhase == .expanded' in motion.block(shelf, 'private func freePlayUIKitPinch(')
+# A slot keeps its renderer and stacking order through the entire turn.
+row = motion.block(shelf[shelf.index('let pinned = followTurn'):], 'ZStack(alignment: .topLeading)')
+assert '.zIndex(pose.stackOrder)' in row and row.count('CrateFreePlayStage(') == 1
+assert 'rigidIndex' not in row and 'if let shelf = rigidPose' not in row
+assert 'progress: lifted ? freePlayProgress : 0' in row
+assert 'inertia: lifted ? freePlayInertia : .resting' in row
+assert 'lifted && freePlayPhase == .presentingBack' in row
+assert 'if freePlayPhase == .expanded' in row and 'CrateOrbitControls(' in row
+assert 'UIHostingController' not in motion.block(source, 'private final class CrateOrbitGestureView:')
+assert 'let returning = freePlayPhase == .dismissing && pose.index != freePlayIndex && !reduceMotion' in row
+assert 'returning ? Animation.spring(Motion.crateOpen)' in row
+assert '.delay(CrateEntrance.delay(for: pose, focus: freePlayIndex ?? current))' in row
+assert 'pose.index < focus ? rigidPush.left : rigidPush.right' in row
+front_face = motion.block(source, 'private struct CrateFreePlayFrontFace:')
+assert 'CrateSpineSide(' in front_face and '.opacity(1 - VS.smooth(0.15, 0.36, progress))' in front_face
+stage = motion.block(source, 'private struct CrateFreePlayStage:')
+detail = (root / 'Side.A/Side.A/Components/SleeveArtwork.swift').read_text()
+shell = motion.block(motion.optics, 'struct JewelCaseShell<')
+for view in (stage, motion.block(detail, 'var caseBody: some View')):
+    assert 'JewelCaseShell(model: model' in view, 'Shelf and detail must share one six-face renderer'
+assert 'CrateFreePlayRearFace(' in motion.block(stage, 'if lifted {')
+assert 'JewelCaseHinge(width: w)' in shell and 'model.hinge' in shell
+assert 'static let frontTabs = render([.tabs],' in motion.case_source
+assert 'static let rearCarrier = render([.tray],' in motion.case_source
+assert 'parts.contains(.spine) || parts.contains(.tray)' not in motion.case_source
+projection = stage[stage.index('let sight ='):stage.index('JewelCaseShell(')]
+assert 'guard hypot(dx, dy) >= 10 else { return }' in drag
+assert 'dragState.cancelHold()' in motion.block(drag, '.onEnded { v in')
 assert 'previewAngles[itemIDs[pose.index]]' in shelf and 'turnPreview(at: hit.index)' in shelf
 assert '.modifier(VerticalCrateFade(enabled: vertical))' in shelf
 turned = motion.block(shelf, 'if let angle {')
@@ -30,7 +80,7 @@ assert 'CaseEdgeStyle.horizontal' in layers and '.frame(width: pose.caseW, heigh
 assert 'VerticalCasePreview(' in layers and 'ProjectionTransform(pose.rail)' in layers, \
     "the back and its much thinner rail must share a top-leading origin"
 assert 'revealPending && !reduceMotion && !dragging && !timelineScrubbing' in shelf
-assert 'if active { finishEntrance() }' in motion.block(shelf, '.onChange(of: dragging)')
+assert 'finishEntrance()' in motion.block(motion.block(shelf, '.onChange(of: dragging)'), 'if active {')
 assert 'revealAxis = nil' in motion.block(shelf, 'private func finishEntrance()')
 assert 'Animation.spring(Motion.crateOpen)' in shelf
 assert '.delay(CrateEntrance.delay(for: pose, focus: current))' in shelf
@@ -40,12 +90,30 @@ assert 'guard !Task.isCancelled, revealPending, !dragging, !timelineScrubbing el
 swift = motion.SUPPORT + motion.extract(source, '') + '\n'
 swift += motion.extract_vertical(source)
 swift += 'import SwiftUI\n' + motion.block(source, 'private struct CrateEntrance:') + '\n'
-tokens = (root / 'Vinyl/Vinyl/DesignTokens.swift').read_text()
+tokens = (root / 'Side.A/Side.A/DesignTokens.swift').read_text()
 spring = next(line for line in tokens.splitlines() if 'static let crateOpen =' in line)
 swift += 'enum Motion { ' + spring + ' }\n'
 swift += 'let engine = VinyleCrateEngine(), count = 10\nfunc reportMotion() {}\n'
 swift += motion.block(source, 'private func jump(to index: Int,') + '\n'
 swift += r"""
+// The printed card must project to the shelf's back edge on the first frame,
+// even for a case with a different resting angle.
+for yaw: Float in [-0.85, -0.70, -0.55] {
+    let shelfRotation = simd_quatf(angle: -0.52, axis: SIMD3<Float>(1, 0, 0))
+        * simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
+    """ + projection + r"""
+    let lidPoint = CGPoint(x: 12, y: 160).applying(spine)
+    let projected = shelfRotation.act(SIMD3<Float>(Float(lidPoint.x), Float(lidPoint.y), 0))
+    let edge = shelfRotation.act(SIMD3<Float>(0, 160, -12))
+    check(abs(edge.x - projected.x) < 0.001 && abs(edge.y - projected.y) < 0.001, "spine handoff")
+}
+"""
+swift += r"""
+for slot in 1...100 {
+    let order = CratePose.shelfOrder(slot)
+    check(CratePose.shelfOrder(slot - 1) > order && order > CratePose.shelfOrder(slot + 1),
+          "the left case covers the live CD, which covers its right neighbour")
+}
 let spring = Motion.crateOpen
 let samples = (0...60).map { spring.value(target: 1.0, time: Double($0) / 60) }
 check((1.04...1.12).contains(samples.max()!), "visible but restrained spring overshoot")

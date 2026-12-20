@@ -5,8 +5,8 @@ import re
 import sys
 
 root = Path(__file__).resolve().parents[1]
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
 pager_start = detail.index("@ViewBuilder private var pagerPeeks")
 pager_end = detail.index("\n    /// t341u/t342u:", pager_start)

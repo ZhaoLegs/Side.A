@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
 
 

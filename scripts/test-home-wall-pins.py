@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-app = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+app = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (app / "Views/HomeCrateStackView.swift").read_text()
 zoom = source.split("private struct CoverWallZoom: ViewModifier {", 1)[1].split("\n}", 1)[0]
 state = zoom[zoom.index("@State private var presentation"):zoom.index("private var enabled:")]

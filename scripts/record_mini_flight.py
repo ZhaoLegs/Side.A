@@ -1,6 +1,6 @@
 """Record the opt-in mini cycle on an existing simulator; never touches other devices.
 
-Usage: python3 scripts/record_mini_flight.py --device UUID --app /path/Vinyl.app
+Usage: python3 scripts/record_mini_flight.py --device UUID --app /path/Side.A.app
        --output recordings/mini-flight/baseline [--paused] [--tile]
 Native timestamps are saved separately from the requested ffmpeg 60 fps export.
 """

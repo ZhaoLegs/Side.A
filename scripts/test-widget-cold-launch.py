@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-bridge = (root / "Vinyl/Vinyl/ArtistPileWidgetBridge.swift").read_text()
-content = (root / "Vinyl/Vinyl/ContentView.swift").read_text()
-shared = (root / "Vinyl/WidgetShared/ArtistPileSnapshot.swift").read_text()
+bridge = (root / "Side.A/Side.A/ArtistPileWidgetBridge.swift").read_text()
+content = (root / "Side.A/Side.A/ContentView.swift").read_text()
+shared = (root / "Side.A/WidgetShared/ArtistPileSnapshot.swift").read_text()
 navigation = bridge[bridge.index("    static func open("):bridge.index("    private static func currentAlbumID")]
 navigation = navigation.replace("UserDefaults.standard", "defaults")
 def readiness_callback(property_name, method):

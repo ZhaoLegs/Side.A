@@ -7,7 +7,7 @@ import tempfile
 from playback_gate_test_support import playback_gate_swift
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 assert "if count >= 1" in source, "A single linear next tap still uses native skip preparation"
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)

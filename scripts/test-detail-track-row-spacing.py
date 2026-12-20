@@ -2,7 +2,7 @@
 """Keep the detail track-list vertical rhythm at the requested 38pt pitch."""
 from pathlib import Path
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 start = source.index("private enum TL")
 end = source.index("}", start) + 1
 tokens = source[start:end]

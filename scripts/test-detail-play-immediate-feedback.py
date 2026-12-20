@@ -3,8 +3,8 @@
 from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
-detail=(root/'Vinyl/Vinyl/Views/AlbumDetailView.swift').read_text()
-bars=(root/'Vinyl/Vinyl/Components/PlayerBars.swift').read_text()
+detail=(root/'Side.A/Side.A/Views/AlbumDetailView.swift').read_text()
+bars=(root/'Side.A/Side.A/Components/PlayerBars.swift').read_text()
 button=detail[detail.index('private struct DetailPlaybackGlassButton:'):]
 assert 'DetailPlaybackGlassButton(feedback: $coverPlaybackFeedback,' in detail
 assert 'isPlaying: thisPlaying, ink: theme.ink,' in detail

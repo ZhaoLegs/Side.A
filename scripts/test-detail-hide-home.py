@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 assert "private func hideDetailFromHome" in library, "Missing confirmed detail hide workflow"
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)

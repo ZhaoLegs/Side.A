@@ -6,7 +6,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/HomeCrateStackView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 block = run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]
 wall = block(source, "struct HomeCoverWall: View")
 row = block(wall, "private func row(")
@@ -14,11 +14,13 @@ assert ".task(id: revealPending && isActive && !reduceMotion && hasViewport)" in
 assert "guard hasViewport else { return }" in wall
 assert "let plan = waiting && hasViewport ? entrancePlan(in: layout.visible) : nil" in wall
 assert ".offset(plan?.offset(for: slot) ?? .zero)" in row
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 assert "isActive: active && (!wallOpening || launchScreenCleared)" in library
 wall_call = library.split("HomeCoverWall(", 1)[1].split(".id(crateCoverSessionID)", 1)[0]
 assert ".ignoresSafeArea(.container, edges: .vertical)" in wall_call
-assert "wallLaunch = false" in block(library, "private var wallDensitySelection:")
+density_option = block(library, "private func wallDensityOption(")
+assert density_option.index("guard density != wallDensity") < density_option.index("wallLaunch = false")
+assert density_option.index("wallLaunch = false") < density_option.index("wallRevealPending = !reduceMotion") < density_option.index("savedWallDensity = density")
 assert "finishEntrance()" in block(wall, "if busy {")
 assert "if !active && entrance != nil { finishEntrance() }" in wall
 assert ".onAppear" not in row and ".shuffled()" in block(source, "private struct WallEntrance")

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
@@ -21,8 +21,13 @@ assert "VinylDiscView.shown(clock.angle" not in blocks.block(sleeve, "private st
 source = ("import Foundation\nenum Motion {\n" + motion + "\n}\n"
           + blocks.block(sleeve, "struct DetailDiscSpin {")) + r"""
 let start = Date(timeIntervalSinceReferenceDate: 0)
+let slow = Motion.spinSlow, lead = Motion.spinLeadIn
 let peak = Motion.spinPeak, ramp = Motion.spinRamp, coast = Motion.spinCoast
-precondition(peak > 45 && peak <= 60 && ramp >= 1 && (2...5).contains(coast))
+precondition((10...18).contains(slow) && (1...1.5).contains(lead))
+precondition(peak > 54 && peak <= 60 && ramp >= 1 && (2...5).contains(coast))
+let steady = lead + ramp
+let startupAngle = slow * lead + (slow + peak) * ramp / 2
+func travel(_ t: Double) -> Double { startupAngle + (t - steady) * peak }
 func at(_ t: Double) -> Date { start.addingTimeInterval(t) }
 func near(_ a: Double, _ b: Double) { precondition(abs(a - b) < 1e-6, "\(a) vs \(b)") }
 var disc = DetailDiscSpin()
@@ -31,23 +36,28 @@ func speed(_ t: Double) -> Double { (angle(t + 0.00001) - angle(t - 0.00001)) / 
 
 precondition(disc.paused && disc.coastEnd == nil)
 disc.setPlaying(true, naturalEnd: false, at: start)
-near(speed(0), 0)
-near(speed(ramp / 2), peak / 2)
-near(speed(ramp), peak)
-near(angle(100), (100 - ramp / 2) * peak)
+disc.setPlaying(true, naturalEnd: false, at: at(lead / 2))
+near(angle(lead), slow * lead)
+near(speed(lead), slow)
+near(speed(lead + ramp / 2), (slow + peak) / 2)
+near(speed(steady), peak)
+near(angle(100), travel(100))
 for frame in 1...480 {
     let t = Double(frame) / 60
     precondition(angle(t) >= angle(t - 1.0 / 60))
-    if t >= ramp { near(speed(t), peak) }
+    if t <= lead { near(speed(t), slow) }
+    if t >= steady { near(speed(t), peak) }
 }
-// Pause freezes immediately, resume and repeated playing samples preserve the phase.
+// An explicit pause keeps the angle but the next play starts slowly again.
 disc.setPlaying(false, naturalEnd: false, at: at(10))
 precondition(disc.paused && disc.coastEnd == nil)
-near(angle(12), (10 - ramp / 2) * peak)
+near(angle(12), travel(10))
 disc.setPlaying(true, naturalEnd: false, at: at(12))
-near(speed(12.01), peak)
+near(angle(12), travel(10))
+near(speed(12.01), slow)
+near(angle(12 + lead), travel(10) + slow * lead)
 disc.setPlaying(true, naturalEnd: false, at: at(15))
-let finalPlayingAngle = (18 - ramp / 2) * peak
+let finalPlayingAngle = travel(10) + travel(8)
 near(angle(20), finalPlayingAngle)
 
 disc.setPlaying(false, naturalEnd: true, at: at(20))
@@ -68,7 +78,7 @@ precondition(stopped.paused && stopped.coastEnd == nil)
 near(stopped.angle(at: at(100)), angle(100))
 stopped.setPlaying(true, naturalEnd: false, at: at(100))
 near(stopped.angle(at: at(100)), angle(100))
-near(stopped.angle(at: at(100 + ramp)), angle(100) + peak * ramp / 2)
+near(stopped.angle(at: at(100 + steady)), angle(100) + startupAngle)
 
 // Auto-advance takes control before the coast completes. A stale wake-up must do nothing.
 let resume = 20 + coast / 2

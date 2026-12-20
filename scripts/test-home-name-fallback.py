@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess, tempfile, sys
 
 root = Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[1]
-store = (root / 'Vinyl/Vinyl/AppleMusicStore.swift').read_text()
+store = (root / 'Side.A/Side.A/AppleMusicStore.swift').read_text()
 source = store.split("enum HomeFollowFilter {", 1)[1].split("\n}", 1)[0]
 swift = r'''
 import Foundation

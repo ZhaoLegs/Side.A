@@ -5,9 +5,9 @@ import sys
 
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
 
 detail_start = library.index("private func followAutoAdvance")
 detail_end = library.index("\n    private func jumpToAlbum", detail_start)

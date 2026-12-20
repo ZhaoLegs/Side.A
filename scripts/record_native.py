@@ -136,7 +136,7 @@ def record(output):
     udid = None
     recorder = None
     try:
-        udid = text("xcrun", "simctl", "create", "Vinyl Native Recording",
+        udid = text("xcrun", "simctl", "create", "Side.A Native Recording",
                     device["identifier"], runtime["identifier"])
         run("xcrun", "simctl", "boot", udid)
         run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=180)
@@ -145,13 +145,13 @@ def record(output):
             "--time", "15:30", "--batteryState", "charged", "--batteryLevel", "100")
         with tempfile.TemporaryDirectory(prefix="vinyl-native-build-") as derived:
             with (output / "build.log").open("w") as log:
-                run("xcodebuild", "-project", str(ROOT / "Vinyl/Vinyl.xcodeproj"),
-                    "-scheme", "Vinyl", "-configuration", "Release",
+                run("xcodebuild", "-project", str(ROOT / "Side.A/Side.A.xcodeproj"),
+                    "-scheme", "Side.A", "-configuration", "Release",
                     "-sdk", "iphonesimulator", "-destination", f"id={udid}",
                     "-derivedDataPath", derived, "CODE_SIGNING_ALLOWED=NO",
                     "ONLY_ACTIVE_ARCH=YES",
                     "build", stdout=log, stderr=subprocess.STDOUT, timeout=900)
-            app = Path(derived) / "Build/Products/Release-iphonesimulator/Vinyl.app"
+            app = Path(derived) / "Build/Products/Release-iphonesimulator/Side.A.app"
             run("xcrun", "simctl", "install", udid, str(app))
             container = Path(text("xcrun", "simctl", "get_app_container", udid, BUNDLE, "data"))
             marker = container / "Documents/vinyl-recording-state.txt"

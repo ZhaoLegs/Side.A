@@ -17,7 +17,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--simulator", required=True)
 args = parser.parse_args()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", root / "scripts/check-crate-motion.py")
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)

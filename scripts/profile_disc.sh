@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: discprof.sh <label>
 SIM=CA9452DF-8ADA-4C5F-82EA-B629E6B318F7
-APP=${APP:-/tmp/simbuild216/Build/Products/Release-iphonesimulator/Vinyl.app}
+APP=${APP:-/tmp/simbuild216/Build/Products/Release-iphonesimulator/Side.A.app}
 xcrun simctl terminate $SIM com.zhaolegs.Vinyl >/dev/null 2>&1
 xcrun simctl install $SIM $APP; xcrun simctl privacy $SIM grant media-library com.zhaolegs.Vinyl >/dev/null 2>&1
 D=$(xcrun simctl get_app_container $SIM com.zhaolegs.Vinyl data)

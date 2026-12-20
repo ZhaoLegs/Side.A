@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 opening = source.split("    private func commitPresentedOpen(token: Int)", 1)[1]
 opening = "    private func commitPresentedOpen(token: Int)" + opening.split(
     "    private func beginOpenSprings(token: Int)", 1

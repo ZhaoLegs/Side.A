@@ -3,9 +3,9 @@
 from pathlib import Path
 import subprocess,tempfile,importlib.util
 root=Path(__file__).resolve().parents[1]
-s=(root/'Vinyl/Vinyl/DesignTokens.swift').read_text()
-detail=(root/'Vinyl/Vinyl/Views/AlbumDetailView.swift').read_text()
-bars=(root/'Vinyl/Vinyl/Components/PlayerBars.swift').read_text()
+s=(root/'Side.A/Side.A/DesignTokens.swift').read_text()
+detail=(root/'Side.A/Side.A/Views/AlbumDetailView.swift').read_text()
+bars=(root/'Side.A/Side.A/Components/PlayerBars.swift').read_text()
 spec=importlib.util.spec_from_file_location('blocks',Path(__file__).with_name('check-crate-motion.py'));blocks=importlib.util.module_from_spec(spec);spec.loader.exec_module(blocks)
 resolver=blocks.block(s,'private final class OpacityStateGlassButton:').replace('private final class','final class',1)
 assert 'var dimsContentWithOpacity = false' in s

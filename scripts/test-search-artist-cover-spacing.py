@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 start = source.index("struct SearchArtistGroup: View")
 end = source.index("\nstruct ", start + 1)
 block = source[start:end]

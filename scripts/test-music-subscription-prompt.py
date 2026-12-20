@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
 markers = [
     "enum MusicAccessPromptPolicy", "var accessPrompt: MusicAccessPromptPolicy.Kind?",
     "private func applySubscription",

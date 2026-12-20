@@ -44,6 +44,48 @@ final class WordTimingTests: XCTestCase {
         }
     }
 
+    func testEnglishWordTimesSkipSeparatorsAndHoldVocalRests() throws {
+        let line = try XCTUnwrap(LyricsParser.parseLRC(
+            "[00:10]\t<00:10>Go, <00:11><00:12> (home!)<00:14>").first)
+        XCTAssertEqual(line.text, "Go,  (home!)")
+        XCTAssertEqual(line.marks?.map(\.char), [0, 4, 4, 12])
+        let highlight = LyricHighlight(line: line, end: 20)
+        for (time, position) in [(10.5, 1.0), (11.5, 4), (12, 6), (13, 8), (14, 12), (10.5, 1)] {
+            XCTAssertEqual(highlight.progress(at: time), position, accuracy: 0.00001)
+        }
+    }
+
+    func testYRCParenthesizedVocalsKeepTextAndWordTimes() throws {
+        let raw = (0..<8).map { i in
+            let t = i * 3000
+            return "[\(t),2500](\(t),400,0)Go (oh, yeah)(0,0,0) (" + "(\(t+900),600,0)home(0,0,0))"
+        }.joined(separator: "\n")
+        let lrc = try XCTUnwrap(LyricsParser.yrcToLRC(raw))
+        let line = try XCTUnwrap(LyricsParser.parseLRC(lrc).first)
+        XCTAssertEqual(line.text, "Go (oh, yeah) (home)")
+        XCTAssertEqual(line.marks?.map(\.time), [0, 0.4, 0.9, 1.5])
+        XCTAssertTrue(line.hasWordTiming)
+        XCTAssertEqual(line.sungCharacters(at: 0.6), Double("Go (oh, yeah)".count))
+        XCTAssertEqual(line.sungCharacters(at: 0.9), Double("Go (oh, yeah) (".count))
+    }
+
+    func testEnglishLineOnlyGuideUsesSyllablesAndRemainsUpgradable() throws {
+        let line = try XCTUnwrap(LyricsParser.parseLRC("[00:10]I remember you").first)
+        let highlight = LyricHighlight(line: line, end: 15)
+        for (time, position) in [(10.5, 0.5), (11, 2), (12.5, 6), (14, 11), (14.5, 12.5), (15, 14)] {
+            XCTAssertEqual(highlight.progress(at: time), position, accuracy: 0.00001)
+        }
+        XCTAssertFalse(line.hasWordTiming)
+        XCTAssertNil(line.sungCharacters(at: 12.5))
+
+        let bounded = try XCTUnwrap(LyricsParser.parseLRC("[00:10]<00:11>don’t stop<00:13>").first)
+        let phrase = LyricHighlight(line: bounded, end: 20)
+        XCTAssertEqual(phrase.progress(at: 10.9), 0)
+        XCTAssertEqual(phrase.progress(at: 11.5), 2.5)
+        XCTAssertEqual(phrase.progress(at: 12), 6)
+        XCTAssertEqual(phrase.progress(at: 13), 10)
+    }
+
     func testLineOnlyPreviewKeepsProgressAndShortLastLineDoesNotStretch() throws {
         let full = LyricsFetch(result: .synced(LyricsParser.parseLRC("[00:10]abcd\n[00:12]好")),
                                source: "test", recordID: nil, matchedDuration: 30)

@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 follow_start = source.index("if chromeLive, let fc = followTarget")
 follow_end = source.index("if chromeLive, let collection", follow_start)
 follow = source[follow_start:follow_end]

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PATH = "Vinyl/Vinyl/Views/HomeCrateStackView.swift"
+PATH = "Side.A/Side.A/Views/HomeCrateStackView.swift"
 
 
 def block(text, marker):
@@ -52,8 +52,8 @@ def extract_vertical(source, prefix=""):
 
 
 # Compare both rigs with the current case dimensions, including the slim shell.
-case_source = (ROOT / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-optics = (ROOT / "Vinyl/Vinyl/Components/JewelCaseOptics.swift").read_text()
+case_source = (ROOT / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+optics = (ROOT / "Side.A/Side.A/Components/JewelCaseOptics.swift").read_text()
 dimensions = "\n".join(
     line for line in block(case_source, "enum JewelCase {").splitlines()
     if line.strip().startswith(("static let caseWidth:", "static let discDiameter:",
@@ -247,7 +247,11 @@ def main():
     parser.add_argument("--reference", default="36375ab")
     parser.add_argument("--require-speedup", action="store_true")
     args = parser.parse_args()
-    reference = subprocess.check_output(["git", "show", f"{args.reference}:{PATH}"], cwd=ROOT, text=True)
+    # Build 507 predates the Side.A project rename. --reference may also be a newer commit.
+    ref_file = f"{args.reference}:{PATH}"
+    if subprocess.run(["git", "cat-file", "-e", ref_file], cwd=ROOT, stderr=subprocess.DEVNULL).returncode:
+        ref_file = f"{args.reference}:Vinyl/Vinyl/Views/HomeCrateStackView.swift"
+    reference = subprocess.check_output(["git", "show", ref_file], cwd=ROOT, text=True)
     # Hold spacing constant across both engines to isolate motion and projection.
     reference = reference.replace("static let pitch: CGFloat = 47", "static let pitch: CGFloat = NewVS.pitch", 1)
     current = (ROOT / PATH).read_text()

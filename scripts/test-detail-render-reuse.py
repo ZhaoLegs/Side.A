@@ -5,7 +5,7 @@ import runpy
 import subprocess
 import tempfile
 
-sources = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+sources = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 detail = (sources / "Views/AlbumDetailView.swift").read_text()
 wave = (sources / "Waveform.swift").read_text()
 block = runpy.run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]

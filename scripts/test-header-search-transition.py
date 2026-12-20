@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
+source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 state = source.split("// BEGIN HEADER SEARCH TRANSITION STATE", 1)[1].split("\n", 1)[1].split("// END HEADER SEARCH TRANSITION STATE", 1)[0]
 # Check that the production controller actually consumes this reducer and owns/cancels motions.
 controller = source.split("private final class NativeSearchHeaderController", 1)[1]
@@ -15,7 +15,7 @@ assert "let tabTop = bars.tabTop" in source
 assert "vc.alignsSearchWithStatus = alignsSearchWithStatus" in source
 geometry = controller.split("override func viewDidLayoutSubviews()", 1)[1]
 geometry = geometry[geometry.index("let gap = alignsSearchWithStatus"):geometry.index("// Bounds + center")]
-tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 constants = "\n".join(line for line in tokens.splitlines() if line.strip().startswith((
     "static let innerStatus", "static let innerSearchGap:", "static let homeTabTopInset:",
     "static let barButtonSize:", "static let contentInset:"

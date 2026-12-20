@@ -6,10 +6,10 @@ import re
 import sys
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-catalog = json.loads((root / "Vinyl/Vinyl/Localizable.xcstrings").read_text())
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+catalog = json.loads((root / "Side.A/Side.A/Localizable.xcstrings").read_text())
 
 
 def block(source, marker):
@@ -32,6 +32,8 @@ duo_detection = block(library, ".onChange(of: bars.usesDisplayBottom, initial: t
 # The wall has an additional submenu between the layout picker and filters.
 # Scope and sort must remain available on the shelf as well.
 wall_only = block(home_menu, "if homeLayout == .wall")
+density_menu = block(wall_only, "Menu {")
+density_option = block(library, "private func wallDensityOption(")
 shared = home_menu.replace(wall_only, "")
 menu = block(shared, "Menu {")
 primary = shared.replace(menu, "")
@@ -71,7 +73,7 @@ checks = {
     and "homeSearchFollowRefresh.showsSpinner" in loading
     and "homeCrateShowsLoading" in crate
     and "ProgressView()" in crate,
-    "phone_layout_picker_keeps_vertical_before_wall": "case shelf, vertical, wall" in block(library, "private enum HomeLayout:"),
+    "layout_menu_hides_the_legacy_vertical_shelf": "[.shelf, .wall]" in block(library, "static func available(onDuo:"),
     "both_duo_screens_keep_the_filter_across_transient_inset_changes":
         "var usesDisplayBottom: Bool { sideTools || width != nil }" in library
         and "if detected { isDuo = true }" in duo_detection
@@ -94,18 +96,23 @@ checks = {
     and ".pickerStyle(.inline)" in primary
     and "HomeAlbumScope." not in primary and "HomeAlbumSort." not in primary,
     "density_is_wall_only": 'Label(L("每行数量"), systemImage: "rectangle.split.3x1")' in wall_only
-    and "Picker(selection: wallDensitySelection)" in block(wall_only, "Menu {")
-    and "wallDensitySelection" not in shared
-    and home_menu.find(".tag(layout)") < home_menu.find("wallDensitySelection") < home_menu.find('L("筛选")'),
+    and ".menuOrder(.fixed)" in wall_only and "wallDensityOption" not in shared
+    and home_menu.find(".tag(layout)") < home_menu.find("wallDensityOption") < home_menu.find('L("筛选")'),
+    "divider_separates_random_from_fixed_densities": density_menu.count("Divider()") == 1
+    and 'wallDensityOption(.random, title: L("随机")) Divider() wallDensityOption(.one, title: L("每屏 1 张"))'
+    in " ".join(density_menu.split()),
+    "density_has_one_native_checkmark": "Toggle(title, isOn: Binding(get: { wallDensity == density }" in density_option
+    and "guard density != wallDensity, density.columns <= wallLimit.columns" in density_option
+    and "savedWallDensity = density" in density_option,
     "density_choices_and_default": '@AppStorage("vinyl.wallDensity") private var savedWallDensity = CoverWallDensity.random' in library
-    and re.findall(r"\.tag\(CoverWallDensity\.(\w+)\)", wall_only) == ["random", "one"]
-    and "CoverWallDensity.fixed(upTo: wallLimit).dropFirst()" in wall_only
-    and 'L("每行 %lld 张")' in wall_only and '.tag(level)' in wall_only
+    and re.findall(r"wallDensityOption\((\.?\w+),", density_menu) == [".random", ".one", "level"]
+    and "CoverWallDensity.fixed(upTo: wallLimit).dropFirst()" in density_menu
+    and 'L("每行 %lld 张"), Int64(level.columns)' in density_menu
     and '@State private var expandedHome = false' in library
     and '.onChange(of: bars.width != nil, initial: true)' in library and 'expandedHome = expanded' in library
     and 'var wallLimit: CoverWallDensity { expandedHome ? .seven : .five }' in library
     and 'savedWallDensity.limited(to: wallLimit)' in library
-    and ".pickerStyle(.inline)" in wall_only and "density: wallDensity" in crate,
+    and "density: wallDensity" in crate,
     "filter_is_a_submenu_after_layout": 'Label(L("筛选"), systemImage: "line.3.horizontal.decrease")' in primary
     and shared.find(".tag(layout)") < shared.find("Menu {")
     and menu.count("Picker(selection: Binding(") == 2 and menu.count(".pickerStyle(.inline)") == 2,
@@ -163,4 +170,4 @@ if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
 
-print("PASS: Home layout icons, wall-only row count, shared scope and sort pickers under 筛选.")
+print("PASS: Home layout icons, wall density checkmarks and divider, shared scope and sort pickers under 筛选.")

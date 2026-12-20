@@ -13,8 +13,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
@@ -49,7 +49,7 @@ bar_scale = blocks.block(library, "var detailCaseScale:")
 case_width = blocks.block(library, "func casePageWidth(")
 panel_modifiers = detail.split(blocks.block(detail, "panelLayout {"), 1)[1].split("waveform", 1)[0]
 panel_leading = re.search(r"\.padding\(\.leading, (.*)\)", panel_modifiers).group(1)
-tokens = (root / "Vinyl/Vinyl/DesignTokens.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 sleeve = next(line for line in tokens.splitlines() if "static let sleeve:" in line)
 content_inset = next(line for line in tokens.splitlines() if "static let contentInset:" in line)
 scale_tokens = "\n".join(line for line in tokens.splitlines() if "static let duo" in line and "DetailCaseScale:" in line)

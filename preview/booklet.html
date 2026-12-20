@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>It’s Blitz! · Yeah Yeah Yeahs — Side.A</title>
+<style>
+/* Web equivalents of Side.A's ink, paper, inset and text styles. */
+:root {color-scheme:dark;--ink:#f2f0ed;--paper:#1c1b1a;--inset:22px;--foot:.75rem;--sub:.875rem;--body:1rem;--title:2.125rem;--yellow:#f2b705}
+*{box-sizing:border-box}
+body{margin:0;background:#000;font:var(--body)/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;color:var(--ink);min-height:100svh;display:grid;place-items:center;padding:var(--inset) 0}
+main{display:flex;width:min(1140px,calc(100vw - 44px),max(920px,156vh));position:relative;isolation:isolate;box-shadow:0 22px 50px #0008}
+article{width:50%;min-width:0;aspect-ratio:1;position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:3.4%;isolation:isolate;gap:18px}
+.artist{background:var(--paper);overflow:hidden}
+.photo,.artist:before,.page:after{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.photo{object-fit:cover;object-position:50% 38%;z-index:-2}
+.artist:before{content:"";z-index:-1;background:linear-gradient(#000b,transparent 24%,transparent 39%,#070705b8 68%,#090909 100%)}
+.page:after{content:"";background:linear-gradient(90deg,transparent 86%,#0003 97%,#0009);box-shadow:inset 0 0 0 1px #fff2}
+.album{color:var(--paper);background:linear-gradient(115deg,#e8e3d7,#f3f0e9 60%,#e9e5dc)}
+.album:after{background:linear-gradient(90deg,#201b1570,#45352120 2%,#fff3 6%,transparent 16%);box-shadow:inset 0 0 0 1px #0002}
+header,footer,li{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+header,footer{font-size:var(--foot);font-weight:600;letter-spacing:.045em}
+footer{font-weight:400;letter-spacing:.018em}
+.artist header{color:var(--yellow)}
+h1,h2,p,ol{margin:0}
+h1,h2{font-size:var(--title);line-height:1.1;letter-spacing:-.045em;font-weight:600}
+.artist section{margin-top:auto}
+p{font-size:var(--sub);line-height:1.7;margin-top:12px;text-wrap:pretty}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline}
+.artist footer{color:#d6d3ca}
+ol{list-style:none;padding:0;display:grid;gap:.32rem;font-variant-numeric:tabular-nums;flex:1}
+li{line-height:1.5;align-items:center}
+li span,li time{font-size:var(--foot);color:#625e56}
+li span{width:1.45rem}
+li strong{font-size:var(--body);font-weight:500;flex:1}
+.album footer{border-top:1px solid #25232266;padding-top:12px}
+.album header{border-bottom:1px solid #25232266;padding-bottom:12px}
+.album section{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.album section span{font-size:var(--foot)}
+main:after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.08;background:url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.83' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' opacity='.9' d='M0 0h160v160H0z'/%3E%3C/svg%3E")}
+nav{display:none}
+@media(max-width:870px){
+body{align-content:center;gap:18px}
+main{width:min(100vw - 24px,560px);min-width:0;overflow:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+article{flex:0 0 100%;scroll-snap-align:start;padding:var(--inset);gap:16px;min-height: min(540px,134vw)}
+nav{display:flex}
+button{appearance:none;border:0;width:44px;height:44px;background:none;cursor:pointer;color:#7a7672}
+button:after{content:'';display:block;width:7px;height:7px;background:currentColor;border-radius:50%;margin:auto}
+button[aria-current=true]{color:var(--ink)}
+}
+</style>
+<main aria-label="It’s Blitz! 专辑内页" tabindex="0">
+<article class="artist page">
+<img class="photo" alt="Karen O，2009 年阿姆斯特丹演出现场" src="https://upload.wikimedia.org/wikipedia/commons/c/c5/Yeahyeahyeas.jpg">
+<header><span>01　/　ARTIST</span><span>NEW YORK</span></header>
+<section><h2>Yeah Yeah Yeahs</h2>
+<p>这支纽约乐队由主唱 Karen O、吉他手 Nick Zinner 和鼓手 Brian Chase 组成。到了第三张专辑《It’s Blitz!》，三人把合成器推到台前。听《Zero》的开头，鼓点一落下，Karen O 的嗓音就贴着节拍钻了进来。</p></section>
+<footer><span>Amsterdam · 2009</span><a href="https://commons.wikimedia.org/wiki/File:Yeahyeahyeas.jpg" target="_blank" rel="noopener">Photo © Sibel · CC BY-SA 2.0 ↗</a></footer>
+</article>
+<article class="album page">
+<header><span>02　/　TRACKLIST</span><span>2009</span></header>
+<section><h1>It’s Blitz!</h1><span>10 首歌曲　·　41:45</span></section>
+<ol></ol>
+<footer><span>Yeah Yeah Yeahs</span><span>Alternative　·　℗ 2009</span></footer>
+</article>
+</main>
+<nav aria-label="切换内页"><button aria-label="乐队简介" aria-current="true"></button><button aria-label="专辑曲目" aria-current="false"></button></nav>
+<script>
+// Ten-track CD edition from https://dmtrbrl.github.io/discography/albums/collection.json
+const tracks=[['Zero',265],['Heads Will Roll',222],['Soft Shock',233],['Skeletons',302],['Dull Life',248],['Shame and Fortune',211],['Runaway',313],['Dragon Queen',242],['Hysteric',232],['Little Shadow',237]];
+const pad=n=>String(n).padStart(2,'0');
+document.querySelector('ol').innerHTML=tracks.map(([title,t],i)=>'<li><span>'+pad(i+1)+'</span><strong>'+title+'</strong><time>'+Math.floor(t/60)+':'+pad(t%60)+'</time></li>').join('');
+const book=document.querySelector('main'),dots=document.querySelectorAll('button');
+dots.forEach((button,i)=>button.onclick=()=>book.scrollTo({left:book.clientWidth*i,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'}));
+book.onscroll=()=>dots.forEach((button,i)=>button.setAttribute('aria-current',Math.round(book.scrollLeft/book.clientWidth)===i));
+</script>
+</html>

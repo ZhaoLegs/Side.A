@@ -4,20 +4,20 @@ from pathlib import Path
 import subprocess, tempfile, plistlib, re
 
 root = Path(__file__).resolve().parents[1]
-snap = (root / "Vinyl/WidgetShared/ArtistPileSnapshot.swift").read_text()
-view = (root / "Vinyl/SideAWidget/ArtistPileWidgetView.swift").read_text()
-widget = (root / "Vinyl/SideAWidget/SideAWidget.swift").read_text()
-bridge = (root / "Vinyl/Vinyl/ArtistPileWidgetBridge.swift").read_text()
-content = (root / "Vinyl/Vinyl/ContentView.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-info = (root / "Vinyl/Vinyl/Info.plist").read_bytes()
-app_ent = (root / "Vinyl/Vinyl/SideA.entitlements").read_bytes()
-wid_ent = (root / "Vinyl/SideAWidget/SideAWidget.entitlements").read_bytes()
-pbx = (root / "Vinyl/Vinyl.xcodeproj/project.pbxproj").read_text()
-scheme = (root / "Vinyl/Vinyl.xcodeproj/xcshareddata/xcschemes/Vinyl.xcscheme").read_text()
-lib = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+snap = (root / "Side.A/WidgetShared/ArtistPileSnapshot.swift").read_text()
+view = (root / "Side.A/SideAWidget/ArtistPileWidgetView.swift").read_text()
+widget = (root / "Side.A/SideAWidget/SideAWidget.swift").read_text()
+bridge = (root / "Side.A/Side.A/ArtistPileWidgetBridge.swift").read_text()
+content = (root / "Side.A/Side.A/ContentView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+info = (root / "Side.A/Side.A/Info.plist").read_bytes()
+app_ent = (root / "Side.A/Side.A/SideA.entitlements").read_bytes()
+wid_ent = (root / "Side.A/SideAWidget/SideAWidget.entitlements").read_bytes()
+pbx = (root / "Side.A/Side.A.xcodeproj/project.pbxproj").read_text()
+scheme = (root / "Side.A/Side.A.xcodeproj/xcshareddata/xcschemes/Side.A.xcscheme").read_text()
+lib = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 assert "struct SearchArtistPile" not in lib
 assert "willEnterForegroundNotification" in app and "displayPosition" in detail
@@ -35,7 +35,7 @@ assert "PRODUCT_BUNDLE_IDENTIFIER = com.zhaolegs.Vinyl.ArtistPileWidget" in pbx
 assert "KIND /* SideAWidget */" not in pbx or True
 assert "SideAWidget" in pbx and "SideAWidget" in scheme
 assert "Embed App Extensions" in pbx
-assert "CODE_SIGN_ENTITLEMENTS = Vinyl/SideA.entitlements" in pbx
+assert "CODE_SIGN_ENTITLEMENTS = Side.A/SideA.entitlements" in pbx
 assert "CODE_SIGN_ENTITLEMENTS = SideAWidget/SideAWidget.entitlements" in pbx
 assert ".supportedFamilies([.systemMedium, .systemLarge])" in widget
 assert "configurationDisplayName(\"唱片堆\")" in widget
@@ -46,11 +46,11 @@ assert "countText" not in view
 assert ".ultraThinMaterial" not in view
 assert "VintageFridgeBackground()" not in view
 assert r".environment(\.colorScheme, .dark)" in view and "Color.black" in view
-assert plistlib.loads((root / "Vinyl/SideAWidget/Info.plist").read_bytes())["UIUserInterfaceStyle"] == "Dark"
+assert plistlib.loads((root / "Side.A/SideAWidget/Info.plist").read_bytes())["UIUserInterfaceStyle"] == "Dark"
 assert ".containerBackground(for: .widget)" in view
 assert "glassEffect(" not in view
 assert "0xeb" not in view
-case = (root / "Vinyl/WidgetShared/WidgetJewelCase.swift").read_text()
+case = (root / "Side.A/WidgetShared/WidgetJewelCase.swift").read_text()
 assert "widgetAccentedRenderingMode(.fullColor)" in case
 assert "#available(iOS 18.0" in case
 assert "Link(destination: ArtistPileDeepLink.url(forAlbumID: album.id))" in view

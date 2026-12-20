@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 start = source.index("struct MiniPlayer: View")
 opening = source.index("{", start)
 depth, end = 1, opening + 1

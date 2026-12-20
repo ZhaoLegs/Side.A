@@ -3,9 +3,9 @@
 from pathlib import Path
 import plistlib
 
-root = Path(__file__).resolve().parents[1] / "Vinyl"
-project = root / "Vinyl.xcodeproj"
-app = root / "Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A"
+project = root / "Side.A.xcodeproj"
+app = root / "Side.A"
 files = [project / "project.pbxproj", app / "Info.plist", app / "Localizable.xcstrings",
          *app.rglob("*.swift")]
 resolved = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"

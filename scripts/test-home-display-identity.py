@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 required = [
     "publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))",
     "let displayChanged = rebuildHome()",

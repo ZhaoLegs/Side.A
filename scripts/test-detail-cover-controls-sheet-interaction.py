@@ -4,7 +4,7 @@ from pathlib import Path
 from runpy import run_path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 block = run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]
 controls = block(source, "private var albumActions: some View")
 icon = block(source, "private func albumActionIcon(")

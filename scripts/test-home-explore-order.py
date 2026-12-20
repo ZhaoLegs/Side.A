@@ -3,7 +3,7 @@
 from pathlib import Path
 import sys
 
-source = (Path(__file__).resolve().parents[1] / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
+source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 rebuild_start = source.index("private func rebuildHome")
 rebuild_end = source.index("\n    /// t600u: pinned albums", rebuild_start)
 rebuild = source[rebuild_start:rebuild_end]

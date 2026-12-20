@@ -5,7 +5,7 @@ import runpy
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[1] / "Vinyl/Vinyl"
+root = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (root / "Views/AlbumDetailView.swift").read_text()
 block = runpy.run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]
 methods = "\n".join(block(source, marker).replace("private ", "") for marker in [

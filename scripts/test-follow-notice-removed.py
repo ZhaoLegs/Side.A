@@ -7,9 +7,9 @@ import tempfile
 from runpy import run_path
 
 root = Path(__file__).resolve().parents[1]
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-views = (root / "Vinyl/Vinyl/AppleMusicViews.swift").read_text()
-app = (root / "Vinyl/Vinyl/VinylApp.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+views = (root / "Side.A/Side.A/AppleMusicViews.swift").read_text()
+app = (root / "Side.A/Side.A/SideAApp.swift").read_text()
 follow = store[store.index("func toggleFollow(artistName:"):store.index("func toggleFollow(_ collection:")]
 append = follow.index("followedArtists.append(")
 save = follow.index("saveFollowed()", append)
@@ -27,7 +27,7 @@ if failed:
     print("FAIL: " + ", ".join(failed))
     sys.exit(1)
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
-ui = root / "Vinyl/Vinyl/Views"
+ui = root / "Side.A/Side.A/Views"
 guide = (ui / "AlbumGestureHint.swift").read_text()
 assert (ui / "LibraryView.swift").read_text().count(".collectionFeedback(music.actionFeedback") == 2
 assert ".collectionFeedback(music.actionFeedback" in (ui / "AlbumDetailView.swift").read_text()

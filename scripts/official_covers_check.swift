@@ -220,7 +220,7 @@ private struct OfficialCoversCheck {
         try expect(await server.count() == count, "warm and disk cache must avoid network")
         let requests = await server.requests
         try expect(requests.allSatisfy {
-            ($0.value(forHTTPHeaderField: "User-Agent") ?? "").contains("github.com/ZhaoLegs/vinyl-player")
+            ($0.value(forHTTPHeaderField: "User-Agent") ?? "").contains("github.com/ZhaoLegs/Side.A")
         }, "meaningful User-Agent on every request")
         print("PASS: front selection, string score, HTTPS, concurrent dedup, persistent hit cache, User-Agent")
 
@@ -355,7 +355,7 @@ private struct OfficialCoversCheck {
         let discogsCalls = await discogsOnlyServer.requests
         try expect(discogsCalls.contains { $0.url?.path == "/database/search" }, "Discogs database search")
         try expect(discogsCalls.allSatisfy {
-            ($0.value(forHTTPHeaderField: "User-Agent") ?? "").contains("github.com/ZhaoLegs/vinyl-player")
+            ($0.value(forHTTPHeaderField: "User-Agent") ?? "").contains("github.com/ZhaoLegs/Side.A")
         }, "User-Agent on Discogs requests")
         print("PASS: Discogs covers a Cover Art Archive miss")
 

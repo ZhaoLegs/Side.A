@@ -40,6 +40,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="sidea-amll-live-") as temp:
         folder = Path(temp)
         (folder / "Check.swift").write_text(swift)
-        subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(root / "Vinyl/Vinyl/LyricsData.swift"),
+        subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(root / "Side.A/Side.A/LyricsData.swift"),
                         str(folder / "Check.swift"), "-o", str(folder / "check")], check=True)
         subprocess.run([str(folder / "check")], check=True, timeout=35)

@@ -6,11 +6,11 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-detail = (root / "Vinyl/Vinyl/Views/AlbumDetailView.swift").read_text()
-library = (root / "Vinyl/Vinyl/Views/LibraryView.swift").read_text()
-store = (root / "Vinyl/Vinyl/AppleMusicStore.swift").read_text()
-bars = (root / "Vinyl/Vinyl/Components/PlayerBars.swift").read_text()
-views = (root / "Vinyl/Vinyl/AppleMusicViews.swift").read_text()
+detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
+views = (root / "Side.A/Side.A/AppleMusicViews.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
