@@ -2184,7 +2184,7 @@ private struct PrintedSleeve: View {
             if let strip {
                 glyphs.sideATextStyle(.sleeveTrack, weight: .regular)
                     .fontDesign(.monospaced)
-                    .foregroundStyle(playing ? DetailTheme.tinted(strip.ink).mid : strip.ink)
+                    .foregroundStyle(strip.ink.opacity(playing ? 0.48 : 1))
             } else if trackStyle.usesDotFont {
                 glyphs.sideATextStyle(.sleeveDots)
             } else {

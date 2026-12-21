@@ -23,7 +23,7 @@ line = block(sleeve, "private func sleeveLine(")
 strip = block(line, "if let strip {")
 assert ".sideATextStyle(.sleeveTrack, weight: .regular)" in strip
 assert "playing: i == playing" in sleeve
-assert ".foregroundStyle(playing ? DetailTheme.tinted(strip.ink).mid : strip.ink)" in strip
+assert ".foregroundStyle(strip.ink.opacity(playing ? 0.48 : 1))" in strip
 assert "@ScaledMetric(relativeTo: .largeTitle) private var lineHeight:" in sleeve
 
 
