@@ -27,7 +27,9 @@ func withAnimation(_ a: Animation, completionCriteria: Completion, _ body: () ->
 struct Transaction { var disablesAnimations = false }
 func withTransaction(_ transaction: Transaction, _ body: () -> Void) { body() }
 func CACurrentMediaTime() -> Double { 0 }
-enum JewelCase { static let openDuration = 1.3, closeScale = 0.85 }
+enum JewelCase {
+""" + next(line for line in source.splitlines() if "static let openDuration:" in line) + "\n" + blocks.block(source, "static func travelTime(") + r"""
+}
 enum Lyrics { static let flip = 0.4 }
 enum ZoomLog { static func log(_ s: String) {} }
 enum ScenePhase { case active, inactive }
@@ -35,10 +37,12 @@ struct Album { let id: String }
 final class Haptics {
     enum Event { case opening, closing, turning, stop }
     var events = [Event]()
+    var durations = [Double]()
     func play(_ event: Event, duration: Double) {
+        durations.append(duration)
         switch event {
-        case .opening: precondition(duration == JewelCase.openDuration)
-        case .closing: precondition(duration == JewelCase.openDuration * JewelCase.closeScale)
+        case .opening: precondition(duration > 0 && duration <= JewelCase.openDuration)
+        case .closing: precondition(duration > 0 && duration <= JewelCase.closeDuration)
         case .turning: precondition(duration == Lyrics.flip)
         case .stop: preconditionFailure("Stop is not a movement")
         }
@@ -185,9 +189,19 @@ final class Music {
     reversed.FrameRamp.step?(0.5)
     reversed.openLid(Animation())
     precondition(reversed.events == [.closing, .stop, .opening], "Stop the closing feedback before reversing")
+    precondition(reversed.zm.caseHaptics.durations == [1.105, 0.65])
+    precondition(reversed.pull == 0.5)
     reversed.FrameRamp.finish(true)
     reversed.FrameRamp.commit()
     precondition(reversed.pull == 1 && reversed.events == [.closing, .stop, .opening, .stop])
+    let halfClose = Page()
+    halfClose.openLid(Animation())
+    halfClose.FrameRamp.step?(0.25)
+    halfClose.animatePull(to: 0, Animation())
+    precondition(halfClose.zm.caseHaptics.durations == [1.3, 1.105 / 4])
+    halfClose.FrameRamp.finish(true)
+    halfClose.FrameRamp.commit()
+    precondition(halfClose.pull == 0 && halfClose.events == [.opening, .stop, .closing, .stop])
     let flip = Page()
     await flip.turnCase(to: 180, animation: Animation())
     precondition(flip.flip == 180)

@@ -91,7 +91,7 @@ final class RevisionHome {
     }
     var homeIncomingItems: [MusicCollection] {
         cache.items(source: source, sort: .year, revision: music.homeListRevision,
-                    followedArtistNames: music.followedArtists.reduce(into: [:]) { $0[$1.id] = $1.name },
+                    followedArtistNames: music.followedArtistNames,
                     artistOwnership: music.followedReleaseArtistIDs,
                     onlyFollowed: homeAlbumScope == .followed)
     }
@@ -154,10 +154,15 @@ music.followedArtists = [.init(id: "another-id", name: "Artist")]
 check(followKey != HomeCratePreparationKey(sessionID: session, revision: music.homeListRevision,
                                           sort: .year, scope: .followed),
       "Changing artist IDs with the same display name must cancel stale artwork requests")
+check(music.followedArtistNames == ["another-id": "Artist"], "Follow cache must discard old IDs")
 let sameFollowRevision = music.homeListRevision
 music.followedArtists = [.init(id: "another-id", name: "Artist")]
 check(music.homeListRevision == sameFollowRevision, "Repeated identical follows must remain a no-op")
 
+music.followedArtists = [.init(id: "another-id", name: "Updated Artist")]
+check(music.followedArtistNames == ["another-id": "Updated Artist"], "Same-ID rename must invalidate the cache")
+music.followedArtists = []
+check(music.followedArtistNames.isEmpty, "Removing the last artist clears the cache")
 let identified = [
     MusicCollection(id: "wrong-id", artist: "Artist", catalogArtistID: "other"),
     MusicCollection(id: "localized", artist: "Localized Artist", catalogArtistID: "followed"),

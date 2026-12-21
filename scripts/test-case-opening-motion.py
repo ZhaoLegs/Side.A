@@ -47,7 +47,7 @@ enum JewelCase {{
               "static var detailK:", "static let openDuration:", "static let lidOpenAngleNarrow:",
               "static let basePlate:", "static var dataDepth:", "static let trayWidth:")}
 {block(case, "static var detailCaseRect:")}
-{block(case, "static func clamp01(")}
+{block(case, "static func hingePose(")}
 {block(case, "static func openProgress(")}
 }}
 {block(art, "struct JewelCaseFit ")}
@@ -93,6 +93,25 @@ struct CasePose {{
         return points
     }
 }
+
+// Validate the actual two rotating panels, including a retraced stroke.
+var previous = (face: 0.0, swing: 0.0)
+let radius = JewelCase.caseWidth / 2 - JewelCase.hingeInset
+for frame in 0...1000 {
+    let t = Double(frame) / 1000
+    let progress = JewelCase.openProgress(t)
+    let pose = JewelCase.hingePose(progress.swing)
+    precondition(progress.face >= previous.face && progress.face <= 1)
+    precondition(progress.swing >= previous.swing && progress.swing <= 1)
+    precondition(abs(pose.lid - pose.tray - progress.swing * 110 * .pi / 180) < 1e-9)
+    let trayCenter = pose.x + radius * CGFloat(cos(pose.tray))
+    let coverCenter = pose.x + radius * CGFloat(cos(pose.lid))
+    precondition(abs(trayCenter + coverCenter) < 1e-8)
+    let reverse = JewelCase.hingePose(1 - JewelCase.openProgress(1 - t).swing)
+    precondition(abs(reverse.x - pose.x) < 1e-8 && abs(reverse.lid - pose.lid) < 1e-9)
+    previous = progress
+}
+print("PASS: centred hinge, monotonic angles and reversible travel")
 
 for width: CGFloat in [320, 402, 430, 768] {
     for hz in [60, 120] {
@@ -232,6 +251,17 @@ for step in 0...360 {
     let center = CGPoint(x: 191.5, y: 341.25)
     let scale: CGFloat = 0.69
     let box = JewelCaseModel(width: rect.width, rotation: q, center: center, scale: scale, perspective: 0)
+    let preview = JewelCaseModel(width: rect.width, rotation: q, center: center, perspective: 0.55 / rect.width)
+    precondition(preview.contains(center))
+    precondition(!preview.contains(CGPoint(x: center.x + rect.width, y: center.y)))
+    for face in JewelCaseOrbit.Face.allCases where preview.visible(face) {
+        let hit = project(ProjectionTransform(preview.plane(face)), preview.depth / 2, preview.depth / 2)
+        precondition(preview.contains(hit), "Missed a visible case edge at \(step) degrees")
+    }
+    if step == 90 {
+        precondition(!preview.contains(CGPoint(x: center.x + rect.width / 3, y: center.y)),
+                     "Blank space beside an edge-on CD should dismiss the preview")
+    }
     func checkEdge(_ a: JewelCaseOrbit.Face, _ x: CGFloat, _ y: CGFloat,
                    _ b: JewelCaseOrbit.Face, _ u: CGFloat, _ v: CGFloat) {
         let one = project(ProjectionTransform(box.plane(a)), x, y)

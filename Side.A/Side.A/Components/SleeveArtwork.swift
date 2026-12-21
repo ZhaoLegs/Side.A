@@ -234,8 +234,6 @@ struct DiscLabel: View {
 /// 封套 + 唱片的完整组合动效。自身尺寸固定为 sleeve×sleeve（306），位置由父视图决定。
 /// 层次（从下到上）：唱片 → 圆孔星球 → 挖孔封套。
 struct SleeveArtwork: View, Animatable {
-    @Environment(\.discBackStyle) private var backStyle
-    @Environment(\.jewelCaseColor) private var caseColor
     /// 封套图：默认原片挖孔素材；点其它专辑时传入该封面，用同一比例的遮罩挖孔
     var coverName: String = "sleeve_cutout"
     /// 真实 Apple Music 封面；有值时替代 coverName 位图，同一套挖孔遮罩。
@@ -260,8 +258,6 @@ struct SleeveArtwork: View, Animatable {
     /// t1862u: stable seed for the printed inlay barcode; footer lines from real album metadata.
     var backInlaySeed: String = ""
     var backInlayFooter: [String] = []
-    /// Curved lettering for the clear-ring disc style (detail rear).
-    var discLettering: DiscLettering = .init()
     @Environment(\.closedCaseAdjustment) private var closedCaseAdjustment
     @Environment(\.crateCase) private var crateCase   // 313
     var animatableData: AnimatablePair<CGFloat, Double> {
@@ -325,46 +321,23 @@ struct SleeveArtwork: View, Animatable {
 /// The disc rotates inside the carrier while the printed insert stays fixed to the case.
 struct CaseRearPanel<Inlay: View>: View {
     let width: CGFloat
-    let style: DiscBackStyle
     let turn: JewelCaseTurn
     var spinClock: DiscSpinClock? = nil
     var spin: Angle = .zero
-    var lettering: DiscLettering = .init()
-    @Environment(\.jewelCaseColor) private var caseColor
     @ViewBuilder var inlay: Inlay
 
     var body: some View {
         let k = width / JewelCase.caseWidth
-        let side = JewelCase.discDiameter * k
         // Keep the hub and the disc in the same recessed plane behind the printed text.
-        let shift = (style == .silver || style == .clearRing) ? turn.trayParallax : 0
+        let shift = turn.trayParallax
         ZStack {
             Image(uiImage: JewelCaseArt.rearCarrier).resizable()
                 .scaleEffect(x: shift - 1, y: 1 - shift)
                 .offset(x: turn.eyeX * shift * k)
                 .clipped()
-                .jewelCaseShellTint(caseColor)
-            if style == .clearRing {
-                // The rear face is already seen through the case's 180° turn; an extra mirror flipped the arc lettering.
-                ClearRingDisc(size: side, lettering: lettering, spinClock: spinClock, angle: spin, mirrored: false)
-                    .offset(x: -JewelCase.discOffsetX * k)
-            } else if style == .silver {
-                OpticalDisc(turn: turn, clock: spinClock, angle: spin)
-            } else {
-                // Preserve non-silver inserts from previous releases.
-                Image(uiImage: style.image).resizable()
-                    .frame(width: side, height: side)
-                    .modifier(CaseFaceRotation(clock: spinClock, angle: spin, open: 1,
-                                               turn: 0, visible: true, mirrored: true))
-                    .scaleEffect(x: -1, y: 1)
-                    .offset(x: -JewelCase.discOffsetX * k)
-            }
-            // Rectangular paper inlay sits above foil styles; clear-ring prints its own arcs.
-            if style != .clearRing {
-                inlay.offset(x: -JewelCase.discOffsetX * k)
-            }
+            OpticalDisc(turn: turn, clock: spinClock, angle: spin)
+            inlay.offset(x: -JewelCase.discOffsetX * k)
             Image(uiImage: JewelCaseArt.rearPlate).resizable().scaleEffect(x: -1, y: 1)
-                .jewelCaseShellTint(caseColor)
             AcrylicGlints(yaw: turn.yaw)
         }
         .frame(width: width, height: JewelCase.caseHeight * k)
@@ -379,8 +352,7 @@ extension SleeveArtwork {
                       height: closed.height + (1 - closed.height) * face)
     }
 
-    /// 315: the sleeve as Discography's jewel case — `pull` is the case's open amount; the booklet is the solid cover,
-    /// the disc (spinning while this album plays) lies in the tray
+    /// The six-face shell and its hinged panels share the same opening progress.
     var caseBody: some View {
         let turn = JewelCaseTurn(degrees: flip)
         let model = JewelCaseModel(detail: turn)
@@ -389,19 +361,18 @@ extension SleeveArtwork {
         } rear: {
             if turn.rear { caseBack.transition(.identity) }
         } spine: {
-            CaseEdgeStyle.side.jewelCaseShellTint(caseColor)
+            CaseEdgeStyle.side
         }
         .frame(width: DS.sleeve, height: DS.sleeve, alignment: .topLeading)
         .scaleEffect(Self.caseAdjustment(closed: closedCaseAdjustment, pull: pull, flip: flip))
     }
 
     private var caseBack: some View {
-        CaseRearPanel(width: JewelCase.detailCaseRect.width, style: backStyle,
+        CaseRearPanel(width: JewelCase.detailCaseRect.width,
                       turn: JewelCaseTurn(degrees: flip),
-                      spinClock: spinClock, spin: spin,
-                      lettering: discLettering) {
+                      spinClock: spinClock, spin: spin) {
             if let trackInlay = trackInlay(onDisc: true) {
-                trackInlay.equatable().transition(.identity)
+                trackInlay.equatable().transition(.opacity)
             }
         }
         .allowsHitTesting(false)
@@ -420,10 +391,9 @@ extension SleeveArtwork {
         JewelCaseOpen(open: flip > 90 ? 0 : pull, pageWidth: pageWidth, flip: flip,
                       booklet: SleeveCutout(coverName: coverName, artwork: artwork, official: official, snapshot: snapshot, solid: true, square: true,
                                            onCoverResolved: onCoverResolved).equatable(),
-                      // 319: the CD as the site prints it (CaseCD), turned by its seed in the tray (discTurn)
-                      disc: CaseCD(open: flip > 90 ? 0 : pull, turn: DiscographySeed.discTurn(official?.id ?? coverName),
+                      disc: CaseCD(open: flip > 90 ? 0 : pull, turn: DiscRestAngle.degrees(for: official?.id ?? coverName),
                                    coverName: coverName, artwork: artwork, official: official, snapshot: snapshot,
-                                   spinClock: spinClock, angle: spin, visible: flip <= 90, trayStyle: backStyle)
+                                   spinClock: spinClock, angle: spin, visible: flip <= 90, inTray: true)
                           .id(official?.id ?? coverName),
                       trackInlay: trackInlay(onDisc: false))
     }
@@ -471,34 +441,15 @@ struct CaseTrackPage: Equatable {
                text[..<dash.lowerBound].caseInsensitiveCompare(artist) == .orderedSame {
                 text = String(text[dash.upperBound...]).trimmingCharacters(in: space)
             }
+            text = SongTitle.display(text)
             while let match = Self.trailer.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let range = Range(match.range, in: text), range.lowerBound != text.startIndex {
                 let label = text[range].trimmingCharacters(in: Self.punctuation)
                 guard Self.annotation.firstMatch(in: label, range: NSRange(label.startIndex..., in: label)) != nil
                         || isCredit(label) else { break }
-                text = text[..<range.lowerBound].trimmingCharacters(in: space)
+                text = SongTitle.display(text[..<range.lowerBound].trimmingCharacters(in: space))
             }
             return text.isEmpty ? rawTitle : text
-        }
-
-        private static let featurePattern = try! NSRegularExpression(
-            pattern: #"[（(\[]\s*((?:feat(?:uring)?|ft)\.?\s+[^（()）\[\]]+?)\s*[)）\]]|(?:^|\s)((?:feat(?:uring)?|ft)\.\s+.+)$"#,
-            options: [.caseInsensitive])
-
-        /// "(feat. …)" credit printed small after the duration, as on a jewel-case back insert.
-        var feature: String? {
-            let text = rawTitle
-            guard let m = Self.featurePattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
-            for g in 1...2 where m.range(at: g).location != NSNotFound {
-                if let r = Range(m.range(at: g), in: text) {
-                    var label = String(text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let re = try? NSRegularExpression(pattern: #"(?i)^(feat(?:uring)?|ft)\.?\s*"#) {
-                        label = re.stringByReplacingMatches(in: label, range: NSRange(label.startIndex..., in: label), withTemplate: "")
-                    }
-                    return label.isEmpty ? nil : "(feat. \(label))"
-                }
-            }
-            return nil
         }
 
         /// m:ss (h:mm:ss past an hour); nil when the length is unknown.
@@ -516,22 +467,7 @@ struct CaseTrackPage: Equatable {
     let lines: [Line]
     let playingIndex: Int?
 
-    /// Reserve the small feat. column only when a printed line carries a credit.
-    var hasFeature: Bool { lines.contains { $0.feature != nil } }
-
     static func sideBStart(count: Int) -> Int { (count + 1) / 2 }
-
-    /// t1928u: every track of the album, for the clear-ring disc arcs (the inlay keeps its side paging).
-    init?(allSongs songs: [Song]?) {
-        guard let songs, !songs.isEmpty else { return nil }
-        self.playingIndex = nil
-        sideStart = 0
-        numberTemplate = String(format: "%02d.", songs.count)
-        lines = songs.indices.prefix(6).map {
-            Line(id: $0, rawTitle: songs[$0].title, artist: songs[$0].artistName,
-                 duration: DemoLibrary.lyricsDuration(for: songs[$0]) ?? songs[$0].duration)
-        }
-    }
 
     init?(_ songs: [Song]?, playingIndex: Int?) {
         guard let songs, !songs.isEmpty else { return nil }
@@ -564,7 +500,6 @@ struct CaseBackTrackInlay: View, Equatable {
         let accent: Color
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @ScaledMetric(relativeTo: .footnote) private var pitch: CGFloat = 16.5
-        private let featureWidth: CGFloat = 34
 
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
@@ -586,8 +521,6 @@ struct CaseBackTrackInlay: View, Equatable {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 6)
-                        // Duration column, right-aligned with monospaced digits; the feat. credit
-                        // sits after it in small print, so the column stays aligned on every row.
                         Text(verbatim: "0:00").hidden()
                             .overlay(alignment: .trailing) {
                                 Text(line.durationText ?? "")
@@ -596,15 +529,6 @@ struct CaseBackTrackInlay: View, Equatable {
                             .monospacedDigit()
                             .sideATextStyle(.footnote, weight: playing ? .bold : .semibold)
                             .fixedSize()
-                        if tracks.hasFeature {
-                            Text(line.feature ?? "")
-                                .font(.system(size: 6.5, weight: .regular))
-                                .foregroundStyle(accent.opacity(0.82))
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.7)
-                                .multilineTextAlignment(.leading)
-                                .frame(width: featureWidth, alignment: .leading)
-                        }
                     }
                     .frame(height: pitch)
                     .transition(.move(edge: line.id == tracks.lines.first?.id ? .top : .bottom))
@@ -624,16 +548,14 @@ struct CaseBackTrackInlay: View, Equatable {
             let bottomPad: CGFloat = max(3.5, geo.size.width * 0.018)
             ZStack(alignment: .topLeading) {
                 if let cover {
-                    // Printed booklet inside the open lid. The clear rear case
-                    // only carries the lettering, above the moving silver disc.
+                    // Fit the entire cover before printing the dots in paper coordinates.
+                    // The track list and barcode stay sharp on top of the insert.
                     JewelCase.trayColor
                     cover.equatable()
+                        .scaleEffect(geo.size.width / DS.sleeve)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .blur(radius: 8)
-                        .scaleEffect(1.06)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
+                    .modifier(SleeveHalftone(ink: accent, gapBrightness: DS.bookletGapBrightness))
                     Color.black.opacity(0.55)
                 }
                 VStack(alignment: .leading, spacing: 0) {
@@ -739,38 +661,6 @@ struct CaseInlayBarcode: View {
             h = h &* 1_099_511_628_211
         }
         return h
-    }
-}
-
-/// TEMP (332, user test 17:44) — sample back cover on the case's flipped side, all albums. Seen from the back the
-/// booklet slot is mirrored (hinge on the right), so the image sits in the mirrored booklet rect over a clear case back.
-struct TempBackCover: View {
-    static let enabled = false  // t1874u: photo sample retired; flipped back shows the silver disc
-    /// 333: decoded once, downsampled to ~3× the detail booklet (≈ 690 px), off the flip's critical frame
-    nonisolated static let image: UIImage = {
-        guard let src = UIImage(named: "back_cover_sample") else { return UIImage() }
-        return src.preparingThumbnail(of: CGSize(width: 720, height: 720)) ?? src.preparingForDisplay() ?? src
-    }()
-    /// call when a detail page opens (decodes in the background)
-    static func prewarm() { guard enabled else { return }; DispatchQueue.global(qos: .userInitiated).async { _ = image } }
-    var body: some View {
-        let slot = CGRect(x: 0, y: 0, width: DS.sleeve, height: DS.sleeve)
-        let b = JewelCase.bookletRect(inCaseSlot: slot)
-        let k = DS.sleeve * JewelCase.detailScale / JewelCase.caseWidth
-        let caseRect = CGRect(x: slot.midX - JewelCase.caseWidth * k / 2, y: slot.midY - JewelCase.caseHeight * k / 2,
-                              width: JewelCase.caseWidth * k, height: JewelCase.caseHeight * k)
-        let mirrored = CGRect(x: caseRect.minX + caseRect.maxX - b.maxX, y: b.minY, width: b.width, height: b.height)
-        ZStack(alignment: .topLeading) {
-            Rectangle().fill(Color.white.opacity(0.06))
-                .overlay(Rectangle().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
-                .frame(width: caseRect.width, height: caseRect.height)
-                .offset(x: caseRect.minX, y: caseRect.minY)
-            Image(uiImage: Self.image).resizable().interpolation(.high).scaledToFill()
-                .frame(width: mirrored.width, height: mirrored.height).clipped()
-                .offset(x: mirrored.minX, y: mirrored.minY)
-        }
-        .frame(width: DS.sleeve, height: DS.sleeve, alignment: .topLeading)
-        .allowsHitTesting(false)
     }
 }
 
@@ -921,12 +811,9 @@ struct GyroTilt: ViewModifier {
 }
 
 
-// MARK: - 315 detail jewel case (Discography port — see Licenses/ThirdPartyNotices.md)
+// MARK: - Side.A articulated case
 
-/// The case tilts and scales to fit as the lid swings to `lidOpenAngleNarrow`
-/// (110°, a phone) while the body turns back by rise = (180° − 110°) / 2 · swing about the hinge and the hinge slides
-/// to the middle — an open book, the booklet's back page in the lid, the disc in the tray.
-/// The base walls are projected through the same camera as the tray and lid.
+/// The lid, printed insert and tray share the projected spine at all angles.
 struct JewelCaseOpen<Booklet: View, Disc: View>: View {
     let open: CGFloat
     let pageWidth: CGFloat
@@ -934,7 +821,6 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
     let booklet: Booklet
     let disc: Disc
     let trackInlay: CaseBackTrackInlay?
-    @Environment(\.jewelCaseColor) private var caseColor
 
     static func transform(theta: Double, height: CGFloat, hingeX: CGFloat, tilt: Double, scale: CGFloat,
                           cx: CGFloat, cy: CGFloat) -> CATransform3D {
@@ -960,11 +846,10 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
         let w = (JewelCase.caseWidth - JewelCase.hingeInset) * k, h = JewelCase.caseHeight * k
         let hinge = (-JewelCase.caseWidth / 2 + JewelCase.hingeInset) * k
         let f = openPlacement(pageWidth: pageWidth)
-        let lidAngle = JewelCase.lidOpenAngleNarrow * .pi / 180
-        let rise = (Double.pi - lidAngle) / 2
+        let spread = JewelCase.hingePose(1)
         let tilt = JewelCase.openTilt * .pi / 180
         var poses = [transform(theta: 0, height: h, hingeX: hinge, tilt: 0, scale: 1, cx: DS.sleeve / 2, cy: DS.sleeve / 2)]
-        for theta in [rise, rise + lidAngle] {
+        for theta in [spread.tray, spread.lid] {
             poses.append(transform(theta: theta, height: h, hingeX: 0, tilt: tilt, scale: f.scale,
                                    cx: DS.sleeve / 2 + f.dx, cy: DS.sleeve / 2 + f.dy))
         }
@@ -989,14 +874,13 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
     }
     private static func computeFit(pageWidth: CGFloat) -> Fit {
         let k = JewelCase.detailK
-        let lidAngle = JewelCase.lidOpenAngleNarrow * .pi / 180
-        let rise = (Double.pi - lidAngle) / 2
+        let spread = JewelCase.hingePose(1)
         let w = (JewelCase.caseWidth - JewelCase.hingeInset) * k, h = JewelCase.caseHeight * k
         let tilt = JewelCase.openTilt * .pi / 180
         let avail = pageWidth - 2 * DS.contentInset
         func bounds(_ s: CGFloat) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
             var lo = CGFloat.infinity, hi = -CGFloat.infinity, top = CGFloat.infinity, bottom = -CGFloat.infinity
-            for theta in [rise, rise + lidAngle] {
+            for theta in [spread.tray, spread.lid] {
                 let m = transform(theta: theta, height: h, hingeX: 0, tilt: tilt, scale: s, cx: 0, cy: 0)
                 for (x, y) in [(-JewelCase.hingeInset * k, 0), (w, 0), (-JewelCase.hingeInset * k, h), (w, h)] as [(CGFloat, CGFloat)] {
                     let X = x * m.m11 + y * m.m21 + m.m41, Y = x * m.m12 + y * m.m22 + m.m42, W = x * m.m14 + y * m.m24 + m.m44
@@ -1023,26 +907,23 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
     var body: some View {
         let k = JewelCase.detailK                                         // 318: pt per mm (the whole case = the sleeve's width)
         let (face, swing) = JewelCase.openProgress(Double(open))
-        let lidAngle = JewelCase.lidOpenAngleNarrow * .pi / 180
-        let rise = (Double.pi - lidAngle) / 2 * swing
+        let (rise, lidTheta, hinge) = JewelCase.hingePose(swing)
         let span = JewelCase.caseWidth - JewelCase.hingeInset             // hinge → free edge, mm
         let w = span * k, h = JewelCase.caseHeight * k
-        let hinge = (-JewelCase.caseWidth / 2 + JewelCase.hingeInset) * k  // CASE.hingeX
         let fit = Self.openPlacement(pageWidth: pageWidth)   // 318: the open case's projected bounds inside the content margins
         let scale = 1 + (fit.scale - 1) * CGFloat(face)
         // 318: the case centred on the page; 319: the open, posed case's projected bounds centred (dx / dy with the opening)
         let cx = DS.sleeve / 2 + fit.dx * CGFloat(face)
         let cy = DS.sleeve / 2 + fit.dy * CGFloat(face)
         let tilt = JewelCase.openTilt * face * .pi / 180
-        let hx = hinge * CGFloat(1 - swing)
-        let lidTheta = rise + lidAngle * swing
+        let hx = hinge * k
         let insideVisible = lidTheta > .pi / 2
         let bodyT = Self.transform(theta: rise, height: h, hingeX: hx, tilt: tilt, scale: scale, cx: cx, cy: cy)
         let lidT = Self.transform(theta: lidTheta, height: h, hingeX: hx, tilt: tilt, scale: scale, cx: cx, cy: cy)
         let discU = JewelCase.caseWidth / 2 + JewelCase.discOffsetX - JewelCase.hingeInset
         let discSide = JewelCase.discDiameter * k
         let bookletX = (JewelCase.bookletLeft - JewelCase.hingeInset) * k, bookletY = (JewelCase.caseHeight - JewelCase.bookletSize) / 2 * k
-        // 319: softReflection for each half's actual pose (SheenBand), camera = this perspective (900 pt)
+        // The tray and disc see the same overhead light through different apertures.
         let bodyRot = SheenBand.rotation([(CGFloat(-rise), 0, 1, 0), (CGFloat(tilt), 1, 0, 0)])
         let cam = Double(Self.camera)
         let bodyBand = SheenBand.strengths(rotation: bodyRot, camera: cam, halfHeight: Double(h * scale / 2))
@@ -1052,7 +933,7 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
             // body: clear base, transparent tray with the raised ring round the well, ribbed hinge strip, clips, the disc
             ZStack(alignment: .topLeading) {
                 // The carrier stays attached to the front of the clear base.
-                Image(uiImage: JewelCaseArt.detailBody).resizable().interpolation(.high).jewelCaseShellTint(caseColor)
+                Image(uiImage: JewelCaseArt.detailBody).resizable().interpolation(.high)
                     // 319: drawn with a transparent JewelCaseArt.detailPad border → the posed edges are filtered, not jagged
                     .frame(width: (JewelCase.caseWidth + 2 * JewelCaseArt.detailPad) * k, height: h + 2 * JewelCaseArt.detailPad * k)
                     .offset(x: -(JewelCase.hingeInset + JewelCaseArt.detailPad) * k, y: -JewelCaseArt.detailPad * k)
@@ -1066,8 +947,7 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
                     .frame(width: DS.disc, height: DS.disc)
                     .scaleEffect(discSide / DS.disc)
                     .position(x: discU * k, y: h / 2)
-                // the disc print's soft band (discSheen 0.18, a part-metal print: its own colour ≈ white here) and the
-                // base shell's (caseSheen 0.12)
+                // The disc catches more light as the lid uncovers it.
                 if let g = SheenBand.gradient(discBand, peak: JewelCase.discSheen * swing) {
                     Circle().fill(g).frame(width: discSide, height: discSide)
                         .position(x: discU * k, y: h / 2).allowsHitTesting(false)
@@ -1084,8 +964,8 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
             OpenCaseShell(transform: lidT, tiltProgress: CGFloat(face), lid: true)
             // lid: the booklet's cover outside; past 90° its back page — then the clear plate, sheen, tabs
             ZStack(alignment: .topLeading) {
-                // 318: the lid's half-round tabs sit just behind the booklet (makeLidShellGeometry)
-                Image(uiImage: JewelCaseArt.detailTabs).resizable().interpolation(.high).jewelCaseShellTint(caseColor)
+                // The retaining clips sit just behind the insert.
+                Image(uiImage: JewelCaseArt.detailTabs).resizable().interpolation(.high)
                     // 319: drawn with a transparent JewelCaseArt.detailPad border → the posed edges are filtered, not jagged
                     .frame(width: (JewelCase.caseWidth + 2 * JewelCaseArt.detailPad) * k, height: h + 2 * JewelCaseArt.detailPad * k)
                     .offset(x: -(JewelCase.hingeInset + JewelCaseArt.detailPad) * k, y: -JewelCaseArt.detailPad * k)
@@ -1111,7 +991,7 @@ struct JewelCaseOpen<Booklet: View, Disc: View>: View {
                         .accessibilityHidden(insideVisible)
                 }
                 // Clear lid, flanges and stop ribs.
-                Image(uiImage: JewelCaseArt.detailLid).resizable().interpolation(.high).jewelCaseShellTint(caseColor)
+                Image(uiImage: JewelCaseArt.detailLid).resizable().interpolation(.high)
                     // 319: drawn with a transparent JewelCaseArt.detailPad border → the posed edges are filtered, not jagged
                     .frame(width: (JewelCase.caseWidth + 2 * JewelCaseArt.detailPad) * k, height: h + 2 * JewelCaseArt.detailPad * k)
                     .offset(x: -(JewelCase.hingeInset + JewelCaseArt.detailPad) * k, y: -JewelCaseArt.detailPad * k)
@@ -1132,7 +1012,6 @@ private struct OpenCaseShell: View {
     let transform: CATransform3D
     let tiltProgress: CGFloat
     let lid: Bool
-    @Environment(\.jewelCaseColor) private var caseColor
 
     var body: some View {
         let k = JewelCase.detailK
@@ -1147,7 +1026,6 @@ private struct OpenCaseShell: View {
             if !lid {
                 let back = CATransform3DMakeTranslation(x, 0, -d)
                 Image(uiImage: JewelCaseArt.rearPlate).resizable()
-                    .jewelCaseShellTint(caseColor)
                     .frame(width: w, height: h)
                     .projectionEffect(ProjectionTransform(CATransform3DConcat(back, transform)))
             }
@@ -1157,13 +1035,11 @@ private struct OpenCaseShell: View {
                     let edgeY = CATransform3DMakeTranslation(x, far ? h : 0, 0)
                     if far || !lid {
                         CaseEdgeStyle.side
-                            .jewelCaseShellTint(caseColor)
                             .frame(width: d, height: h)
                             .projectionEffect(ProjectionTransform(CATransform3DConcat(CATransform3DConcat(side, edgeX), transform)))
                             .opacity(tiltProgress)
                     }
                     CaseEdgeStyle.horizontal
-                        .jewelCaseShellTint(caseColor)
                         .frame(width: w, height: d)
                         .projectionEffect(ProjectionTransform(CATransform3DConcat(CATransform3DConcat(rail, edgeY), transform)))
                         .opacity(tiltProgress)
@@ -1176,75 +1052,76 @@ private struct OpenCaseShell: View {
     }
 }
 
-// MARK: - 319: Discography's soft reflection, CD face, per-album disc turn
+// MARK: - Disc placement and reflected light
 
-/// scene.ts seedFrom: FNV-1a over the id's UTF-16 code units → 0…1 (each case's own wear / disc turn)
-enum DiscographySeed {
-    static func hash(_ text: String) -> UInt32 {
-        var h: UInt32 = 2166136261
-        for u in text.utf16 { h = (h ^ UInt32(u)) &* 16777619 }
-        return h
+enum DiscRestAngle {
+    /// 193 quarter-degree positions from −24° to +24°. Stepping by 73 keeps
+    /// consecutive album numbers apart and gives the same angle on every launch.
+    static func degrees(for albumID: String) -> Double {
+        guard !albumID.isEmpty else { return 0 }
+        let position = albumID.utf8.reduce(0) { (($0 + Int($1)) * 73) % 193 }
+        return Double(position - 96) / 4
     }
-    static func from(_ text: String) -> Double { Double(hash(text)) / 4294967295 }
-    /// makeCase: disc.group.rotation.z = (seed·2 − 1)·discTurn (25°) — the disc lies a little turned in its tray
-    static func discTurn(_ id: String) -> Double { (from(id) * 2 - 1) * 25 }
 }
 
-/// scene.ts softReflection(): the plastic's (and the disc print's) only highlight is a soft band —
-/// band = exp(−(asin(reflect(−view, normal) · plane) / caseSheenWidth)²), plane = (1,0,0) × caseSheenDir (0, 0.75, 0.66),
-/// added as white · caseSheen (0.12; the disc print discSheen 0.18). Evaluated here along the face's vertical centre line
-/// for its actual pose (the same CATransform3D rotation the view is drawn with) and drawn as a vertical gradient →
-/// a face-on case (grid) gets none, the row's 22° tilt / the open detail case get it where the source would.
+/// A diffuse ceiling panel seen in the case. Use camera distance as the unit
+/// of length so the same light follows the case through a change of scale.
 enum SheenBand {
-    /// plane normal in y-down view space (three.js (0, −0.661, 0.751) with y flipped)
-    private static let plane: (Double, Double, Double) = {
-        let x = 0.0, y = 0.66, z = 0.75; let l = (x * x + y * y + z * z).squareRoot()
-        return (x / l, y / l, z / l)
-    }()
-    static let width = 0.1   // caseSheenWidth
+    static let width = 0.32   // half-width of the diffuser
 
-    /// rotation: the face's rotation (no perspective / translation); center: the face centre in view space relative
-    /// to the projection centre (pt); camera: the perspective distance (pt); halfHeight: half the face's on-screen height (pt)
+    /// The panel runs diagonally across the ceiling, with soft edges and ends.
+    private static func brightness(at hit: SIMD3<Double>) -> Double {
+        let x = hit.x + 0.60, z = hit.z - 0.40
+        let across = (0.8 * x - 0.6 * z) / width
+        let along = (0.6 * x + 0.8 * z) / 0.92
+        let falloff = max(0, 1 - across * across - along * along)
+        return falloff * falloff
+    }
+
     static func strengths(rotation m: CATransform3D, center: (Double, Double, Double) = (0, 0, 0), camera: Double,
                           halfHeight: Double, samples: Int = 9) -> [Double] {
-        let n = (Double(m.m31), Double(m.m32), Double(m.m33))
-        let u = (Double(m.m21), Double(m.m22), Double(m.m23))
-        return (0..<samples).map { i in
-            let v = Double(i) / Double(samples - 1) * 2 - 1
-            let p = (center.0 + u.0 * v * halfHeight, center.1 + u.1 * v * halfHeight, center.2 + u.2 * v * halfHeight)
-            var V = (-p.0, -p.1, camera - p.2)
-            let l = (V.0 * V.0 + V.1 * V.1 + V.2 * V.2).squareRoot(); V = (V.0 / l, V.1 / l, V.2 / l)
-            let nv = n.0 * V.0 + n.1 * V.1 + n.2 * V.2
-            let r = (-V.0 + 2 * nv * n.0, -V.1 + 2 * nv * n.1, -V.2 + 2 * nv * n.2)
-            let s = max(-1, min(1, r.0 * plane.0 + r.1 * plane.1 + r.2 * plane.2))
-            let a = asin(s) / width
-            return exp(-a * a)
+        guard camera > 0, halfHeight > 0, samples >= 2 else { return [] }
+        let origin = SIMD3(center.0, center.1, center.2) / camera
+        let down = SIMD3(Double(m.m21), Double(m.m22), Double(m.m23)) * (halfHeight / camera)
+        let normal = SIMD3(Double(m.m31), Double(m.m32), Double(m.m33))
+        // Mirror the camera once, then project each point on the vertical
+        // centreline from that virtual camera onto the ceiling at y = −0.46.
+        let eye = SIMD3<Double>(0, 0, 1)
+        let distance = ((eye - origin) * normal).sum()
+        guard distance > 0 else { return Array(repeating: 0, count: samples) }
+        let virtualEye = eye - normal * (2 * distance)
+        let step = down * (2 / Double(samples - 1))
+        return (0..<samples).map { index in
+            let surface = origin - down + step * Double(index)
+            let ray = surface - virtualEye
+            guard ray.y < 0, surface.y > -0.46 else { return 0 }
+            return brightness(at: surface + ray * ((-0.46 - surface.y) / ray.y))
         }
     }
 
-    static func gradient(_ k: [Double], peak: Double) -> LinearGradient? {
-        guard (k.max() ?? 0) * peak > 0.004 else { return nil }
-        let stops = k.enumerated().map { i, v in
-            Gradient.Stop(color: .white.opacity(v * peak), location: CGFloat(i) / CGFloat(k.count - 1))
-        }
-        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+    static func gradient(_ strengths: [Double], peak: Double) -> LinearGradient? {
+        guard strengths.count >= 2, peak > 0, strengths.contains(where: { $0 * peak >= 1 / 255 }) else { return nil }
+        let colors = strengths.map { Color.white.opacity($0 * peak) }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 
-    /// rotation part of a CA transform built from axis rotations
+    /// Apply rotations in the same order as the projected case.
     static func rotation(_ steps: [(CGFloat, CGFloat, CGFloat, CGFloat)]) -> CATransform3D {
-        steps.reduce(CATransform3DIdentity) { CATransform3DConcat($0, CATransform3DMakeRotation($1.0, $1.1, $1.2, $1.3)) }
+        var pose = CATransform3DIdentity
+        for (radians, x, y, z) in steps where radians != 0 {
+            pose = CATransform3DConcat(pose, CATransform3DMakeRotation(radians, x, y, z))
+        }
+        return pose
     }
 }
 
-/// Both faces use the playback clock. The mirrored tray reverses the back's
-/// coordinates, so compensate here to keep the same on-screen direction.
+/// The printed face follows playback and keeps the album's resting angle.
 private struct CaseFaceRotation: ViewModifier {
     let clock: DiscSpinClock?
     let angle: Angle
     let open: CGFloat
     let turn: Double
     let visible: Bool
-    var mirrored = false
 
     func body(content: Content) -> some View {
         if let clock {
@@ -1259,7 +1136,7 @@ private struct CaseFaceRotation: ViewModifier {
     }
 
     private func rotation(_ phase: Double) -> Angle {
-        .degrees((phase + turn) * (mirrored ? -1 : 1))
+        .degrees(phase + turn)
     }
 }
 
@@ -1275,7 +1152,7 @@ struct CaseCD: View {
     let spinClock: DiscSpinClock?
     let angle: Angle
     var visible = true
-    var trayStyle: DiscBackStyle? = nil
+    var inTray = false
     /// Mini bar hides the print during a cover flight; the jewel-case tray leaves this on.
     var showsPrint: Bool = true
     var onResolved: ((MiniArtworkSnapshot) -> Void)? = nil
@@ -1283,13 +1160,7 @@ struct CaseCD: View {
     @State private var printResolved = false
 
     var body: some View {
-        let swing = trayStyle == nil ? 1 : JewelCase.openProgress(Double(open)).1
-        if trayStyle == .clearRing {
-            // t1928u: the open tray shows the clear-ring disc itself, not the printed cover.
-            ClearRingDisc(size: DS.disc, spinClock: spinClock, angle: angle)
-                .colorMultiply(Color(white: JewelCase.discClosedShade + (1 - JewelCase.discClosedShade) * swing))
-                .frame(width: DS.disc, height: DS.disc)
-        } else {
+        let swing = inTray ? JewelCase.openProgress(Double(open)).1 : 1
         ZStack {
             // Keep the resolved artwork mounted through source/flight handoffs.
             print
@@ -1297,7 +1168,7 @@ struct CaseCD: View {
                                            turn: turn, visible: visible))
                 .opacity(showsPrint ? 1 : 0)
                 .animation(nil, value: showsPrint)
-            if trayStyle != nil || !showsPrint || snapshot?.image != nil || printResolved {
+            if inTray || !showsPrint || snapshot?.image != nil || printResolved {
                 Image(uiImage: CaseCDArt.chrome).resizable().allowsHitTesting(false)
             }
         }
@@ -1305,13 +1176,12 @@ struct CaseCD: View {
         .background {
             // On a cold miss leave the unprinted foil in the tray. The lid's
             // closed shade belongs to the print, not this temporary disc.
-            if let trayStyle, snapshot?.image == nil, !printResolved {
-                Image(uiImage: trayStyle.image).resizable()
+            if inTray, snapshot?.image == nil, !printResolved {
+                Image(uiImage: CaseCDArt.silver).resizable()
                     .clipShape(CDRing(inner: 0.31), style: FillStyle(eoFill: true))
             }
         }
         .frame(width: DS.disc, height: DS.disc)
-        }
     }
 
     private var print: some View {
@@ -1377,205 +1247,6 @@ struct CDRing: Shape {
     }
 }
 
-enum DiscBackStyle: String, CaseIterable, Identifiable {
-    case silver, clearRing, prism, steel, pearl, bloom, lime
-    static let key = "vinyl.discBackStyle"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .silver: return L("默认折光")
-        case .clearRing: return L("四周透明")
-        case .prism: return L("棱镜")
-        case .steel: return L("钢刷")
-        case .pearl: return L("珠光")
-        case .bloom: return L("花影")
-        case .lime: return L("青柠")
-        }
-    }
-
-    // Only material changes need a new bitmap. The tray and its hub stay fixed
-    // while this single layer rotates. Release optional finishes under pressure.
-    @MainActor private static let images: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 10 * 1024 * 1024
-        return cache
-    }()
-
-    @MainActor var image: UIImage {
-        if self == .silver { return CaseCDArt.silver }
-        if self == .clearRing {
-            return ClearRingDisc.image(size: DS.disc, lettering: .init())
-        }
-        return rendered(side: DS.disc)
-    }
-
-    @MainActor private func rendered(side: CGFloat) -> UIImage {
-        let key = "\(rawValue)-\(side)" as NSString
-        if let hit = Self.images.object(forKey: key) { return hit }
-        let format = UIGraphicsImageRendererFormat()
-        format.preferredRange = .standard
-        let size = CGSize(width: side, height: side)
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
-            CaseCDArt.drawDataSide(renderer.cgContext, in: CGRect(origin: .zero, size: size), style: self)
-        }
-        if let bitmap = image.cgImage {
-            Self.images.setObject(image, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
-        }
-        return image
-    }
-
-    /// The light reflected by the foil as a function of angle. Matching the
-    /// first and last colors keeps the rotating dial free of a radial seam.
-    fileprivate var reflections: [(CGFloat, Int)]? {
-        switch self {
-        case .silver, .clearRing: return nil
-        case .prism:
-            return [
-                (0, 0xa6a99e), (8, 0x888784), (17, 0x767789), (22, 0x634fcc),
-                (26, 0x0184fc), (29, 0x1ddfdf), (32, 0x64ef89), (36, 0xffec45),
-                (40, 0xff9331), (44, 0xf85c57), (48, 0xd6848b), (55, 0xb5b0aa),
-                (65, 0xeae6d8), (69, 0xffffff), (72, 0xe7dbb8), (77, 0xdf937d),
-                (80, 0xe989bc), (83, 0xb1b5e5), (86, 0x94c4d3), (97, 0x939192),
-                (117, 0x686560), (128, 0x8e8882), (136, 0xb6b1a5), (141, 0x9fbbbf),
-                (145, 0x1ac5c3), (149, 0x217ff0), (153, 0x8846ed), (157, 0xd657c2),
-                (161, 0xfb756a), (166, 0xffb859), (170, 0xffeea0), (174, 0xfffdee),
-                (183, 0xd4d0c5), (198, 0x817d72), (212, 0x928b82), (220, 0x9ca9a4),
-                (224, 0x62bbba), (227, 0x5b7ce5), (230, 0x9f50cf), (233, 0xe075a2),
-                (236, 0xe7a892), (242, 0xb6ab9b), (254, 0x706f69), (270, 0x8c9191),
-                (279, 0x7b8899), (283, 0x4e75bb), (286, 0x36adcc), (291, 0x58e5a2),
-                (295, 0xe0f25b), (301, 0xffcb46), (306, 0xff8b57), (312, 0xbb8272),
-                (321, 0x979281), (331, 0xb3b1a5), (344, 0xf8f8ec), (347, 0xceeff1),
-                (349, 0xa7c3ec), (351, 0xcdb0d4), (354, 0xe4c4ab), (360, 0xa6a99e)
-            ]
-        case .steel:
-            return [
-                (0, 0xb7bbc2), (24, 0x797f89), (51, 0xa6adb6), (73, 0xedf1f5),
-                (88, 0xffffff), (101, 0xe2e5e9), (128, 0x888d95), (154, 0x646975),
-                (184, 0xbec2c7), (208, 0xf9f8f6), (225, 0xf4f4f3), (253, 0xb8bcc1),
-                (280, 0x838894), (301, 0xadb3bd), (332, 0xf6fbff), (360, 0xb7bbc2)
-            ]
-        case .pearl:
-            return [
-                (0, 0xf5bedb), (43, 0xffeadb), (82, 0xdac4f1), (129, 0x91c5f5),
-                (174, 0xccedff), (218, 0xfffaf9), (255, 0xffb7d9), (293, 0xcdc7ff),
-                (328, 0xabe5f9), (360, 0xf5bedb)
-            ]
-        case .bloom:
-            return [(0, 0x136343), (70, 0x194b35), (125, 0x579461), (203, 0x85b971),
-                    (240, 0xc4d28b), (289, 0x60a171), (325, 0x294d2c), (360, 0x136343)]
-        case .lime:
-            return [(0, 0xb9f604), (36, 0xebff43), (45, 0xf7ff94), (68, 0xdcff00),
-                    (117, 0xa3e900), (161, 0xbbfc09), (199, 0xe8ff36), (235, 0xd6ff00),
-                    (284, 0xa1e200), (310, 0x8cdb0c), (333, 0xcaff26), (360, 0xb9f604)]
-        }
-    }
-
-    /// Coordinates here use the disc radius as one unit. Fine-grained finishes
-    /// use a tiled texture or a single radial gradient, never a screen-sized pixel loop.
-    fileprivate func drawTexture(_ c: CGContext, center: CGPoint, radius: CGFloat) {
-        guard self != .silver else { return }
-        c.saveGState()
-        defer { c.restoreGState() }
-        c.translateBy(x: center.x, y: center.y)
-        c.scaleBy(x: radius, y: radius)
-        let space = CGColorSpaceCreateDeviceRGB()
-        switch self {
-        case .silver, .clearRing: return
-        case .steel, .prism:
-            let strength: CGFloat = self == .steel ? 0.24 : 0.052
-            // Keep brushed lines at least one pixel apart on the small swatches.
-            let pixelRadius = hypot(c.ctm.a, c.ctm.b)
-            let lines = min(210, max(2, Int(pixelRadius * 0.60)))
-            let colors = (0...lines).map { i in
-                let amount = CGFloat((i * 137 + i * i * 13) % 59) / 58
-                return CGColor(gray: i.isMultiple(of: 2) ? 0 : 1, alpha: amount * strength)
-            }
-            if let grooves = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil) {
-                c.drawRadialGradient(grooves, startCenter: .zero, startRadius: 0.37,
-                                     endCenter: .zero, endRadius: 0.986, options: [])
-            }
-        case .pearl, .bloom, .lime:
-            if self == .bloom, let flower = Self.flower {
-                c.interpolationQuality = .high
-                c.draw(flower, in: CGRect(x: -1, y: -1, width: 2, height: 2))
-            }
-            if let speckle = Self.speckle {
-                let grain: CGFloat = self == .pearl ? 0.30 : (self == .bloom ? 0.19 : 0.065)
-                c.setAlpha(grain)
-                c.interpolationQuality = .medium
-                c.draw(speckle, in: CGRect(x: 0, y: 0, width: 0.285, height: 0.285), byTiling: true)
-            }
-        }
-    }
-
-    private static let speckle: CGImage? = {
-        guard let tile = CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
-                                   space: CGColorSpaceCreateDeviceRGB(),
-                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        var seed: UInt32 = 438
-        func point() -> CGFloat {
-            seed = seed &* 1664525 &+ 1013904223
-            return CGFloat(seed >> 16) * 80 / 65536
-        }
-        for gray: CGFloat in [0.2, 1, 1] {
-            tile.setFillColor(CGColor(gray: gray, alpha: 0.76))
-            tile.fill((0..<900).map { _ in CGRect(x: point(), y: point(), width: 1, height: 1) })
-        }
-        return tile.makeImage()
-    }()
-
-    /// Paint at low resolution for the soft edges of a defocused flower print.
-    private static let flower: CGImage? = {
-        let space = CGColorSpaceCreateDeviceRGB()
-        guard let c = CGContext(data: nil, width: 176, height: 176, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        c.translateBy(x: 88, y: 88)
-        c.scaleBy(x: 88, y: 88)
-        func spot(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
-                  _ rgb: Int, _ alpha: CGFloat, _ core: CGFloat) {
-            func color(_ a: CGFloat) -> CGColor {
-                CGColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                        blue: CGFloat(rgb & 255) / 255, alpha: a)
-            }
-            let colors = [color(alpha), color(alpha * 0.92), color(0)]
-            guard let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, core, 1]) else { return }
-            c.saveGState()
-            c.translateBy(x: x, y: y)
-            c.scaleBy(x: w, y: h)
-            c.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0,
-                                 endCenter: .zero, endRadius: 1, options: [])
-            c.restoreGState()
-        }
-        spot(-0.58, -0.44, 0.76, 0.52, 0xaad56d, 0.85, 0.15)
-        spot(0.56, 0.84, 0.52, 0.67, 0xd9f592, 0.76, 0.15)
-        spot(0.76, 0.27, 0.56, 0.25, 0x76bf68, 0.75, 0.22)
-        spot(0.56, -0.67, 0.54, 0.47, 0x00382a, 0.88, 0.32)
-        spot(0.94, -0.44, 0.23, 0.43, 0xb2dd57, 0.62, 0.21)
-        spot(-0.14, 0.90, 0.25, 0.26, 0xfffee0, 0.44, 0.25)
-
-        c.translateBy(x: -0.43, y: 0.11)
-        spot(0, 0, 1.3, 1.2, 0xfffde6, 0.25, 0.36)
-        let petals: [(CGFloat, CGFloat, CGFloat)] = [
-            (0.32, 1.02, 0.30), (1.37, 0.81, 0.26), (2.49, 1.04, 0.36),
-            (3.58, 0.95, 0.30), (4.61, 1.06, 0.35), (5.56, 0.92, 0.26)
-        ]
-        for (angle, length, width) in petals {
-            c.saveGState()
-            c.rotate(by: angle)
-            c.scaleBy(x: length, y: width)
-            spot(0.51, 0, 0.63, 1.30, 0xfff8d2, 0.43, 0.16)
-            spot(0.53, 0, 0.535, 0.94, 0xfffcec, 0.98, 0.57)
-            spot(0.59, 0.14, 0.42, 0.81, 0xfffffe, 0.89, 0.55)
-            c.restoreGState()
-        }
-        spot(0, 0, 0.39, 0.42, 0xfffee7, 0.89, 0.36)
-        spot(0, 0, 0.33, 0.27, 0xffd771, 0.61, 0.12)
-        return c.makeImage()
-    }()
-}
-
 /// the disc's static parts (they don't change as it turns), drawn once at DS.disc
 enum CaseCDArt {
     /// Cache the foil independently so only the disc moves under the rear panel.
@@ -1586,7 +1257,7 @@ enum CaseCDArt {
         }
     }()
 
-    static func drawDataSide(_ c: CGContext, in rect: CGRect, style: DiscBackStyle = .silver) {
+    private static func drawDataSide(_ c: CGContext, in rect: CGRect) {
         let radius = min(rect.width, rect.height) / 2
         guard radius > 0 else { return }
         let center = CGPoint(x: rect.midX, y: rect.midY)
@@ -1598,7 +1269,7 @@ enum CaseCDArt {
         // Degrees clockwise from the right edge, with straight silver between
         // the narrow diffracted highlights on the two sides of the disc.
         // Warm silver base with needle-like white/gold radials and soft cyan/magenta fans.
-        let fan: [(CGFloat, Int)] = style.reflections ?? [
+        let fan: [(CGFloat, Int)] = [
             (0, 0xb8b3a8), (6, 0xd4c4b8), (12, 0xc9b8c8), (18, 0xa8c4d0),
             (24, 0x9eb8c4), (36, 0xb0b8b4), (52, 0xa8b0aa), (78, 0xb4c0c4),
             (110, 0xc8d4d8), (132, 0xd8e4ea), (148, 0xe8d0e0), (158, 0xc0e0ec),
@@ -1625,7 +1296,6 @@ enum CaseCDArt {
         c.clip(using: .evenOdd)
         let light = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: fan.map { $0.0 / 360 })
         CGContextDrawConicGradient(c, light, center, 0)
-        style.drawTexture(c, center: center, radius: radius)
         c.restoreGState()
 
         // A translucent hub exposes the rosette. Dark and bright returns on

@@ -47,10 +47,18 @@ art = (root / "Side.A/Side.A/Components/SleeveArtwork.swift").read_text()
 make_inlay = blocks.block(art, "private func trackInlay(onDisc: Bool)")
 assert "accent: backInlayAccent" in make_inlay and "cover: onDisc ? nil" in make_inlay
 inlay = blocks.block(art, "struct CaseBackTrackInlay:")
+paper = blocks.block(inlay, "if let cover {")
+assert "SleeveHalftone(ink: accent, gapBrightness: DS.bookletGapBrightness)" in paper, \
+    "Keep the booklet's original contrast when the single-cover background changes"
+assert inlay.count("SleeveHalftone(") == 1 and ".blur(" not in paper
+assert ".scaleEffect(geo.size.width / DS.sleeve)" in paper, "Fit the full cover to the smaller paper before screening"
+assert paper.index(".clipped()") < paper.index("SleeveHalftone(") < paper.index("Color.black.opacity(")
+assert "TrackLines(" not in paper and "CaseInlayBarcode(" not in paper
 lines = blocks.block(inlay, "ForEach(tracks.lines)")
 assert "cover" not in lines and "cover == nil ? Color.black" not in inlay
 assert ".foregroundStyle(playing ? accent : Color.white.opacity(0.95))" in lines
-columns = lines.split("if tracks.hasFeature", 1)[0]
+assert "line.feature" not in lines, "Do not reprint trailing artist parentheses beside the duration"
+columns = lines
 titles = columns.split("Text(line.title)", 1)[1].split("Spacer(", 1)[0]
 assert ".foregroundStyle(accent)" in titles and ".opacity(" not in titles, "Keep every printed song title at full opacity"
 assert "weight: playing ? .bold : .semibold" in titles
@@ -58,7 +66,8 @@ assert columns.count(".sideATextStyle(.footnote,") == 3 and ".minimumScaleFactor
 assert 'Text(line.durationText ?? "")' in columns, "The time shares the number and title size"
 assert ".lineLimit(1)" in titles and ".truncationMode(.tail)" in titles
 assert "reduceMotion ? nil" in inlay and ".id(tracks.sideStart)" in inlay
-page = blocks.block(art, "struct CaseTrackPage:")
+page = blocks.block((root / "Side.A/Side.A/Model.swift").read_text(), "enum SongTitle") + "\n"
+page += blocks.block(art, "struct CaseTrackPage:")
 rows = blocks.block(source, "final class TrackRows").replace("@Published ", "")
 if "pageID:" not in rows:
     rows = rows.replace("func prepare(_ songs: [Song]) {",
@@ -148,7 +157,7 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
         ("Wake Up – Radio Edit", "Artist", "Wake Up"),
         ("Song - Live at Wembley - 2011 Remaster", "Artist", "Song"),
         ("🎧 春天 (with Guest)", "甲", "🎧 春天"),
-        ("I'm Good (Blue)", "David Guetta & Bebe Rexha", "I'm Good (Blue)"),
+        ("I'm Good (Blue)", "David Guetta & Bebe Rexha", "I'm Good"),
         ("(I Can't Get No) Satisfaction", "The Rolling Stones", "(I Can't Get No) Satisfaction"),
         ("BIRDS OF A FEATHER", "Billie Eilish", "BIRDS OF A FEATHER"),
         ("Long Live", "Taylor Swift", "Long Live"),
@@ -159,6 +168,14 @@ func musicTime(_ seconds: Double) -> String { "\(seconds)" }
         let page = CaseTrackPage([song], playingIndex: nil)!
         check(page.lines.first?.title == expected, "CD insert title: \(raw) → \(expected)")
     }
+    let example = Song(id: MusicItemID(rawValue: "demo"), title: "转眼 (2018 自传最终章)", artistName: "五月天")
+    let display = TrackRows()
+    display.prepare([example], pageID: "normal")
+    check(display.rows.first?.title == "五月天 - 转眼", "hide suffix in detail, retain artist")
+    check(display.rows.first?.song == example, "keep full playback metadata")
+    display.prepare([example], pageID: "versions", versionTitle: { $0.title })
+    check(display.rows.first?.title == "转眼" && display.rows.first?.spokenTitle == example.title,
+          "keep merged version accessible without printing the suffix")
     for n in [1, 2, 5, 12, 16, 17, 18, 33, 79, 160] {
         let tracks = (0..<n).map { Song(id: MusicItemID(rawValue: "\($0)"), title: "Track \($0 + 1)") }
         let table = TrackRows()

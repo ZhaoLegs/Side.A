@@ -155,6 +155,8 @@ assert "shortEdge(loaded) >= SleeveCoverRequest.shortEdge(cached)" in miss
 assert "source == .local ? side : side * scale" in wall
 body = artwork.split("var body: some View {", 1)[1].split("@ViewBuilder private var cover:", 1)[0]
 page_load, grid_load = body.split("\n        } else {", 1)
+assert "if sleeve != nil || onCover != nil" in page_load, "Leaving the prefetch window must not remove a single page's mounted image"
+assert page_load.index(".task(id: sleeve)") < page_load.index("guard let sleeve else { return }") < page_load.index("await sleeve.load()")
 assert page_load.index("await sleeve.load()") < page_load.index("while WallImages.pausesRefinement") < page_load.index("bitmap = image")
 assert ".milliseconds(180)" not in page_load and ".contentTransition(.opacity)" in page_load
 assert "shortEdge(image) > SleeveCoverRequest.shortEdge(old)" in page_load and "guard !Task.isCancelled" in page_load

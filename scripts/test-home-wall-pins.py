@@ -7,7 +7,17 @@ app = Path(__file__).resolve().parents[1] / "Side.A/Side.A"
 source = (app / "Views/HomeCrateStackView.swift").read_text()
 zoom = source.split("private struct CoverWallZoom: ViewModifier {", 1)[1].split("\n}", 1)[0]
 state = zoom[zoom.index("@State private var presentation"):zoom.index("private var enabled:")]
-swift = "import Foundation\nimport CoreGraphics\n" + source[source.index("enum CoverWallDensity:"):source.index("struct HomeCoverWall: View")]
+swift = """
+import AppKit
+import SwiftUI
+
+// WallImages caches both artwork and ink. Bridge the UIKit colour on macOS.
+typealias UIColor = NSColor
+extension Color {
+    init(uiColor: UIColor) { self.init(nsColor: uiColor) }
+}
+"""
+swift += source[source.index("enum CoverWallDensity:"):source.index("struct HomeCoverWall: View")]
 swift += source[source.index("@MainActor private enum WallImages"):source.index("private struct WallTileClip:")]
 swift += source[source.index("final class ZoomPresentation"):source.index("private struct CoverWallZoom:")]
 swift += r"""
@@ -68,6 +78,9 @@ func withoutAnimation(_ body: () -> Void) { body() }
 }
 MainActor.assumeIsolated {
     let id = UUID()
+    WallImages.noteInk(.blue, id: "15", in: id)
+    precondition(WallImages.ink("15", in: id) != nil && WallImages.ink("15", in: UUID()) == nil,
+                 "The cached ink must remain scoped to its own cover session")
     weak var image: UIImage?
     for (source, rate, target) in [(CoverWallDensity.three, 0.62, CoverWallDensity.five),
                                     (.five, 1.65, .three), (.one, 0.55, .three), (.three, 1.4, .one)] {

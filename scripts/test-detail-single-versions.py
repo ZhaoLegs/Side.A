@@ -18,8 +18,10 @@ methods = "\n".join(block(detail, marker).removeprefix("private ") for marker in
 ))
 helpers = "\n".join(block((root / file).read_text(), marker) for file, marker in (
     ("Model.swift", "enum HomeFeed"),
+    ("Model.swift", "enum SongTitle"),
     ("LyricsData.swift", "enum LyricsTarget"),
     ("Components/SleeveArtwork.swift", "struct CaseTrackPage:"),
+    ("Components/PlayerBars.swift", "struct PlaybackButtonFeedback"),
 ))
 is_current = block((root / "AppleMusicStore.swift").read_text(), "func isCurrent(_ song: Song)")
 swift = "import Foundation\n" + helpers + r"""
@@ -43,6 +45,7 @@ struct Music {
     var currentArtist = "Swedish House Mafia"
     var duration = 180.0
     var hasCurrentTrack = true
+    var isPlaying = true
     let demoCoverName = ""
     let demoTrack = 0
 """ + is_current + r"""
@@ -50,6 +53,7 @@ struct Music {
 struct Detail {
     var music = Music()
     var pendingTrackID: MusicItemID?
+    var coverPlaybackFeedback = PlaybackButtonFeedback()
     let coverName = "cover"
     let collection: MusicCollection? = MusicCollection(title: "Moth To A Flame - Single")
     let songs: [Song]? = [
@@ -76,8 +80,33 @@ precondition(tracks.filter(page.active).map(\.id) == ["mix"])
 precondition(page.lyricsSong?.id == "mix" && page.backTracks?.playingIndex == 1)
 precondition(page.actionCollection?.title == page.singleVersionAlbums["mix"]?.title)
 
+// The player can report the previous state until a tap completes. Pausing
+// changes the row's appearance without losing the exact remix or its lyrics.
+page.pendingTrackID = "mix"
+page.coverPlaybackFeedback.begin(isPlaying: page.music.isPlaying)
+precondition(page.music.isPlaying && tracks.filter(page.active).isEmpty,
+             "Pending pause must hide the equalizer immediately")
+page.music.isPlaying = false
+page.pendingTrackID = nil
+page.coverPlaybackFeedback.finish(accepted: true)
+page.coverPlaybackFeedback.confirm(actual: false, generation: page.coverPlaybackFeedback.generation)
+precondition(tracks.filter(page.active).isEmpty, "The paused remix must use the idle row style")
+precondition(page.lyricsSong?.id == "mix" && page.actionCollection?.title == page.singleVersionAlbums["mix"]?.title)
+
+page.pendingTrackID = "mix"
+page.coverPlaybackFeedback.begin(isPlaying: page.music.isPlaying)
+precondition(!page.music.isPlaying && tracks.filter(page.active).map(\.id) == ["mix"],
+             "Pending resume must light only the tapped remix")
+page.music.isPlaying = true
+page.pendingTrackID = nil
+page.coverPlaybackFeedback.finish(accepted: true)
+page.coverPlaybackFeedback.confirm(actual: true, generation: page.coverPlaybackFeedback.generation)
+precondition(tracks.filter(page.active).map(\.id) == ["mix"], "Resuming must preserve the selected version")
+
 page.pendingTrackID = "extended"
-precondition(tracks.filter(page.active).map(\.id) == ["extended"])
+precondition(tracks.filter(page.active).map(\.id) == ["extended"], "A pending selection survives expired feedback")
+page.coverPlaybackFeedback.begin(isPlaying: false)
+precondition(tracks.filter(page.active).map(\.id) == ["extended"], "Pending play must replace the outgoing row")
 precondition(page.actionCollection?.title == page.singleVersionAlbums["extended"]?.title)
 precondition(page.lyricsSong?.id == "mix", "Wait for actual playback before moving the lyrics")
 page.pendingTrackID = nil
@@ -87,6 +116,6 @@ page.music.hasCurrentTrack = false
 precondition(page.lyricsSong?.id == "original" && page.actionCollection?.title == page.collection?.title)
 page.singleVersionAlbums = [:]
 precondition(page.versionTitle(tracks[1]) == nil, "Unmerged albums keep their normal row formatting")
-print("PASS: merged single titles, exact current row, pending selection, lyrics, disc and source release")
+print("PASS: merged single titles, exact current row, pause, resume, pending selection, lyrics, disc and source release")
 """
 subprocess.run(["swift", "-"], input=swift, text=True, check=True)

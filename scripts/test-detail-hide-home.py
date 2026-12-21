@@ -23,7 +23,8 @@ assert "HideAlbumAlertScrim(active: hideCandidate != nil)" in detail, \
 scrim = detail[detail.index("private struct HideAlbumAlertScrim"):detail.index("\nprivate struct DetailBottomFade", detail.index("private struct HideAlbumAlertScrim"))]
 assert "Color.black.opacity(active ? 0.12 : 0)" in scrim, "Hide scrim must remain subtle"
 assert ".allowsHitTesting(false)" in scrim, "The native alert must retain all interaction"
-cover = detail[detail.index("                sleeveView"):detail.index("                if collection != nil {")]
+panel = motion.block(detail, "panelLayout {")
+cover = panel[panel.index("sleeveView"):panel.index("if collection != nil {")]
 assert cover.index(".compositingGroup()") < cover.index(".overlay(alignment: .topLeading)"), \
     "Menu anchor must be outside the cover's composited layer"
 assert ".zIndex(lyricsMode || lyricsParked || lyricsClosePending ? 2 : 0)" in cover

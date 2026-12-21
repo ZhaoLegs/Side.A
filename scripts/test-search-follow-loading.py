@@ -7,6 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
@@ -38,9 +39,10 @@ struct Transaction { var disablesAnimations = false }
 func withTransaction(_ t: Transaction, _ action: () -> Void) { action() }
 func withAnimation(_ a: Int?, _ action: () -> Void) { action() }
 extension Int { static func easeIn(duration: Double) -> Int { 0 } }
-""" + definitions + r"""
+""" + motion.block(tokens, "func withoutAnimation(") + "\n" + definitions + r"""
 final class Home {
     let music = Music()
+    var launchScreenCleared = true
     var zm = Zoom()
     var homeItems: [MusicCollection] { homeCrateDisplayedSnapshot?.items ?? [] }
     var homeSearchFollowRefresh = HomeSearchFollowRefresh()
@@ -100,6 +102,7 @@ ready.noteAddition()
 check(ready.request(searchOpen: false, active: true, fetchBusy: false, artworkReady: true) == .publish
       && !ready.hidesCrate, "already ready data must skip Loading entirely")
 let coldHome = Home()
+coldHome.launchScreenCleared = false
 coldHome.zm.homeStartupReady = false
 coldHome.homeCrateSnapshotReady = false
 coldHome.beginHomeSearchFollowRefresh()

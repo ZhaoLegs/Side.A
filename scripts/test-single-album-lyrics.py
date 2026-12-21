@@ -16,7 +16,8 @@ sleeve = block(wall, "private struct PrintedSleeve: View") + block(wall, "privat
 panel = block(detail, "struct LyricsPanel: View")
 reader = block(wall, "struct SleeveLyricsReader: View")
 menu = block(library, "private var homeAlbumSortMenu: some View")
-assert ".onPreferenceChange(SleeveLyricsVisible.self) { showingSleeveLyrics = $0 }" in library
+assert ".onPreferenceChange(SleeveLyricsVisible.self) { sleeveLyrics = $0 }" in library
+assert "private var showingSleeveLyrics: Bool { sleeveLyrics.visible }" in library
 assert "let hidden = showingSleeveLyrics || homeCrateFreePlay" in menu
 assert ".opacity(hidden ? 0 : 1)" in menu
 assert ".animation(reduceMotion ? nil : Motion.poolClose, value: showingSleeveLyrics)" in menu
@@ -37,8 +38,9 @@ assert "Task.sleep(for: Motion.sleeveHold)" in prefetch_task
 swift = "import Foundation\nenum Lyrics {\n" + block(detail, "static func isHorizontalDrag(") + "\n}\n"
 swift += block(wall, "struct SleeveLyricsSwipe") + "\n"
 swift += block(wall, "struct SleeveLyricsFollow") + "\n"
-swift += block(wall, "struct SleeveLyricsVisible: PreferenceKey").replace(": PreferenceKey", "") + "\n"
-swift += "func hidesMenu(_ swipe: SleeveLyricsSwipe) -> Bool { " + visibility + " }\n"
+swift += block(wall, "struct SleeveLyricsVisible: PreferenceKey").replace(": PreferenceKey, Equatable", ": Equatable") + "\n"
+swift += "func visibility(_ swipe: SleeveLyricsSwipe) -> SleeveLyricsVisible { " + visibility + " }\n"
+swift += "func hidesMenu(_ swipe: SleeveLyricsSwipe) -> Bool { visibility(swipe).visible }\n"
 swift += block(lyrics, "enum LyricsTarget") + "\n"
 swift += r"""
 // Drive the actual drag, settling code and zoom binding. Hold the SwiftUI
@@ -50,6 +52,8 @@ func checkLyricPinch() {
     let width: CGFloat = 402, moving = false, reduceMotion = false
     var isActive = true, revealPending = false, lyricsMounted = false
     var swipe = SleeveLyricsSwipe(), lyricsFollow = SleeveLyricsFollow()
+    var committedPages: [Bool] = []
+    func onLyricsPageChange(_ open: Bool) { committedPages.append(open) }
     var finish: (() -> Void)?
     func withAnimation(_ curve: Int?, completionCriteria: Criteria,
                        _ update: () -> Void, completion: @escaping () -> Void) {
@@ -67,7 +71,9 @@ func checkLyricPinch() {
     isActive = true
     drag(Drag(translation: CGSize(width: 65, height: 0)))
     precondition(!canPinch, "Entering lyrics must disable pinch immediately")
+    precondition(visibility(swipe).dragging)
     settleLyrics(false)
+    precondition(committedPages.isEmpty && !visibility(swipe).dragging)
     precondition(!canPinch, "A cancelled drag still has to slide back")
     finish!()
     precondition(canPinch)
@@ -81,10 +87,12 @@ func checkLyricPinch() {
     precondition(!canPinch, "Cancelling the return keeps lyrics active")
     lyricsFollow.advance(from: "A", to: "B", shown: "A", open: swipe.isOpen) { _ in true }
     precondition(lyricsFollow.destination == "B")
+    precondition(committedPages == [true], "A cancelled return must not consume the left-swipe tip")
     settleLyrics(false)
     precondition(lyricsFollow.destination == nil && !canPinch, "Ending song follow must not unlock pinch early")
     finish!()
     precondition(canPinch, "The restored cover accepts pinch again")
+    precondition(committedPages == [true, false])
 }
 checkLyricPinch()
 print("PASS: pinch stays unavailable until lyrics finish sliding off the cover")
@@ -106,15 +114,16 @@ func checkDisappearance(covered: Bool) {
 checkDisappearance(covered: true)
 checkDisappearance(covered: false)
 var slide = SleeveLyricsSwipe()
-precondition(!SleeveLyricsVisible.defaultValue, "Removing the sleeve restores the layout menu")
+precondition(!SleeveLyricsVisible.defaultValue.visible, "Removing the sleeve restores the layout menu")
 var visible = SleeveLyricsVisible.defaultValue
 for child in [false, true, false] {
-    SleeveLyricsVisible.reduce(value: &visible, nextValue: { child })
+    SleeveLyricsVisible.reduce(value: &visible, nextValue: { .init(visible: child, dragging: child) })
 }
-precondition(visible, "An inactive sibling cannot expose the menu above lyrics")
+precondition(visible.visible && visible.dragging, "An inactive sibling cannot expose the menu above lyrics")
 for width: CGFloat in [320, 402, 844] {
     func move(_ x: CGFloat, _ y: CGFloat = 0) {
         slide.update(translation: CGSize(width: x, height: y), width: width)
+        precondition(visibility(slide).dragging == slide.isDragging)
         precondition(hidesMenu(slide) == (slide.progress > 0), "Hide the menu while any lyrics are visible")
     }
     func release(_ x: CGFloat) {
@@ -239,6 +248,11 @@ with TemporaryDirectory(prefix="sleeve-lyrics-") as directory:
     subprocess.run(["xcrun", "swift", str(path)], check=True)
 
 assert "LyricsTarget.index(" in sleeve and "SleeveLyricsReader(" in sleeve and "LyricsPanel(song: song" in reader
+assert "usesDotFont: trackStyle.usesDotFont" in sleeve and "usesDotFont: usesDotFont" in reader
+assert r".environment(\.detailTheme, trackStyle.usesDotFont ? .tinted(.black) : .onColor)" in sleeve
+assert "var usesDotFont = false" in panel and "usesDotFont ? SideATextFont.dots(size: size)" in panel
+assert "Text(text) .font(lyricFont)" in " ".join(panel.split())
+assert ".font(lyricFont)" in block(panel, "private func synced(")
 assert "AlbumColorBackdrop(" not in sleeve and "ultraThinMaterial" not in sleeve
 assert ".blur(radius: DS.sleeveLyricsBlur * progress, opaque: true)" in sleeve
 assert ".offset(x: progress * size.width)" in sleeve and ".offset(x: (progress - 1) * size.width)" in sleeve

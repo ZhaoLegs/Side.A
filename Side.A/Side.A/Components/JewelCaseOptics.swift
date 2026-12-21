@@ -59,6 +59,21 @@ struct JewelCaseModel {
         return axis > Float(extent / 2) * inverseDistance + 0.00001
     }
 
+    /// Test the visible shell, including the narrow edges of a turned case.
+    func contains(_ point: CGPoint) -> Bool {
+        for face in JewelCaseOrbit.Face.allCases where visible(face) {
+            let size: CGSize
+            switch face {
+            case .face, .back: size = CGSize(width: width, height: height)
+            case .left, .right: size = CGSize(width: depth, height: height)
+            case .top, .bottom: size = CGSize(width: width, height: depth)
+            }
+            let local = point.applying(ProjectionTransform(plane(face)).inverted())
+            if CGRect(origin: .zero, size: size).contains(local) { return true }
+        }
+        return false
+    }
+
     func plane(_ face: JewelCaseOrbit.Face) -> CATransform3D {
         let local: CATransform3D
         let x = width / 2, y = height / 2, z = depth / 2
@@ -190,57 +205,11 @@ struct JewelCaseTurn {
     var showsSpine: Bool {
         sin(CGFloat(degrees) * .pi / 180) * (Self.camera + halfDepth) > JewelCase.detailCaseRect.width / 2
     }
-
-    /// Map a free-orbit orientation onto the single-axis optical model used by
-    /// the disc foil and acrylic glints. Prefer the outward normal of whichever
-    /// large face is currently toward the camera.
-    init(orbit: JewelCaseOrbit) {
-        let faceN = orbit.rotation.act(SIMD3<Float>(0, 0, 1))
-        let backN = -faceN
-        let toward = backN.z > faceN.z ? backN : faceN
-        let yaw = atan2(Double(toward.x), Double(max(0.0001, abs(toward.z))))
-        let facingBack = backN.z > faceN.z
-        degrees = (facingBack ? 180 : 0) + yaw * 180 / Double.pi
-    }
 }
 
-/// Full closed-shell orientation for home free-play. Local axes: +X right, +Y
-/// down (SwiftUI), +Z out of the booklet face. The rotation centre is the
-/// geometric centre of the shell thickness.
+/// Shared face identifiers and affine projection helpers for the shelf and detail case.
 struct JewelCaseOrbit {
-    var rotation: simd_quatf
-    let caseW: CGFloat
-    let caseH: CGFloat
-    let thickness: CGFloat
-    let center: CGPoint
-
-    /// Perspective distance in the same units as caseW (points).
-    var camera: CGFloat { max(caseW / 0.55, thickness * 8) }
-
-    init(rotation: simd_quatf = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)),
-         caseW: CGFloat, caseH: CGFloat, thickness: CGFloat, center: CGPoint) {
-        self.rotation = simd_normalize(rotation)
-        self.caseW = caseW
-        self.caseH = caseH
-        self.thickness = thickness
-        self.center = center
-    }
-
-    private var hw: Float { Float(caseW / 2) }
-    private var hh: Float { Float(caseH / 2) }
-    private var ht: Float { Float(thickness / 2) }
-
-    func project(_ local: SIMD3<Float>) -> CGPoint {
-        let p = rotation.act(local)
-        let denom = max(Float(camera) - p.z, 0.5)
-        let s = Float(camera) / denom
-        return CGPoint(x: center.x + CGFloat(p.x * s),
-                       y: center.y + CGFloat(p.y * s))
-    }
-
-    private func depth(_ local: SIMD3<Float>) -> Float { rotation.act(local).z }
-
-    private func visible(normal: SIMD3<Float>) -> Bool { rotation.act(normal).z > 0.02 }
+    enum Face: Hashable, CaseIterable { case back, left, right, top, bottom, face }
 
     /// Pure 2D affine: map a view rectangle onto a screen parallelogram.
     static func affineMap(size: CGSize, tl: CGPoint, tr: CGPoint, bl: CGPoint) -> CATransform3D {
@@ -253,83 +222,6 @@ struct JewelCaseOrbit {
         t.m41 = tl.x
         t.m42 = tl.y
         return t
-    }
-
-    private func plate(tl: CGPoint, tr: CGPoint, bl: CGPoint, size: CGSize) -> CATransform3D {
-        Self.affineMap(size: size, tl: tl, tr: tr, bl: bl)
-    }
-
-    private var faceTL: CGPoint { project(SIMD3(-hw, -hh,  ht)) }
-    private var faceTR: CGPoint { project(SIMD3( hw, -hh,  ht)) }
-    private var faceBL: CGPoint { project(SIMD3(-hw,  hh,  ht)) }
-    private var faceBR: CGPoint { project(SIMD3( hw,  hh,  ht)) }
-    // Back plate from outside (X flips when looking from behind).
-    private var backTL: CGPoint { project(SIMD3( hw, -hh, -ht)) }
-    private var backTR: CGPoint { project(SIMD3(-hw, -hh, -ht)) }
-    private var backBL: CGPoint { project(SIMD3( hw,  hh, -ht)) }
-    private var rightBackTop: CGPoint { project(SIMD3( hw, -hh, -ht)) }
-    private var leftBackTop: CGPoint { project(SIMD3(-hw, -hh, -ht)) }
-    private var leftBackBottom: CGPoint { project(SIMD3(-hw,  hh, -ht)) }
-
-    var showsFace: Bool { visible(normal: SIMD3(0, 0, 1)) }
-    var showsBack: Bool { visible(normal: SIMD3(0, 0, -1)) }
-    var showsRight: Bool { visible(normal: SIMD3(1, 0, 0)) }
-    var showsLeft: Bool { visible(normal: SIMD3(-1, 0, 0)) }
-    var showsBottom: Bool { visible(normal: SIMD3(0, 1, 0)) }
-    var showsTop: Bool { visible(normal: SIMD3(0, -1, 0)) }
-
-    var face: CATransform3D {
-        plate(tl: faceTL, tr: faceTR, bl: faceBL, size: CGSize(width: caseW, height: caseH))
-    }
-    var back: CATransform3D {
-        plate(tl: backTL, tr: backTR, bl: backBL, size: CGSize(width: caseW, height: caseH))
-    }
-    var right: CATransform3D {
-        plate(tl: faceTR, tr: rightBackTop, bl: faceBR, size: CGSize(width: thickness, height: caseH))
-    }
-    var left: CATransform3D {
-        plate(tl: leftBackTop, tr: faceTL, bl: leftBackBottom, size: CGSize(width: thickness, height: caseH))
-    }
-    var bottom: CATransform3D {
-        plate(tl: faceBL, tr: faceBR, bl: backBL, size: CGSize(width: caseW, height: thickness))
-    }
-    var top: CATransform3D {
-        plate(tl: backTL, tr: backTR, bl: faceTL, size: CGSize(width: caseW, height: thickness))
-    }
-
-    enum Face: Hashable, CaseIterable { case back, left, right, top, bottom, face }
-
-    func faceDepth(_ kind: Face) -> Float {
-        switch kind {
-        case .face: return (depth(SIMD3(-hw, -hh, ht)) + depth(SIMD3(hw, hh, ht))) * 0.5
-        case .back: return (depth(SIMD3(-hw, -hh, -ht)) + depth(SIMD3(hw, hh, -ht))) * 0.5
-        case .right: return (depth(SIMD3(hw, -hh, ht)) + depth(SIMD3(hw, hh, -ht))) * 0.5
-        case .left: return (depth(SIMD3(-hw, -hh, ht)) + depth(SIMD3(-hw, hh, -ht))) * 0.5
-        case .bottom: return (depth(SIMD3(-hw, hh, ht)) + depth(SIMD3(hw, hh, -ht))) * 0.5
-        case .top: return (depth(SIMD3(-hw, -hh, ht)) + depth(SIMD3(hw, -hh, -ht))) * 0.5
-        }
-    }
-
-    var visibleFaces: [Face] {
-        Face.allCases.filter { face in
-            switch face {
-            case .face: return showsFace
-            case .back: return showsBack
-            case .right: return showsRight
-            case .left: return showsLeft
-            case .bottom: return showsBottom
-            case .top: return showsTop
-            }
-        }
-        .sorted { faceDepth($0) < faceDepth($1) }
-    }
-
-    /// Approximate Euler pitch/yaw for acrylic + environment tilt, in radians.
-    var lightTilt: CGSize {
-        let forward = rotation.act(SIMD3<Float>(0, 0, 1))
-        let pitch = asin(max(-1, min(1, forward.y)))
-        let yaw = atan2(forward.x, forward.z)
-        return CGSize(width: CGFloat(pitch), height: CGFloat(yaw))
     }
 
     static func plane(atDepth mm: CGFloat, face: CATransform3D, back: CATransform3D) -> CATransform3D {
@@ -383,14 +275,12 @@ struct AcrylicGlints: View {
     let yaw: CGFloat
     var pitch: CGFloat = 0
     @Environment(\.caseLightTilt) private var tilt
-    @Environment(\.jewelCaseColor) private var caseColor
 
     var body: some View {
         Rectangle().fill(.white)
             .colorEffect(ShaderLibrary.sideaAcrylic(
                 .float2(JewelCase.detailCaseRect.size), .float(Float(JewelCase.detailK)),
                 .float2(Float(pitch + tilt.width), Float(yaw + tilt.height))))
-            .jewelCaseShellTint(caseColor)
             .frame(width: JewelCase.detailCaseRect.width, height: JewelCase.detailCaseRect.height)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

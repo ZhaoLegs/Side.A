@@ -89,7 +89,7 @@ assert 'guard !Task.isCancelled, revealPending, !dragging, !timelineScrubbing el
 
 swift = motion.SUPPORT + motion.extract(source, '') + '\n'
 swift += motion.extract_vertical(source)
-swift += 'import SwiftUI\n' + motion.block(source, 'private struct CrateEntrance:') + '\n'
+swift += 'import SwiftUI\n' + motion.block(source, 'private struct CrateEntrance:').replace('private var placement:', 'var placement:') + '\n'
 tokens = (root / 'Side.A/Side.A/DesignTokens.swift').read_text()
 spring = next(line for line in tokens.splitlines() if 'static let crateOpen =' in line)
 swift += 'enum Motion { ' + spring + ' }\n'
@@ -186,6 +186,11 @@ for size in sizes {
         for t in samples {
             launch.progress = t
             opening.progress = t
+            for entry in [launch, opening] {
+                let world = project(entry.transform, x: x + 22, y: y - 13)
+                let local = project(entry.placement, x: 22, y: -13)
+                check(close(world.x, local.x) && close(world.y, local.y), "translation must precede the opening transform")
+            }
             let m = launch.transform
             check(m.m11 == 1 && m.m22 == 1, "Duo launch never scales a case, even on spring overshoot")
             let a = project(m, x: x, y: y)

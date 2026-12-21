@@ -19,7 +19,7 @@ warmup = block(library, "private func prefetchNeighbours()")
 assert "detailArtworkWarmup?.cancel()" in warmup
 assert "ArtworkImage(cover" in library
 local_assignment = warmup[warmup.index("localDetailCovers ="):warmup.index("guard !window.isEmpty")]
-assert "Image(uiImage: trayStyle.image)" in block(sleeve, "struct CaseCD: View")
+assert "Image(uiImage: CaseCDArt.silver)" in block(sleeve, "struct CaseCD: View")
 assert "artwork != nil || official != nil" in block(sleeve, "struct SleeveCutout:")
 assert "artwork != nil || official != nil" in block(sleeve, "struct CaseCDPrint:")
 

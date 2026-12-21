@@ -885,210 +885,210 @@
         }
       }
     },
-    "单张曲目文字": {
+    "一屏一张的字体": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text auf dem Cover"
+            "value": "Schrift in der Einzelansicht"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Single-cover text"
+            "value": "Single-cover font"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texto de portada"
+            "value": "Fuente en vista individual"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texte de pochette"
+            "value": "Police en vue individuelle"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "単一表示の曲名"
+            "value": "1枚表示のフォント"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "단일 보기 곡명"
+            "value": "한 장 보기 글꼴"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "单张曲目文字"
+            "value": "一屏一张的字体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "單張曲目文字"
+            "value": "一屏一張的字體"
           }
         }
       }
     },
-    "黑色文字": {
+    "黑体": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schwarzer Text"
+            "value": "Serifenlos"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Black text"
+            "value": "Sans serif"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texto negro"
+            "value": "Sin serifas"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texte noir"
+            "value": "Sans empattement"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "黒い文字"
+            "value": "ゴシック体"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "검은색 텍스트"
+            "value": "고딕체"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑色文字"
+            "value": "黑体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑色文字"
+            "value": "黑體"
           }
         }
       }
     },
-    "彩色网点背景": {
+    "黑底点阵体": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Farbraster-Hintergrund"
+            "value": "Punktmatrix auf Schwarz"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Color halftone background"
+            "value": "Dot matrix on black"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fondo de semitono en color"
+            "value": "Matriz de puntos sobre negro"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fond tramé en couleur"
+            "value": "Matricielle sur fond noir"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "カラーハーフトーン背景"
+            "value": "黒地のドット体"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "컬러 하프톤 배경"
+            "value": "검은 배경 도트체"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "彩色网点背景"
+            "value": "黑底点阵体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "彩色網點背景"
+            "value": "黑底點陣體"
           }
         }
       }
     },
-    "黑底点阵": {
+    "点阵体": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Punkte auf Schwarz"
+            "value": "Punktmatrix"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dots on black"
+            "value": "Dot matrix"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Puntos sobre negro"
+            "value": "Matriz de puntos"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Points sur noir"
+            "value": "Matricielle"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "黒地にドット"
+            "value": "ドット体"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "검은 배경 도트"
+            "value": "도트체"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑底点阵"
+            "value": "点阵体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑底點陣"
+            "value": "點陣體"
           }
         }
       }
@@ -1973,6 +1973,110 @@
           "stringUnit": {
             "state": "translated",
             "value": "輕點封面，打開 CD 盒"
+          }
+        }
+      }
+    },
+    "向右滑动，查看歌词": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wische für den Songtext nach rechts"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe right to see the lyrics"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desliza a la derecha para ver la letra"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balayez vers la droite pour voir les paroles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右にスワイプして歌詞を表示"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오른쪽으로 쓸어넘겨 가사를 보세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右滑动，查看歌词"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右滑動，查看歌詞"
+          }
+        }
+      }
+    },
+    "向左滑动，返回曲目": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wische nach links zur Titelliste"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe left to return to the track list"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desliza a la izquierda para volver a la lista"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balayez vers la gauche pour revenir aux titres"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左にスワイプして曲目に戻る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "왼쪽으로 쓸어넘겨 곡 목록으로 돌아가세요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左滑动，返回曲目"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向左滑動，返回曲目"
           }
         }
       }

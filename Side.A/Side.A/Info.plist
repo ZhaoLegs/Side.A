@@ -4,10 +4,10 @@
 <dict>
 	<key>UIAppFonts</key>
 	<array>
-		<string>SideAFonts/Punctum-Bold.ttf</string>
+		<string>SideAFonts/SideADotsLatin-Bold.ttf</string>
 		<string>SideAFonts/SideADotsKana-Regular.ttf</string>
 		<string>SideAFonts/SideADotsHangul-Regular.ttf</string>
-		<string>SideAFonts/DottedSongtiCircleRegular.otf</string>
+		<string>SideAFonts/SideADotsHan-Regular.otf</string>
 	</array>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>

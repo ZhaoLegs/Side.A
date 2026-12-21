@@ -7,6 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
@@ -32,10 +33,18 @@ cancel = extract("private func cancelDismissDrag(") if "private func cancelDismi
 swift = r"""
 import Foundation
 struct Transaction { var disablesAnimations = false }
-func withTransaction(_ transaction: Transaction, _ body: () -> Void) { body() }
+func withTransaction(_ transaction: Transaction, _ body: () -> Void) {
+    precondition(transaction.disablesAnimations); body()
+}
+""" + blocks.block(tokens, "func withoutAnimation(") + r"""
 func withAnimation(_ animation: Int, _ body: () -> Void) { body() }
 enum Motion { static let poolOpen = 0 }
+final class Press {
+    var cancellations = 0
+    func cancel() { cancellations += 1 }
+}
 final class Detail {
+    let collapsePress = Press()
     var sheet = true
     var closing = false
     var barIn: CGFloat = 1
@@ -66,6 +75,7 @@ for initiallyHidden in [false, true] {
         check(controlDelta == headerDelta,
               "Visible and hidden controls must keep their initial position within the moving page")
     }
+    check(page.collapsePress.cancellations == 1, "Only the initial pull cancels a pending collapse tap")
     var finishCancel: (() -> Void)?
     page.onDismissCancel = { finishCancel = $0 }
     page.cancelDismissDrag()

@@ -83,7 +83,7 @@ enum MusicCollection {
 @MainActor enum AppLanguage { static var resolved = "zh-Hans" }
 @MainActor enum ConfirmedEmptyAlbums {
     static var ids: Set<String> = []
-    static func contains(_ c: MusicCollection) -> Bool { ids.contains(c.id) }
+    static func displayed(_ list: [MusicCollection]) -> [MusicCollection] { list.filter { !ids.contains($0.id) } }
 }
 struct MusicItemCollection<Item>: Sequence, @unchecked Sendable {
     let items: [Item]

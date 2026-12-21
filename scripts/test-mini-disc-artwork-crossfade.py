@@ -22,7 +22,7 @@ checks = {
     "return_cache_stays_in_the_path": "snap.cacheKey == expected.cacheKey" in mini,
     "foil_only_on_a_missing_print": (
         "if let snap = layer.snapshot" in mini and "else if !hideDisc" in mini
-        and mini.index("Image(uiImage: backStyle.image)") > mini.index("CaseCD(open:")
+        and mini.index("Image(uiImage: CaseCDArt.silver)") > mini.index("CaseCD(open:")
     ),
     "missing_artwork_never_uses_sample_cover": (
         "guard art != nil || discOfficial != nil || DemoMode.enabled else { return nil }" in mini

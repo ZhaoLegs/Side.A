@@ -1,5 +1,35 @@
 import Foundation
 
+/// Presentation only. Keep full titles for song identity, search, and lyric matching.
+enum SongTitle {
+    static func display(_ raw: String) -> String {
+        guard let last = raw.last, last == ")" || last == "）" || last.isWhitespace else { return raw }
+        var title = raw[...]
+        while title.last?.isWhitespace == true { title.removeLast() }
+        while title.last == ")" || title.last == "）" {
+            // Peel one balanced suffix at a time, including nested edition names.
+            var base = title
+            var depth = 0
+            repeat {
+                guard let c = base.popLast() else { return String(title) }
+                switch c {
+                case ")", "）": depth += 1
+                case "(", "（": depth -= 1
+                default: break
+                }
+            } while depth > 0
+            while base.last?.isWhitespace == true { base.removeLast() }
+            if base.hasSuffix(" -") || base.hasSuffix(" /") || base.last.map({ "–—|｜".contains($0) }) == true {
+                base.removeLast()
+                while base.last?.isWhitespace == true { base.removeLast() }
+            }
+            guard !base.isEmpty else { break } // e.g. "(What's the Story?)"
+            title = base
+        }
+        return String(title)
+    }
+}
+
 enum HomeFeed {
     /// Full input strings are the keys, so metadata edits cannot reuse stale
     /// identities. These thread-safe caches only retain small derived strings.
@@ -57,7 +87,7 @@ enum HomeFeed {
             "重制版", "重製版", "纪念版", "紀念版", "周年版", "週年版",
             "收藏版", "珍藏版", "典藏版", "完整版", "完全版", "终极版", "終極版"
         ]
-        while let suffix = suffixes.first(where: { base.count > $0.count && base.hasSuffix($0) }) {
+        while let suffix = suffixes.first(where: { base.hasSuffix($0) && base.count > $0.count }) {
             base.removeLast(suffix.count)
             base = trimmingEditionSeparators(base)
         }
@@ -256,6 +286,13 @@ enum HomeFeed {
         for group in groups {
             for item in group {
                 let sourceKeys = identityKeys(item)
+                // The common single-ID case needs only one set lookup. Multi-key
+                // substitutions must still register all aliases, even on duplicates.
+                if sourceKeys.count == 1, let key = sourceKeys.first,
+                   (preferredByKey[key]?.keys.count ?? 1) == 1 {
+                    if seen.insert(key).inserted { result.append(preferredByKey[key]?.item ?? item) }
+                    continue
+                }
                 let preferred = sourceKeys.lazy.compactMap { preferredByKey[$0] }.first
                 let resolved = preferred?.item ?? item
                 let keys = preferred.map { sourceKeys + $0.keys } ?? sourceKeys
@@ -292,7 +329,6 @@ enum AlbumData {
     static let coverCount = 28
     /// 原片中被点击的是第 4 行第 1 张（1-based 索引 13）
     static let featuredIndex = 13
-    static let featuredCover = "cover_13"
 
     static let title = "Mind Games"
     static let artist = "Deluka"

@@ -569,7 +569,8 @@ struct LibraryView: View {
     @State private var expandedHome = false
     private var wallLimit: CoverWallDensity { expandedHome ? .seven : .five }
     private var wallDensity: CoverWallDensity { savedWallDensity.limited(to: wallLimit) }
-    @State private var showingSleeveLyrics = false
+    @State private var sleeveLyrics = SleeveLyricsVisible.defaultValue
+    private var showingSleeveLyrics: Bool { sleeveLyrics.visible }
     @State private var wallMenuSelection: (session: UUID, index: Int)?
     @State private var miniWallEntryID: String?
     @State private var wallPinchOrigin: (session: UUID, index: Int, crop: CGFloat, page: (id: String, size: CGSize, tile: CGRect)?)?
@@ -606,7 +607,8 @@ struct LibraryView: View {
 
         init(_ value: String) {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            let latin = trimmed.applyingTransform(.toLatin, reverse: false) ?? trimmed
+            let latin = trimmed.utf8.allSatisfy { $0 < 128 } ? trimmed :
+                (trimmed.applyingTransform(.toLatin, reverse: false) ?? trimmed)
             text = latin.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Self.locale)
                 .uppercased(with: Self.locale)
             if let first = text.unicodeScalars.first, (65...90).contains(first.value) {
@@ -1332,7 +1334,7 @@ struct LibraryView: View {
                     _ = JewelCaseArt.detailLid; await Task.yield()
                     _ = JewelCaseArt.rearPlate; await Task.yield()
                     _ = JewelCaseArt.rearCarrier; await Task.yield()
-                    _ = (DiscBackStyle(rawValue: UserDefaults.standard.string(forKey: DiscBackStyle.key) ?? "") ?? .silver).image
+                    _ = CaseCDArt.silver
                     await Task.yield()
                     _ = CaseCDArt.chrome; _ = FeatherMask.image
                     #if targetEnvironment(simulator)
@@ -1585,7 +1587,7 @@ struct LibraryView: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: zm.tab)
                 }
                 libraryScroller(in: viewport)
-                    .onPreferenceChange(SleeveLyricsVisible.self) { showingSleeveLyrics = $0 }
+                    .onPreferenceChange(SleeveLyricsVisible.self) { sleeveLyrics = $0 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // t85u: while searching, keep the results sheet opaque. Dimming this
                     // whole layer (0.28) punched through to 收藏 sitting under LibraryView.
@@ -1669,18 +1671,6 @@ struct LibraryView: View {
             .onChange(of: music.showingDemo) { _, _ in resetHomeCratePresentation() }
             .onChange(of: homeStartupReady, initial: true) { _, ready in
                 if ready, !zm.homeStartupReady { zm.homeStartupReady = true }
-            }
-            .overlay(alignment: .top) {
-                if let curveLabel {
-                    Text(curveLabel)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.75), in: Capsule())
-                        .padding(.top, 60)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
             }
             .coordinateSpace(name: "library")
             .background {
@@ -2294,6 +2284,10 @@ struct LibraryView: View {
                                                             onPlayedAlbum: { album in
                                                                 nowPlayingCollection = album
                                                                 browseAutoplayID = nil
+                                                            },
+                                                            onLyricsPageChange: { opened in
+                                                                let scope = DetailHintHistory.scope(authorized: music.authorized, isDemo: music.showingDemo)
+                                                                DetailHintHistory.complete(opened ? .sleeveLyrics : .sleeveTracks, scope: scope)
                                                             })
                                                 .ignoresSafeArea(.all, edges: .vertical)
                                         }
@@ -2491,7 +2485,8 @@ struct LibraryView: View {
               !homeCrateShowsLoading, !homeCrateFadingOut, !homeHoldsDemoWhileLoading,
               zm.tab == .library, !zm.inlineSearch, !zm.presented, !zm.showSettings else { return nil }
         if homeLayout == .wall {
-            return wallRevealPending ? nil : DetailHintHistory.wallStep(wallDensity, scope: scope, maximum: wallLimit)
+            guard !wallRevealPending, !sleeveLyrics.dragging else { return nil }
+            return DetailHintHistory.wallStep(wallDensity, scope: scope, maximum: wallLimit, showingLyrics: showingSleeveLyrics)
         }
         guard !shelfRevealPending, !homeTimelineReturn.hidden, !homeCrateFilterTransition else { return nil }
         if homeLayout == .vertical {
@@ -2700,7 +2695,7 @@ struct LibraryView: View {
             source: music.collections,
             sort: homeAlbumSort,
             revision: music.homeListRevision,
-            followedArtistNames: music.followedArtists.reduce(into: [String: String]()) { $0[$1.id] = $1.name },
+            followedArtistNames: music.followedArtistNames,
             artistOwnership: music.homeArtistOwnership,
             onlyFollowed: homeAlbumScope == .followed, pinnedIDs: Set(music.topPins.map(\.id)),
             groupSingles: music.groupHomeSingles
@@ -3944,7 +3939,6 @@ struct LibraryView: View {
                         .clipped())   // square, like the grid booklet
                     // 320: from the row the case leaves in the row's pose and eases flat (reverse on close); flat elsewhere
                     .modifier(CaseFlightTilt(progress: zoom, fromRow: zm.rowEntry, base: end.width,
-                                             offset: zm.rowEntry && !closing ? zm.rowOffset : 0,
                                              gyro: zm.rowEntry && !closing ? zm.rowGyro : .zero))
             } else if let selectedCollection {
                 ArtworkFill(artwork: selectedCollection.artwork, official: selectedCollection.officialQuery,
@@ -4030,9 +4024,6 @@ struct LibraryView: View {
         // its lid open (pausing closes it, resuming reopens it — discFollowsPlayback)
         zm.crateDetail = true
         zm.crateLidWanted = selectedCollection.map { c in nowPlayingCollection?.id == c.id && music.hasCurrentTrack && music.isPlaying } ?? false
-        zm.rowOffset = zm.rowEntry && HandoffFix.on ? CaseRow.pendingOffset : 0   // 335
-        CaseRow.pendingOffset = 0
-        zm.openFromPress = zm.rowEntry && CaseRow.takePressLaunch()   // 343
         // 402: source-tile hide is armed in commitPresentedOpen in the same transaction as
         // presented = true (the frame the flight appears). Do not wait for FrameGate, and
         // do not key the hide on handoffImage / flightSync — a late arm left the in-place
@@ -4135,10 +4126,9 @@ struct LibraryView: View {
     /// restarted once from the tile (zoom 0 → 1) instead of landing; the drop is logged so a regression is visible.
     private func runZoom(attempt: Int) {
         let t0 = CACurrentMediaTime()
-        let fromPress = zm.openFromPress && attempt == 0   // 343: a press-release launch (a dropped-retry restarts plain)
         let token = openToken
         func driveZoom(_ noAnim: SwiftUI.Transaction) {
-            ZoomDriver.run(curve: fromPress ? Motion.zoomEaseFromPress : Motion.zoomEase, duration: Motion.zoomOpenDuration) { p in   // 342: eased (was spring 0.30 / 0.97, settle 0.38); 343: press launch
+            ZoomDriver.run(curve: Motion.zoomEase, duration: Motion.zoomOpenDuration) { p in
                 guard token == openToken, presented, !closing else { return false }
                 withTransaction(noAnim) { zoom = p }
                 return true
@@ -4247,7 +4237,6 @@ struct LibraryView: View {
 
     private var closeQueued: Bool { get { zm.closeQueued } nonmutating set { zm.closeQueued = newValue } }
     private var lyricsClosePending: Bool { get { zm.lyricsClosePending } nonmutating set { zm.lyricsClosePending = newValue } }
-    private var curveLabel: String? { get { zm.curveLabel } nonmutating set { zm.curveLabel = newValue } }
     /// 打开弹簧逻辑完成（已落定）→ 详情封套接手
     private var landed: Bool { get { zm.landed } nonmutating set { zm.landed = newValue } }
     /// 关闭飞行的目标格子（cellFrames 的 key），滚动时实时跟踪它的 frame
@@ -4548,7 +4537,7 @@ struct LibraryView: View {
             demoToken += 1
             // 318: the lid closes (and the case untilts) first, then the shrink starts the moment it lands — chained on
             // the lid animation's own completion. 315–317 waited Motion.retract (0.44 s) while the jewel-case lid takes
-            // openDuration × closeScale (1.1 s), so the zoom cut in mid-close and snapped from tilted to flat.
+            // closeDuration (1.1 s), so the zoom cut in mid-close and snapped from tilted to flat.
             animatePull(to: 0, pullAnim(false)) {
                 guard presented && !closing else { closeQueued = false; return }
                 beginCloseFlight()
@@ -5269,10 +5258,7 @@ struct LibraryView: View {
         let tile: CGRect? = zm.openFromMini ? nil : targetKey.flatMap { cellFrames[$0] }.flatMap { tileVisible($0) ? $0 : nil }
         if let ext = zm.externalOrigin {
             // t506u: back to the 搜索 / 收藏 tile it was opened from
-            // 342: a carousel open took off from the PRESSED (94 %) case → the close lands on the case's resting size
-            if zm.rowEntry, let pr = CaseRow.pressedOpen, pr.pressed == ext {
-                origin = pr.rest
-            } else if zm.fromFavorites, !zm.openFromMini, !zm.sheetEntry,
+            if zm.fromFavorites, !zm.openFromMini, !zm.sheetEntry,
                       let id = zm.selectedCollection?.id,
                       let e = CascadeOccluders.frames[id], e.frame.width > 1 {
                 // 354 (t53u): land the flying case on the live rest booklet, derived from
@@ -5475,9 +5461,7 @@ struct LibraryView: View {
     /// 正面 → 背面：① 唱片收回封套（retract，原片 f91→97 = 0.20s）→ ② 封套绕 Y 轴翻到背面（flip，原片 f114→125 = 0.367s）。
     /// 背面 → 正面：① 封套翻回正面（0.367s）→ ② 唱片再滑出（pull，原片 f41→55 = 0.467s）。
     /// 打开详情时绝不自动翻面。
-    /// 315: the case detail opens / closes on Discography's open tween (linear 1.3 s, closing × 0.85); otherwise the pull springs
-    /// Lid / disc comes out. t1867u: disc spin is no longer gated on lidSettled (see AlbumDetailView.discSpinning);
-    /// still track settled for hints. If already open, do not pulse lidSettled false→true.
+    /// Repeated playback updates must not restart an already open lid.
     private func openLid(_ anim: Animation?) {
         if zm.pull > 0.99 {
             zm.lidSettled = true
@@ -5490,13 +5474,8 @@ struct LibraryView: View {
         }
     }
 
-    /// 342 (user t1205u #12: back from lyrics the CD open sometimes just flashes open): the jewel-case lid tween is
-    /// `.linear(1.3 s)` (closing × 0.85) on `zm.pull` — a SwiftUI animation that the device sometimes DROPS on its first
-    /// frame (zoom-log: `LYRICS CD retract complete after 22ms` / `23ms` instead of ~1150 ms; the same failure the open
-    /// zoom had in t747u). A dropped open = the lid jumps fully open in one frame. The lid now runs frame-driven
-    /// (`FrameRamp`, CADisplayLink, the same linear progress over the same duration — JewelCase eases face / swing per
-    /// part exactly as before), which can't be dropped. Non-case pulls (springs) keep their SwiftUI animation.
-    /// `completion` runs once the ramp ends or is cancelled by any other write to `pull` (like a SwiftUI completion).
+    /// Drive the hinge from a single display clock. Reversing starts at the
+    /// displayed pose and only consumes the remaining fraction of the travel.
     private func animatePull(to target: CGFloat, _ anim: Animation?, completion: (() -> Void)? = nil) {
         guard let anim else { pull = target; completion?(); return }
         if zm.crateDetail && !reduceMotion {
@@ -5505,7 +5484,7 @@ struct LibraryView: View {
             FrameRamp.cancel(.lid)
             let from = zm.pull
             guard abs(target - from) > 0.0005 else { pull = target; completion?(); return }
-            let duration = JewelCase.openDuration * (target > from ? 1 : JewelCase.closeScale)
+            let duration = JewelCase.travelTime(from: Double(from), to: Double(target))
             let vibrate = scenePhase == .active
             if vibrate { zm.caseHaptics.play(target > from ? .opening : .closing, duration: duration) }
             var noAnim = Transaction(); noAnim.disablesAnimations = true
@@ -6179,10 +6158,8 @@ struct AlbumMenuContent: View {
     /// 299: 播放 (暂停 / 继续播放 for the playing album) restored in the home / 收藏 menus after 置顶 (as in 296);
     /// the detail 更多 menu still passes false
     var showPlay: Bool = true
-    /// 327: 置顶 / 取消置顶 — home / 收藏 long-press only, not the detail 更多 menu
+    /// Show the home pin action in the home long-press menu.
     var showPin: Bool = true
-    /// 333: 收藏 long-press — 置顶 / 取消置顶 targets the 收藏 pinned stack (max 3, a 4th replaces the oldest; never disabled)
-    var favoritesPin: Bool = false
     /// Detail can refresh its paging source immediately while it remains open.
     var forceHomeRefreshOnUnfollow = false
     var favoriteTitle: String = L("收藏")
@@ -6221,14 +6198,7 @@ struct AlbumMenuContent: View {
             Button { AlbumShareCard.share(c) } label: { Label(L("分享"), systemImage: "square.and.arrow.up.fill") }
         }
         // t600u / t605u: 置顶 / 取消置顶 (max AppleMusicStore.maxTopPins; full → disabled with a note)
-        if showPin && favoritesPin && PinFeature.enabled { Section {
-            if music.isFavPinned(c) {
-                Button(L("取消置顶"), systemImage: "pin.slash") { FavPinMove.run { music.toggleFavPin(c) } }
-            } else {
-                Button(L("置顶"), systemImage: "pin") { FavPinMove.run { music.toggleFavPin(c) } }
-            }
-        } }
-        if showPin && !favoritesPin { Section {
+        if showPin { Section {
             if music.isTopPinned(c) {
                 Button(L("取消置顶"), systemImage: "pin.slash") {
                     withAnimation(.spring(duration: 0.4, bounce: 0)) { music.toggleTopPin(c) }
@@ -6409,8 +6379,6 @@ final class LibraryZoomModel: ObservableObject {
     var rowEntry = false
     /// 332: the row's gyro turn (degrees) at the tap — the flight starts from it (not published)
     var rowGyro: CGSize = .zero
-    /// 343: this open was launched by releasing a pressed home case (Motion.zoomEaseFromPress); not @Published
-    var openFromPress = false
     /// 332: bumped when a carousel-entry close lands → the front case's springy settle
     @Published var rowLandTick = 0
     /// 319: opened from a flat jewel-case tile outside home (the 收藏 grid) → whole-case flight, posed with the zoom
@@ -6501,8 +6469,6 @@ final class LibraryZoomModel: ObservableObject {
     var tapSnapshot: (view: UIView, rect: CGRect)? = nil
     /// 335: the exact bitmap the tapped cell showed (ShownCover) — the open flight's cover until it lands
     var handoffImage: UIImage? = nil
-    /// 335: the tapped case's DRAWN row offset (index − animated position) — non-zero when tapped while a snap was easing in
-    var rowOffset: CGFloat = 0
     /// 335: the flight has its own image from frame 1 → the hand-off bitmap only until the zoom moves
     var handoffTakeoffOnly = false
     /// t738u: > 0 while openCollection is starting this album's queue (blocks the pause → retract follow-up)
@@ -6560,7 +6526,6 @@ final class LibraryZoomModel: ObservableObject {
     var pendingCloseReason: DetailCloseReason = .button
     /// 324: the lid finished opening (pull animation completed at 1); cleared as soon as pull leaves 1
     @Published var lidSettled = false
-    @Published var curveLabel: String? = nil
     @Published var landed: Bool = false
     @Published var targetKey: Int? = nil
     @Published var scrollRequest: Int? = nil
@@ -7023,7 +6988,7 @@ struct LibrarySearchSheet: View {
     private var shownAlbums: [MusicCollection] {
         let _ = music.emptyAlbumRevision
         let list = scope == .albums ? albums : []
-        let kept = list.filter { !ConfirmedEmptyAlbums.contains($0) }
+        let kept = ConfirmedEmptyAlbums.displayed(list)
         return SearchSoloAlbums.matching(kept, query: submitted)
     }
     private var shownSongs: [(Song, Bool)] { scope == .songs ? songs : [] }
@@ -7290,7 +7255,7 @@ struct LibrarySearchSheet: View {
                                     .frame(width: 48, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(song.title).sideATextStyle(.body).lineLimit(1)
+                                    Text(SongTitle.display(song.title)).sideATextStyle(.body).lineLimit(1)
                                     Text(song.artistName).sideATextStyle(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
@@ -7335,7 +7300,7 @@ struct LibrarySearchSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .reportTileFrame(hit.id, into: tileFrames)
             VStack(alignment: .leading, spacing: 2) {
-                Text(hit.title).sideATextStyle(.body).lineLimit(1)
+                Text(hit.kind == .song ? SongTitle.display(hit.title) : hit.title).sideATextStyle(.body).lineLimit(1)
                 Text("\(hit.kindText) · \(hit.artist)").sideATextStyle(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -7591,8 +7556,7 @@ struct LibrarySearchSheet: View {
         }
         searchReleaseRanks = releaseRanks
         searchCatalogArtistIDs = catalogArtistIDs
-        albums = merged
-            .filter { !ConfirmedEmptyAlbums.contains($0) }
+        albums = ConfirmedEmptyAlbums.displayed(merged)
         music.scheduleEmptyAlbumVerification(extra: albums)
     }
 
@@ -7677,7 +7641,6 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
-    @AppStorage(SleeveHalftone.key) private var sleeveHalftone = false
     @AppStorage(SleeveTrackStyle.key) private var sleeveTrackStyle = SleeveTrackStyle.black
     @State private var versionTaps = 0          // 302
     @State private var lastVersionTap: Double = 0
@@ -7720,22 +7683,18 @@ struct SettingsSheet: View {
                         )).labelsHidden().tint(Self.switchTint)
                     }
                     SettingsHeader(L("个性化设置"))
-                    SettingsRow(icon: "text.alignleft", title: L("单张曲目文字"), divider: false) {
-                        Picker(L("单张曲目文字"), selection: $sleeveTrackStyle) {
-                            Text(L("黑色文字")).tag(SleeveTrackStyle.black)
-                            Text(L("黑底点阵")).tag(SleeveTrackStyle.dots)
+                    SettingsRow(icon: "text.alignleft", title: L("一屏一张的字体"), divider: false) {
+                        Picker(L("一屏一张的字体"), selection: $sleeveTrackStyle) {
+                            Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)
+                            Text(L("黑底点阵体")).tag(SleeveTrackStyle.dots)
+                            Text(L("黑体")).tag(SleeveTrackStyle.black)
                         }
                         .pickerStyle(.menu)
+                        .menuOrder(.fixed)
                         .labelsHidden()
                         .tint(.secondary)
                         .padding(.trailing, -10)
                         .accessibilityIdentifier("settings.sleeveTrackStyle")
-                    }
-                    SettingsRow(icon: "circle.grid.3x3.fill", title: L("彩色网点背景")) {
-                        Toggle(L("彩色网点背景"), isOn: $sleeveHalftone)
-                            .labelsHidden()
-                            .tint(Self.switchTint)
-                            .accessibilityIdentifier("settings.sleeveHalftone")
                     }
 
                     // t741u: the app language uses iOS's per-app Language picker (Settings ▸ Side.A ▸ 语言), shown there
@@ -8556,43 +8515,21 @@ struct FavoritesView: View {
 
     private var items: [MusicCollection] {
         let _ = music.emptyAlbumRevision   // t77u: refresh when confirmed-empty set changes
-        let pins = music.favPins
-        let loved = music.displayedLovedItems
-        guard PinFeature.enabled, !pins.isEmpty else { return loved }   // 335: pins off → every album in the grid
-        return loved.filter { c in !pins.contains { AppleMusicStore.sameItem($0, c) } }
+        return music.displayedLovedItems
     }
-    /// 333: pinned + starred, in pin order (newest pin first); an unstarred pin is not shown
-    private var pinnedItems: [MusicCollection] {
-        let _ = music.emptyAlbumRevision
-        guard PinFeature.enabled else { return [] }   // 335 (t1119u): no stack
-        let loved = music.displayedLovedItems
-        return music.favPins.compactMap { p in loved.first { AppleMusicStore.sameItem(p, $0) } }
-    }
-    /// the detail page's paging list = stack (front first) then grid
-    private var pagingItems: [MusicCollection] { pinnedItems + items }
 
-    /// 393: 收藏 tile / pin — always the bottom sheet, never a zoom or a jump to 首页.
-    private func openTile(_ c: MusicCollection) {
-        guard !zm.presented else { return }
-        zm.caseEntry = true
-        zm.fromFavorites = true
-        let r = tileFrames.frames[c.id].flatMap { $0.width > 0 ? $0 : nil }
-            ?? CGRect(x: UIScreen.main.bounds.midX - 40, y: UIScreen.main.bounds.midY - 40, width: 80, height: 80)
-        if let onOpenAt {
-            onOpenAt(c, r, tileFrames.frames, pagingItems)
-        } else { onOpen(c) }
-    }
     /// 393: cascade case → always the 收藏 bottom sheet, never a zoom or a jump to 首页.
     /// The close can still shrink to this case when it is the original album.
-    private func openCascade(_ c: MusicCollection) {
+    private func openTile(_ c: MusicCollection) {
         guard !zm.presented else { return }
-        CascadeOccluders.setPulled(c.id, in: pagingItems)
+        let list = items
+        CascadeOccluders.setPulled(c.id, in: list)
         zm.caseEntry = true
         zm.fromFavorites = true
         let r = tileFrames.frames[c.id].flatMap { $0.width > 0 ? $0 : nil }
             ?? CGRect(x: UIScreen.main.bounds.midX - 40, y: UIScreen.main.bounds.midY - 40, width: 80, height: 80)
         if let onOpenAt {
-            onOpenAt(c, r, tileFrames.frames, pagingItems)
+            onOpenAt(c, r, tileFrames.frames, list)
         } else { onOpen(c) }
     }
     private func menu(_ c: MusicCollection) -> some View {
@@ -8600,7 +8537,7 @@ struct FavoritesView: View {
                          isPlayingAlbum: music.hasCurrentTrack && (nowPlayingID == c.id ||
                              music.currentAlbumTitle.caseInsensitiveCompare(c.title) == .orderedSame),   // 294 #12: id match too
                          showHide: false,      // 333 (user): no 从首页隐藏 in the 收藏 menu
-                         favoritesPin: true,   // 333: 置顶 / 取消置顶 → the pinned stack
+                         showPin: false,
                          play: {
                              let request = music.reservePlaybackRequest()
                              Task {
@@ -8625,7 +8562,7 @@ struct FavoritesView: View {
                                 globalCenterY: zm.gridFrame.midY)
                         .transition(.opacity)
                 } else {
-                    CascadeView(items: pagingItems, frames: tileFrames, zm: zm, onOpen: openCascade, onReorder: { music.reorderLoved($0) }, menu: { c in menu(c) })
+                    CascadeView(items: items, frames: tileFrames, zm: zm, onOpen: openTile, onReorder: { music.reorderLoved($0) }, menu: { c in menu(c) })
                         .transition(.opacity)
                 }
             }
@@ -8658,19 +8595,6 @@ private struct FavTopBarRow: View {
         // ambiguous visibility; do not remount either page to change search.
         Color.clear.frame(height: Self.height)
             .allowsHitTesting(false)
-    }
-}
-
-enum FavPinStackStyle {
-    static let move = Animation.spring(response: 0.5, dampingFraction: 0.82)
-}
-/// 333: the pin / unpin change runs after the context menu has dismissed (the menu's own preview animation would
-/// otherwise swallow the matched-geometry move), under the move spring
-@MainActor enum FavPinMove {
-    static func run(_ change: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            withAnimation(FavPinStackStyle.move) { change() }
-        }
     }
 }
 
@@ -9415,6 +9339,7 @@ struct CascadeView<Menu: View>: View {
     var onReorder: ([MusicCollection]) -> Void = { _ in }
     @ViewBuilder let menu: (MusicCollection) -> Menu
     @State private var pulled: String? = nil     // id of the pulled-out case
+    @StateObject private var openPress = AlbumPress<String>()
     /// Prefer the in-view state; fall back to the model so a remount keeps the pre-open pose.
     private var displayedPulled: String? { pulled ?? zm.favoritesPulledID }
     private func assignPulled(_ id: String?, animated: Bool) {
@@ -9502,6 +9427,7 @@ struct CascadeView<Menu: View>: View {
                         let shift = reorder?.offset(for: i, step: S, clearance: clearance, translation: dragY) ?? 0
                         CascadeCase(c: c, width: w, pageWidth: columnWidth, seed: sd, straight: tapped == i || lifting, frames: frames)
                             .modifier(CascadeEnterNudgeEffect(progress: enterNudge, seed: sd))
+                            .scaleEffect(openPress.target == c.id ? Motion.albumTapScale : 1)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 guard draggingID == nil, !zm.presented else { return }
@@ -9617,6 +9543,7 @@ struct CascadeView<Menu: View>: View {
                 CascadeOccluders.setPulled(p ?? zm.favoritesPulledID, in: items)
             }
             .onDisappear {
+                openPress.cancel()
                 if zm.presented { return }
                 CascadeOccluders.clear()
             }
@@ -9741,9 +9668,14 @@ struct CascadeView<Menu: View>: View {
         guard !zm.presented else { return }
         // 394: two taps. First pull only; second (already pulled) opens the sheet.
         if displayedPulled == c.id {
-            onOpen(c)
+            openPress.tap(c.id, reduceMotion: reduceMotion) {
+                guard zm.tab == .favorites, !zm.presented, !zm.inlineSearch, !zm.showSettings,
+                      draggingID == nil, displayedPulled == c.id else { return }
+                onOpen(c)
+            }
             return
         }
+        openPress.cancel()
         pullScrollY = nil
         OpenHaptic.fire()
         assignPulled(c.id, animated: true)
@@ -9752,6 +9684,7 @@ struct CascadeView<Menu: View>: View {
         AlbumColorBackdrop.prefetch(c, seed: nil)
     }
     private func putBack() {
+        openPress.cancel()
         guard displayedPulled != nil, !zm.presented else { return }
         if CascadeProbe.on { print("CASCADE-PROBE putBack") }
         pullScrollY = nil
@@ -10223,14 +10156,8 @@ enum CaseShadowArt {
 
 // MARK: - 315 jewel-case home grid (Discography port — see Licenses/ThirdPartyNotices.md)
 
-extension EnvironmentValues {
-    @Entry var discBackStyle: DiscBackStyle = .silver
-    @Entry var jewelCaseColor: JewelCaseColor = .clear
-}
-
-/// Port of the Discography jewel case (https://github.com/dmtrbrl/discography, src/scene.ts `C` / `CASE` /
-/// `ease`; PolyForm Noncommercial 1.0.0, Copyright (c) 2026 Dmytro Barylo): the case in millimetres, its
-/// colours, and the open motion (linear open tween → face / swing eases, the phone's 110° "book" V).
+/// Legacy dimensions and material references from Discography, Dmytro Barylo
+/// (PolyForm Noncommercial 1.0.0, see Licenses). Side.A drives the hinge below.
 enum JewelCase {
     // Slim shell, in mm. The cover and the open tray keep the same footprint.
     static let caseWidth: CGFloat = 142, caseHeight: CGFloat = 125, caseDepth: CGFloat = 6
@@ -10241,8 +10168,7 @@ enum JewelCase {
     // The data surface sits above the rear sheet and clear tray floor.
     static var dataDepth: CGFloat { caseDepth - basePlate - caseWall }
     static let lidStopY: (CGFloat, CGFloat) = (16, 40)
-    // makeCasePlastic: plasticTint #b9bcc0, plasticEdge (fresnel) 0.45, caseScratches 0.32, caseSmudges 0.8, caseSheenWidth 0.1
-    static let plasticEdge: CGFloat = 0.45, caseScratches: CGFloat = 0.32, caseSmudges: CGFloat = 0.8
+    static let plasticEdge: CGFloat = 0.45
     static var plasticTintUI: UIColor { UIColor(red: 0xb9 / 255, green: 0xbc / 255, blue: 0xc0 / 255, alpha: 1) }
     /// 318: the detail case's scale — the whole case (142 mm) as wide as DS.sleeve, centred on it
     /// 319 (3:28): the detail case is detailScale of the sleeve frame wide (0.85 → 260 pt on a 402 pt page; was 306)
@@ -10276,29 +10202,53 @@ enum JewelCase {
                                   width: hingeStrip, height: trayHeight)
     static let lidTabInset: CGFloat = 16, lidTabRadius: CGFloat = 5
     static let trayClipSpread: CGFloat = 37, trayClipRadius: CGFloat = 4.5
-    /// 319: the row's camera for a case `caseWidth` pt wide on screen (front case: cameraDistance / (caseUnits · caseScale) widths)
-    static func detailCamera(caseWidth: CGFloat) -> CGFloat { CaseRow.cameraDistance / (CaseRow.caseUnits * CaseRow.caseScale) * caseWidth }
+    /// The transfer to detail uses the same perspective at any case size.
+    static func detailCamera(caseWidth: CGFloat) -> CGFloat { caseWidth * 2.383532 }
     static let casePlasticOpacity: Double = 0.04, caseEdgeAlpha: Double = 0.15, caseSheen: Double = 0.12, discSheen: Double = 0.18
     static let discClosedShade: Double = 0.1
     static let shadowPad: CGFloat = 6   // 315: mm of canvas round the grid case for its baked shadow
-    // C.openDuration (closing × 0.85, animateOpen), C.lidOpenAngleNarrow, C.openTilt, C.openFitPadding
-    static let openDuration: Double = 1.3, closeScale: Double = 0.85
-    static let lidOpenAngleNarrow: Double = 110, openTilt: Double = 24, openFitPadding: CGFloat = 32
+    // Keep the timing of a full gesture, including its continuous feedback.
+    static let openDuration: Double = 1.3, closeDuration: Double = 1.105
+    static let lidOpenAngleNarrow: Double = 110, openTilt: Double = 24
     static let trayRGB: (CGFloat, CGFloat, CGFloat) = (0x15 / 255, 0x15 / 255, 0x18 / 255)   // C.trayColor #151518
     static var trayColor: Color { Color(red: trayRGB.0, green: trayRGB.1, blue: trayRGB.2) }
     static let paper = Color(red: 0xeb / 255, green: 0xe3 / 255, blue: 0xd4 / 255)          // the site's paper #ebe3d4
     /// CASE.bookletX: the booklet's left edge from the case's left edge (142 − 5 − 120 = 17 mm)
     static var bookletLeft: CGFloat { caseWidth - bookletInset - bookletSize }
-    /// Tilt and hinge start together. The tilt settles slightly before the
-    /// hinge so the center of the turn never has two separate easing peaks.
+    /// A constant-speed middle with cosine ramps at both ends. The framing
+    /// leads the swing and settles on the same final frame.
     static func openProgress(_ t: Double) -> (face: Double, swing: Double) {
-        func smoothstep(_ x: Double) -> Double { x * x * (3 - 2 * x) }
-        let progress = clamp01(t)
-        return (smoothstep(min(1, progress / 0.78)), smoothstep(progress))
+        guard t > 0 else { return (0, 0) }
+        guard t < 1 else { return (1, 1) }
+        let ramp = 0.24
+        let edge = min(t, 1 - t)
+        let distance = edge < ramp
+            ? (edge - ramp / .pi * sin(.pi * edge / ramp)) / 2
+            : edge - ramp / 2
+        let half = distance / (1 - ramp)
+        let swing = t < 0.5 ? half : 1 - half
+        return (swing + 0.68 * swing * (1 - swing), swing)
     }
-    static func clamp01(_ x: Double) -> Double { min(max(x, 0), 1) }
-    /// animateOpen: ease.linear over openDuration (closing × 0.85); face / swing ease it per part
-    static func openAnimation(_ opening: Bool) -> Animation { .linear(duration: openDuration * (opening ? 1 : closeScale)) }
+
+    /// The tray normal moves between the resting and spread orientations.
+    /// Keep the midpoint of the two panel centres fixed as the lid swings.
+    /// Both panels rotate about exactly the same spine in model space.
+    static func hingePose(_ swing: Double) -> (tray: Double, lid: Double, x: CGFloat) {
+        let aperture = lidOpenAngleNarrow * .pi / 180
+        let normal = (.pi - aperture) / 2
+        let tray = atan2(swing * sin(normal), 1 + swing * (cos(normal) - 1))
+        let lid = tray + aperture * swing
+        let radius = caseWidth / 2 - hingeInset
+        return (tray, lid, -radius * CGFloat((cos(tray) + cos(lid)) / 2))
+    }
+
+    static func travelTime(from: Double, to: Double) -> Double {
+        abs(to - from) * (to > from ? openDuration : closeDuration)
+    }
+
+    static func openAnimation(_ opening: Bool) -> Animation {
+        .linear(duration: opening ? openDuration : closeDuration)
+    }
 }
 
 /// 315: the grid's closed case chrome, drawn ONCE into two bitmaps at the cell size (shadow + base + tray + ribbed
@@ -10346,14 +10296,8 @@ enum JewelCaseArt {
             drawSpine(c, scale: k)
         }
     }()
-    // Keep just the current tray composite. All visible crate rows share it.
-    private static var loaded: (style: DiscBackStyle, image: Image)?
-    static func loadedTray(for style: DiscBackStyle) -> Image {
-        if let loaded, loaded.style == style { return loaded.image }
-        let image = Image(uiImage: render([.tray], width: largeWidth, pad: 0, disc: style)).resizable()
-        loaded = (style, image)
-        return image
-    }
+    // Visible crate rows share the same tray and silver foil composite.
+    static let loadedTray = Image(uiImage: render([.tray], width: largeWidth, pad: 0, disc: CaseCDArt.silver)).resizable()
     static let frontTabs = render([.tabs], width: largeWidth, pad: JewelCase.shadowPad)
 
     struct Parts: OptionSet {
@@ -10393,7 +10337,7 @@ enum JewelCaseArt {
 
     /// The clear carrier sits inside the shell. Draw paired shadow/highlight
     /// edges in millimetres so its rim, clips and hub line up at every size.
-    private static func drawTray(_ c: CGContext, scale k: CGFloat, disc: DiscBackStyle?) {
+    private static func drawTray(_ c: CGContext, scale k: CGFloat, disc: UIImage?) {
         typealias J = JewelCase
         let center = CGPoint(x: J.caseWidth / 2 + J.discOffsetX, y: J.caseHeight / 2)
         let tray = CGRect(x: (J.caseWidth - J.trayWidth) / 2, y: (J.caseHeight - J.trayHeight) / 2,
@@ -10432,12 +10376,8 @@ enum JewelCaseArt {
         for gap in [CGFloat(1.6), 2.65] {
             bevel(CGPath(ellipseIn: circle(radius + gap), transform: nil), width: 0.24)
         }
-        for x in [center.x - J.trayClipSpread, center.x + J.trayClipSpread] {
-            for y in [tray.minY, tray.maxY] {
-                let r = J.trayClipRadius
-                bevel(CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: 2*r, height: 2*r), transform: nil),
-                      width: 0.31)
-            }
+        for clip in retainingLips(in: tray, axis: center.x, spacing: J.trayClipSpread, reach: J.trayClipRadius) {
+            bevel(clip, width: 0.28)
         }
         c.restoreGState()
         let spineEdge = J.spineInset + J.hingeStrip
@@ -10445,7 +10385,7 @@ enum JewelCaseArt {
               from: CGPoint(x: spineEdge, y: 0), to: CGPoint(x: spineEdge + 3.5, y: 0))
         c.restoreGState()
 
-        disc?.image.draw(in: circle(radius))
+        disc?.draw(in: circle(radius))
         // The centre bore stays clear. The spring fingers belong to the tray,
         // so they stay still under the rotating print on the other side.
         // A shallow seat under the fingers, without a bright circular outline.
@@ -10466,11 +10406,40 @@ enum JewelCaseArt {
         c.restoreGState()
     }
 
-    /// The closed jewel case seen square-on, part by part from scene.ts (makeBaseShellGeometry, makeInsertGeometry,
-    /// makeTrayGeometry, makeLidShellGeometry, makeCasePlastic, makeCaseWearCanvas) in its millimetres, back to front.
-    /// Clear plastic = plasticTint at casePlasticOpacity; faces `sheet()` flags as cut edges get + caseEdgeAlpha; the
-    /// grazing rims the fresnel term (plasticEdge) lights are drawn as hairlines at that alpha.
-    static func render(_ parts: Parts, width cellWidth: CGFloat, pad padMM: CGFloat, disc: DiscBackStyle? = nil) -> UIImage {
+    /// Both pairs grow out of the rails. Leave the root open so that its
+    /// stroke never doubles up with the edge of the tray or the lid.
+    private static func retainingLips(in bounds: CGRect, axis: CGFloat, spacing: CGFloat, reach: CGFloat) -> [CGPath] {
+        let lips = CGMutablePath()
+        for x in [axis - spacing, axis + spacing] {
+            lips.move(to: CGPoint(x: x - reach, y: 0))
+            lips.addQuadCurve(to: CGPoint(x: x - reach * 0.24, y: reach),
+                              control: CGPoint(x: x - reach * 0.86, y: reach))
+            lips.addLine(to: CGPoint(x: x + reach * 0.24, y: reach))
+            lips.addQuadCurve(to: CGPoint(x: x + reach, y: 0),
+                              control: CGPoint(x: x + reach * 0.86, y: reach))
+        }
+        return [bounds.minY, bounds.maxY].compactMap { y in
+            var placement = CGAffineTransform(translationX: 0, y: y).scaledBy(x: 1, y: y == bounds.minY ? 1 : -1)
+            return lips.copy(using: &placement)
+        }
+    }
+
+    /// A rounded acrylic rib catches a narrow reflection along its left bevel.
+    private static func drawRib(_ c: CGContext, in rect: CGRect) {
+        let corner = rect.width * 0.42
+        c.saveGState()
+        c.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        c.clip()
+        c.setFillColor(JewelCase.plasticTintUI.withAlphaComponent(JewelCase.caseEdgeAlpha).cgColor)
+        c.fill(rect)
+        shade(c, [(0, 1, JewelCase.plasticEdge), (0.32, 1, 0.03), (0.78, 0, 0.12), (1, 1, 0.19)],
+              from: CGPoint(x: rect.minX, y: 0), to: CGPoint(x: rect.maxX, y: 0))
+        c.restoreGState()
+    }
+
+    /// Flat faces stay transparent over the artwork. Only the perimeter
+    /// and the moulded parts have fixed highlights.
+    static func render(_ parts: Parts, width cellWidth: CGFloat, pad padMM: CGFloat, disc: UIImage? = nil) -> UIImage {
         typealias J = JewelCase
         let k = cellWidth / J.caseWidth   // pt per mm
         let pad = padMM * k
@@ -10479,16 +10448,21 @@ enum JewelCaseArt {
         return UIGraphicsImageRenderer(size: size, format: format).image { r in
             let c = r.cgContext
             c.translateBy(x: pad, y: pad)
-            func mm(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x * k, y: y * k, width: w * k, height: h * k) }
             let tint = J.plasticTintUI
-            let face = tint.withAlphaComponent(J.casePlasticOpacity)                       // a flat clear face
-            let edge = tint.withAlphaComponent(J.casePlasticOpacity + J.caseEdgeAlpha)     // a face sheet() flags as an edge
-            let rim = UIColor.white.withAlphaComponent(J.plasticEdge)                      // fresnel at a grazing rim
-            let hair = max(0.5 / UIScreen.main.scale, 0.25 * k)
-            let W = J.caseWidth, H = J.caseHeight, cy = H / 2
-            let caseRect = mm(0, 0, W, H)
-            let hingeX = J.hingeInset                                                       // CASE.hingeX from the left
-            let trayTop = (H - J.trayHeight) / 2                                            // 2 mm
+            let face = tint.withAlphaComponent(J.casePlasticOpacity)
+            let edge = tint.withAlphaComponent(J.casePlasticOpacity + J.caseEdgeAlpha)
+            let rim = UIColor.white.withAlphaComponent(J.plasticEdge)
+            let hair = max(0.5 / format.scale, 0.25 * k)
+            let caseRect = CGRect(x: 0, y: 0, width: cellWidth, height: J.caseHeight * k)
+            let wall = J.caseWall * k
+            let window = caseRect.insetBy(dx: wall, dy: wall)
+            let trim = caseRect.insetBy(dx: hair / 2, dy: hair / 2)
+            let booklet = J.bookletRect(inCase: caseRect)
+            func drawRails() {
+                c.setFillColor(edge.cgColor)
+                c.fill([CGRect(x: 0, y: 0, width: cellWidth, height: wall),
+                        CGRect(x: 0, y: window.maxY, width: cellWidth, height: wall)])
+            }
             if parts.contains(.shadow) {
                 c.saveGState()
                 c.setShadow(offset: CGSize(width: 0, height: 2.4 * k), blur: 5 * k, color: UIColor.black.withAlphaComponent(0.30).cgColor)
@@ -10497,31 +10471,32 @@ enum JewelCaseArt {
                 c.setBlendMode(.clear); c.fill(caseRect); c.setBlendMode(.normal)
             }
             if parts.contains(.plate) {
-                // makeBaseShellGeometry: back plate (caseWidth − 2) × (caseHeight − 2), its rim
-                let plate = mm(1, 1, W - 2, H - 2)
-                // The rear window is above both the disc and the printed track list.
-                // Only its moving specular reflection belongs over that print.
-                c.setStrokeColor(edge.cgColor); c.setLineWidth(hair); c.stroke(plate)
-                c.setStrokeColor(rim.cgColor); c.stroke(caseRect.insetBy(dx: hair / 2, dy: hair / 2))
-                for y in [CGFloat.zero, H - J.caseWall] {
-                    c.setFillColor(edge.cgColor); c.fill(mm(0, y, W, J.caseWall))
+                // Leave the rear print visible through the entire window.
+                drawRails()
+                c.setStrokeColor(edge.cgColor)
+                c.setLineWidth(hair)
+                c.stroke(window)
+                c.setStrokeColor(rim.cgColor)
+                c.stroke(trim)
+
+                let shoulder = (caseRect.height - J.trayHeight * k) / 2
+                for x in [window.minX, window.maxX] {
+                    c.fill(CGRect(x: x - wall / 2, y: shoulder, width: wall, height: J.trayHeight * k))
                 }
-                for x in [1 - J.caseWall / 2, W - 1 - J.caseWall / 2] {
-                    c.setFillColor(edge.cgColor); c.fill(mm(x, trayTop, J.caseWall, J.trayHeight))
-                }
-                // knuckles at the hinge's top and bottom: a 4 mm block and the pin (r 1.6) the lid's flanges turn on
-                let knuckleH = H / 2 - J.trayHeight / 2 - J.caseWall
-                for top in [J.caseWall, H - J.caseWall - knuckleH] {
-                    c.setFillColor(edge.cgColor); c.fill(mm(hingeX, top, 4, knuckleH))
-                }
-                for top in [CGFloat(0), H - knuckleH - J.caseWall] {
-                    let pin = mm(hingeX - 1.6, top, 3.2, knuckleH + J.caseWall)
-                    let cols = [rim.cgColor, face.cgColor, rim.cgColor] as CFArray
-                    if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cols, locations: [0, 0.5, 1]) {
-                        c.saveGState(); c.clip(to: pin)
-                        c.drawLinearGradient(g, start: CGPoint(x: pin.minX, y: 0), end: CGPoint(x: pin.maxX, y: 0), options: [])
-                        c.restoreGState()
-                    }
+                // The hinge barrel and its tapered foot fit between the tray and the outside edge.
+                let pin = J.hingeInset * k
+                for y in [CGFloat.zero, caseRect.height] {
+                    c.saveGState()
+                    c.translateBy(x: pin, y: y)
+                    c.scaleBy(x: 1, y: y == 0 ? 1 : -1)
+                    c.move(to: CGPoint(x: 0, y: wall))
+                    c.addLine(to: CGPoint(x: 4 * wall, y: wall))
+                    c.addQuadCurve(to: CGPoint(x: 2 * wall, y: shoulder),
+                                   control: CGPoint(x: 3 * wall, y: shoulder))
+                    c.addLine(to: CGPoint(x: 0, y: shoulder))
+                    c.fillPath()
+                    drawRib(c, in: CGRect(x: -pin, y: 0, width: 2 * pin, height: shoulder))
+                    c.restoreGState()
                 }
             }
             if parts.contains(.tray) {
@@ -10531,89 +10506,45 @@ enum JewelCaseArt {
                 drawSpine(c, scale: k)
             }
             if parts.contains(.tabs) {
-                // makeLidShellGeometry: half-round tabs (lidTabRadius) on the flanges' inner faces, lidTabInset in from
-                // each side of the booklet, just behind it (the booklet covers all but their rims)
-                let flangeInner = J.caseWall
-                for x in [J.bookletLeft + J.lidTabInset, J.bookletLeft + J.bookletSize - J.lidTabInset] {
-                    for (y, a0, a1) in [(flangeInner, CGFloat(0), CGFloat.pi), (H - flangeInner, CGFloat.pi, 2 * CGFloat.pi)] {
-                        c.move(to: CGPoint(x: x * k, y: y * k))
-                        c.addArc(center: CGPoint(x: x * k, y: y * k), radius: J.lidTabRadius * k, startAngle: a0, endAngle: a1, clockwise: false)
-                        c.closePath()
-                        c.setFillColor(face.cgColor); c.setStrokeColor(rim.cgColor); c.setLineWidth(hair)
-                        c.drawPath(using: .fillStroke)
-                    }
-                }
+                let spacing = booklet.width / 2 - J.lidTabInset * k
+                let clips = retainingLips(in: window, axis: booklet.midX, spacing: spacing, reach: J.lidTabRadius * k)
+                c.setFillColor(face.cgColor)
+                c.setStrokeColor(rim.cgColor)
+                c.setLineWidth(hair)
+                for clip in clips { c.addPath(clip) }
+                c.drawPath(using: .fillStroke)
             }
             if parts.contains(.lid) {
-                // Clear front plate.
-                c.setFillColor(face.cgColor); c.fill(caseRect)
-                // Cut edges on the top and bottom flanges.
-                c.setFillColor(edge.cgColor)
-                c.fill(mm(0, 0, W, J.caseWall)); c.fill(mm(0, H - J.caseWall, W, J.caseWall))
-                // 319: the booklet's cut edge (paper seen edge-on against the dark tray) as a soft hairline in this
-                // filtered layer — it covers the artwork layer's hard edge, which steps when the case is posed
-                c.setStrokeColor(UIColor(white: 0.08, alpha: 0.45).cgColor); c.setLineWidth(max(0.5, 0.3 * k))
-                c.stroke(mm(J.bookletLeft, (H - J.bookletSize) / 2, J.bookletSize, J.bookletSize))
-                // the two stop ribs inside the free edge, lidStopY from the centre, halfway between booklet and edge
-                let stopX = (J.bookletLeft + J.bookletSize + W) / 2
-                for (near, far) in [(J.lidStopY.0, J.lidStopY.1)] {
-                    c.fill(mm(stopX - 0.4, cy - far, 0.8, far - near))
-                    c.fill(mm(stopX - 0.4, cy + near, 0.8, far - near))
+                c.setFillColor(face.cgColor)
+                c.fill(caseRect)
+                drawRails()
+                // The thin paper edge softens the cover boundary as the lid turns.
+                c.setStrokeColor(UIColor(white: 0.08, alpha: 0.45).cgColor)
+                c.setLineWidth(max(0.5, 0.3 * k))
+                c.stroke(booklet)
+
+                let ribWidth = wall * 0.8
+                let ribLeft = (booklet.maxX + caseRect.maxX - ribWidth) / 2
+                let (near, far) = J.lidStopY
+                for y in [caseRect.midY - far * k, caseRect.midY + near * k] {
+                    drawRib(c, in: CGRect(x: ribLeft, y: y, width: ribWidth, height: (far - near) * k))
                 }
-                // 319: the strip light's soft band is no longer baked at a fixed height — SheenBand draws it live from the
-                // case's actual pose (softReflection), so a face-on grid case shows none and tilted views show it where the
-                // source puts it. The wear's scratches stay, at the faint level they have away from the band.
-                c.saveGState(); c.clip(to: caseRect)
-                var rng = SplitMix(seed: 11)
-                func band(_ y: CGFloat) -> CGFloat { 0.12 }
-                // scratches: 70 short + 4 long strokes and 4 swirl clusters (red channel) · caseScratches · (0.01 + band)
-                c.setLineCap(.round)
-                func scratch(_ x: CGFloat, _ y: CGFloat, _ ang: CGFloat, _ len: CGFloat, _ alpha: CGFloat, _ w: CGFloat) {
-                    c.setStrokeColor(UIColor(white: 1, alpha: alpha * J.caseScratches * (0.01 + band(y))).cgColor)
-                    c.setLineWidth(w * k * 0.1)
-                    c.move(to: CGPoint(x: x * k, y: y * k)); c.addLine(to: CGPoint(x: (x + cos(ang) * len) * k, y: (y + sin(ang) * len) * k)); c.strokePath()
-                }
-                for _ in 0..<70 { scratch(CGFloat(rng.unit()) * W, CGFloat(rng.unit()) * H, CGFloat(rng.unit()) * .pi, W * (0.008 + 0.035 * CGFloat(rng.unit())), 0.2 + 0.4 * CGFloat(rng.unit()), 0.5 + 0.4 * CGFloat(rng.unit())) }
-                for _ in 0..<4 { scratch(CGFloat(rng.unit()) * W, CGFloat(rng.unit()) * H, CGFloat(rng.unit()) * .pi, W * (0.15 + 0.25 * CGFloat(rng.unit())), 0.15 + 0.2 * CGFloat(rng.unit()), 0.7) }
-                for _ in 0..<4 {
-                    let x = CGFloat(rng.unit()) * W, y = CGFloat(rng.unit()) * H
-                    for _ in 0..<14 {
-                        let rad = W * (0.05 + 0.12 * CGFloat(rng.unit())), st = CGFloat(rng.unit()) * 2 * .pi
-                        c.setStrokeColor(UIColor(white: 1, alpha: (0.1 + 0.15 * CGFloat(rng.unit())) * J.caseScratches * (0.01 + band(y))).cgColor)
-                        c.setLineWidth(0.06 * k)
-                        c.addArc(center: CGPoint(x: x * k, y: y * k), radius: rad * k, startAngle: st, endAngle: st + 0.3 + 0.6 * CGFloat(rng.unit()), clockwise: false)
-                        c.strokePath()
-                    }
-                }
-                c.restoreGState()
-                // The plate's cut edges catch grazing light.
+                // A polished cut catches more light near the corners. The
+                // moving reflection is composited separately over the window.
                 c.saveGState()
                 c.addRect(caseRect)
-                c.addRect(caseRect.insetBy(dx: k, dy: k))
+                c.addRect(window)
                 c.clip(using: .evenOdd)
-                shade(c, [(0, 1, 0.50), (0.21, 1, 0.14), (0.42, 1, 0.40),
-                          (0.64, 0, 0.16), (0.86, 1, 0.06), (1, 1, 0.43)],
+                shade(c, [(0, 1, 0.33), (0.14, 1, 0.08), (0.48, 1, 0.02),
+                          (0.78, 0, 0.07), (1, 1, 0.25)],
                       from: .zero, to: CGPoint(x: caseRect.maxX, y: caseRect.maxY))
                 c.restoreGState()
-                c.setStrokeColor(rim.cgColor); c.setLineWidth(hair)
-                c.stroke(caseRect.insetBy(dx: hair / 2, dy: hair / 2))
+                c.setStrokeColor(rim.cgColor)
+                c.setLineWidth(hair)
+                c.stroke(trim)
             }
         }
     }
-}
-
-/// deterministic RNG for the baked stipple / wear (the site uses Math.random once per texture)
-struct SplitMix {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
-    }
-    mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }
 }
 
 /// 315: case proportions from the proposed width; the cover (booklet) at its place in the case, the chrome bitmaps
@@ -10662,16 +10593,13 @@ struct JewelCaseCell<Cover: View>: View {
     var large = false
     /// The crate projects the back plate and loaded carrier at their own depths.
     var lidOnly = false
-    @Environment(\.jewelCaseColor) private var caseColor
     var body: some View {
         JewelCaseCellLayout {
             Image(uiImage: lidOnly ? JewelCaseArt.frontTabs : (large ? JewelCaseArt.underLarge : JewelCaseArt.under))
                 .resizable()
-                .jewelCaseShellTint(caseColor)
                 .allowsHitTesting(false).accessibilityHidden(true)
             cover
             Image(uiImage: large ? JewelCaseArt.overLarge : JewelCaseArt.over).resizable()
-                .jewelCaseShellTint(caseColor)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
@@ -10691,75 +10619,13 @@ extension EnvironmentValues {
 }
 
 
-// MARK: - 316 horizontal case row (Discography's gallery, ported — see Licenses/ThirdPartyNotices.md)
+// MARK: - Transfer from the home shelf
 
 /// Home carousel's static 3D pose only. The matching takeoff/landing geometry reads
 /// the same pose; animation curves, durations, gyro and landing-kick amplitude stay independent.
 enum HomeCaseRestPose {
     static let pitch: Double = -18, yaw: Double = -18
 }
-
-/// Port of Discography's row (scene.ts `layout` / `advance` / touch release, `C`): cases on a shallow arc —
-/// angle = offset · 0.35, x = sin(angle) · rowGap · 2.4, z = depth − cos(angle) · depth, rotY = −angle, neighbours
-/// scaled to max(inactiveScale, 1 − d · (1 − inactiveScale) · 0.6) — the whole row turned by HomeCaseRestPose (−18° / −18°)
-/// (three.js; right and bottom edges toward the viewer, so the case thickness shows) under a 40° camera at 4.4 units.
-enum CaseRow {
-    /// 335: what each case was last DRAWN with (the animated position, not the model value; gyro incl. the landing kick)
-    struct Drawn { var position: CGFloat; var gyro: CGSize; var unit: CGFloat; var center: CGPoint; var t: CFTimeInterval }
-    @MainActor static var drawn: [Int: Drawn] = [:]
-    @MainActor static var rowOrigin: CGPoint = .zero
-    @MainActor static var pendingOffset: CGFloat = 0   // 335: set by the tap, taken by LibraryView.open
-    /// 343: set by a press-release launch, taken once by LibraryView.open → the open uses Motion.zoomEaseFromPress
-    @MainActor static var pressLaunch = false
-    @MainActor static func takePressLaunch() -> Bool { defer { pressLaunch = false }; return pressLaunch }
-    /// 342: the pressed take-off rect and the case's resting cover rect (the close flies back to the resting one)
-    @MainActor static var pressedOpen: (pressed: CGRect, rest: CGRect)? = nil
-    /// 335: screen corners of case `index`'s face as the row draws it (global points)
-    @MainActor static func rowCorners(index: Int) -> [CGPoint]? {
-        guard let d = drawn[index] else { return nil }
-        let w = caseUnits * d.unit, h = w * JewelCase.caseHeight / JewelCase.caseWidth
-        let m = transform(offset: CGFloat(index) - d.position, unit: d.unit, layer: CATransform3DIdentity, w: w, h: h, gyro: d.gyro)
-        return [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: 0, y: h), CGPoint(x: w, y: h)].map {
-            let q = HandoffProbe.apply(m, $0); return CGPoint(x: q.x + d.center.x + rowOrigin.x, y: q.y + d.center.y + rowOrigin.y)
-        }
-    }
-    static let hGap: CGFloat = 2.8, hGapNarrow: CGFloat = 0.9, caseScale: CGFloat = 0.78, inactiveScale: CGFloat = 0.8
-    static let depthGap: CGFloat = 1
-    static let galleryRotX = HomeCaseRestPose.pitch, galleryRotY = HomeCaseRestPose.yaw
-    static let cameraDistance: CGFloat = 4.4
-    static var rowGap: CGFloat { hGap * hGapNarrow }
-    static var depth: CGFloat { max(0.12, depthGap) * 2.4 }
-    /// case width in units (one unit = 60 mm, the disc's radius)
-    static var caseUnits: CGFloat { JewelCase.caseWidth / 60 }
-
-    static func transform(offset: CGFloat, unit: CGFloat, layer: CATransform3D, w: CGFloat, h: CGFloat, gyro: CGSize = .zero) -> CATransform3D {
-        let angle = Double(offset) * 0.35
-        let d = abs(offset)
-        let rest = (d < 0.5 ? 1 : max(inactiveScale, 1 - d * (1 - inactiveScale) * 0.6)) * caseScale
-        let faceW = caseUnits * unit   // the layer sizes are given at scale 1 (face width = caseUnits units)
-        _ = faceW
-        var m = CATransform3DMakeTranslation(-w / 2, -h / 2, 0)
-        m = CATransform3DConcat(m, layer)
-        m = CATransform3DConcat(m, CATransform3DMakeScale(rest, rest, rest))
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(-angle), 0, 1, 0))          // rotY = −angle
-        let x = CGFloat(sin(angle)) * rowGap * 2.4 * unit
-        let z = (depth - CGFloat(cos(angle)) * depth) * unit
-        m = CATransform3DConcat(m, CATransform3DMakeTranslation(x, 0, z))
-        // gallery Euler XYZ (three.js, y up) → y-down: rotY unchanged, rotX sign flips; Y first, then X
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(galleryRotY * .pi / 180), 0, 1, 0))
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(-galleryRotX * .pi / 180), 1, 0, 0))
-        // 319: the phone's tilt (a few degrees) turns the whole gallery a little more
-        if gyro != .zero {
-            m = CATransform3DConcat(m, CATransform3DMakeRotation(gyro.height * .pi / 180, 0, 1, 0))
-            m = CATransform3DConcat(m, CATransform3DMakeRotation(-gyro.width * .pi / 180, 1, 0, 0))
-        }
-        var p = CATransform3DIdentity; p.m34 = -1 / (cameraDistance * unit)
-        return CATransform3DConcat(m, p)
-    }
-}
-
-/// Keep stored favorites pins untouched while their menu is hidden. Home pins remain independent.
-enum PinFeature { static let enabled = false }
 
 /// 332: `--perf-332` (simulator only, with `--profile-grid` fixtures): drives carousel snaps, carousel zoom open / close,
 /// detail rest, 首页 → 收藏 reveal and a 收藏 scroll, logging per-frame display-link deltas for each phase.
@@ -10803,9 +10669,7 @@ struct HandoffCoverImage: View {
     }
 }
 
-/// 335: `--handoff-probe` (simulator only) — measures every carousel / 收藏 take-off: the source case's DRAWN pose
-/// (animated position + gyro) against the flight's first pose (CaseFlightTilt) as projected screen corners, for every
-/// display frame in which both are on screen (tap → the tile is hidden), plus whether both draw the same bitmap.
+/// Simulator-only bitmap handoff probe for flat entries.
 @MainActor final class HandoffProbe: NSObject {
     static let on: Bool = {
         #if targetEnvironment(simulator)
@@ -10819,19 +10683,7 @@ struct HandoffCoverImage: View {
     static weak var zm: LibraryZoomModel?
     static var scenario = ""
     static var lines: [String] = []
-    private static let shared = HandoffProbe()
-    private static var flight: (progress: CGFloat, gyro: CGSize, fromRow: Bool, offset: CGFloat, t: CFTimeInterval)?
-    private var link: CADisplayLink?
-    private var index = 0, t0: CFTimeInterval = 0, maxPt: CGFloat = 0, maxDeg: Double = 0, bothFrames = 0, badFrames = 0
-    private var rowImage: UIImage?, sawFlight = false
-    private var tapCorners: [CGPoint]?, tapDrawn: CaseRow.Drawn?
-    private var takeoffDone = false, takeoffPt: CGFloat = 0, takeoffDeg: Double = 0
-
     static func log(_ s: String) { guard on else { return }; NSLog("%@", "[handoff335] \(s)") }
-    static func apply(_ m: CATransform3D, _ p: CGPoint) -> CGPoint {
-        let x = p.x * m.m11 + p.y * m.m21 + m.m41, y = p.x * m.m12 + p.y * m.m22 + m.m42, w = p.x * m.m14 + p.y * m.m24 + m.m44
-        return CGPoint(x: x / w, y: y / w)
-    }
     /// flat entries (收藏 / search / pinned): does the flight start on the cell's own bitmap, and is a window snapshot laid over it?
     static func opened(rowEntry: Bool, cell: UIImage?) {
         guard on, !rowEntry else { return }
@@ -10844,62 +10696,6 @@ struct HandoffCoverImage: View {
             let line = "\(scenario) windowSnapshot=\(zm.tapSnapshot != nil) sameBitmap=\(cell != nil && shown === cell) cell=\(px(cell)) flightFirst=\(px(shown)) handoffImage=\(zm.handoffImage != nil)"
             lines.append(line); log(line)
         }
-    }
-    static func noteFlight(progress: CGFloat, gyro: CGSize, fromRow: Bool, offset: CGFloat) {
-        guard on else { return }
-        flight = (progress, gyro, fromRow, offset, CACurrentMediaTime())
-    }
-    /// carousel tap (the real handler) → watch the hand-off frame by frame
-    static func tapped(index: Int, origin o: CGRect, image: UIImage?) {
-        guard on else { return }
-        let me = shared
-        me.link?.invalidate()
-        flight = nil; flightImage = nil
-        origin = o; me.rowImage = image
-        me.index = index; me.t0 = CACurrentMediaTime(); me.maxPt = 0; me.maxDeg = 0; me.bothFrames = 0; me.badFrames = 0; me.sawFlight = false
-        me.tapCorners = CaseRow.rowCorners(index: index); me.tapDrawn = CaseRow.drawn[index]
-        me.takeoffDone = false; me.takeoffPt = 0; me.takeoffDeg = 0
-        let l = CADisplayLink(target: me, selector: #selector(tick)); l.add(to: .main, forMode: .common); me.link = l
-    }
-    @objc private func tick() {
-        guard let zm = Self.zm else { return }
-        let rowVisible = !(zm.presented && zm.extTileHideArmed)
-        if let f = Self.flight, zm.presented, f.fromRow, f.t > t0 {
-            sawFlight = true
-            if f.progress < 0.001, let o = Self.origin {
-                func err(_ rc: [CGPoint], _ dr: CaseRow.Drawn?) -> (CGFloat, Double) {
-                    let k = o.width / JewelCase.bookletSize
-                    let X = o.minX - JewelCase.bookletLeft * k, Y = o.minY - (JewelCase.caseHeight - JewelCase.bookletSize) / 2 * k
-                    let W = JewelCase.caseWidth * k, H = JewelCase.caseHeight * k
-                    let a = CaseFlightTilt.amount(progress: f.progress, fromRow: true)
-                    let T = CaseFlightTilt.tilt(a, center: CGPoint(x: X + W / 2, y: Y + H / 2), camera: JewelCase.detailCamera(caseWidth: W), gyro: f.gyro, offset: f.offset)
-                    let fc = [CGPoint(x: X, y: Y), CGPoint(x: X + W, y: Y), CGPoint(x: X, y: Y + H), CGPoint(x: X + W, y: Y + H)].map { Self.apply(T, $0) }
-                    let d = zip(rc, fc).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0
-                    let off = Double((CGFloat(index) - (dr?.position ?? CGFloat(index))) - f.offset * a) * 0.35 * 180 / .pi
-                    let g = dr?.gyro ?? .zero
-                    return (d, max(abs(off), abs(Double(g.width - f.gyro.width * a)), abs(Double(g.height - f.gyro.height * a))))
-                }
-                // take-off: the flight's first frame against the case as it was ON SCREEN at the tap
-                if !takeoffDone, let rc = tapCorners { takeoffDone = true; (takeoffPt, takeoffDeg) = err(rc, tapDrawn) }
-                // every later frame in which the row case is still visible under the flight
-                if rowVisible, let rc = CaseRow.rowCorners(index: index) {
-                    let (d, deg) = err(rc, CaseRow.drawn[index])
-                    bothFrames += 1
-                    maxPt = max(maxPt, d); maxDeg = max(maxDeg, deg)
-                    if d > 0.5 || deg > 0.2 { badFrames += 1 }
-                }
-            }
-        }
-        if CACurrentMediaTime() - t0 > 0.8 { finish(zm) }
-    }
-    static var origin: CGRect?
-    private func finish(_ zm: LibraryZoomModel) {
-        link?.invalidate(); link = nil
-        let snap = zm.tapSnapshot != nil
-        let flightImg = zm.handoffImage ?? Self.flightImage
-        let sameImage = rowImage != nil && flightImg === rowImage
-        let line = "\(Self.scenario) idx=\(index) takeoff=\(String(format: "%.2f", takeoffPt))pt/\(String(format: "%.3f", takeoffDeg))° bothVisibleFrames=\(bothFrames) mismatchFrames=\(badFrames) maxCorner=\(String(format: "%.2f", maxPt))pt maxAngle=\(String(format: "%.3f", maxDeg))° windowSnapshot=\(snap) sameBitmap=\(sameImage) handoffImage=\(zm.handoffImage != nil) flightSeen=\(sawFlight)"
-        Self.lines.append(line); Self.log(line)
     }
     static func write() {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("handoff335.txt")
@@ -10999,30 +10795,17 @@ struct CaseFlightTilt: ViewModifier, Animatable {
     /// from anywhere else (flat tiles, mini) it eases in with the zoom progress (a = p); closing runs p back
     let fromRow: Bool
     let base: CGFloat          // the flight body's booklet side (end width)
-    /// 335: the row offset the tapped case was drawn at (mid-snap), eased out with the pose
-    var offset: CGFloat = 0
     /// 332: 「放大时跳一下」 — the row case carries the phone-tilt parallax (up to ≈ 3.9°) when tapped; the
     /// flight started from the plain row pose, so on a device the case snapped by that much at take-off. Now the
     /// flight starts from the exact tapped pose (gyro captured at the tap) and eases it out with the tilt.
     var gyro: CGSize = .zero
     var animatableData: CGFloat { get { progress } set { progress = newValue } }
 
-    static func tilt(_ a: CGFloat, center: CGPoint, camera: CGFloat, gyro: CGSize = .zero, offset: CGFloat = 0) -> CATransform3D {
+    static func tilt(_ a: CGFloat, center: CGPoint, camera: CGFloat, gyro: CGSize = .zero) -> CATransform3D {
         var m = CATransform3DMakeTranslation(-center.x, -center.y, 0)
-        // 335: CaseRow.transform's per-case part (scale, turn, slide, depth) at offset · a, in this flight's units
-        // (the camera is the row's 4.4 units → one row unit = camera / 4.4 here; the front case's scale is the flight's 1)
-        let o = offset * a
-        if o != 0 {
-            let angle = Double(o) * 0.35, d = abs(o), u = camera / CaseRow.cameraDistance
-            let s = d < 0.5 ? 1 : max(CaseRow.inactiveScale, 1 - d * (1 - CaseRow.inactiveScale) * 0.6)
-            m = CATransform3DConcat(m, CATransform3DMakeScale(s, s, s))
-            m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(-angle), 0, 1, 0))
-            m = CATransform3DConcat(m, CATransform3DMakeTranslation(CGFloat(sin(angle)) * CaseRow.rowGap * 2.4 * u, 0,
-                                                                    (CaseRow.depth - CGFloat(cos(angle)) * CaseRow.depth) * u))
-        }
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(CaseRow.galleryRotY * .pi / 180) * a, 0, 1, 0))
-        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(-CaseRow.galleryRotX * .pi / 180) * a, 1, 0, 0))
-        // 332: the row's gyro turn at the tap (same order as CaseRow.transform), eased out with the pose
+        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(HomeCaseRestPose.yaw * .pi / 180) * a, 0, 1, 0))
+        m = CATransform3DConcat(m, CATransform3DMakeRotation(CGFloat(-HomeCaseRestPose.pitch * .pi / 180) * a, 1, 0, 0))
+        // 332: the row's gyro turn at the tap, eased out with the pose
         if gyro != .zero {
             m = CATransform3DConcat(m, CATransform3DMakeRotation(gyro.height * .pi / 180 * a, 0, 1, 0))
             m = CATransform3DConcat(m, CATransform3DMakeRotation(-gyro.width * .pi / 180 * a, 1, 0, 0))
@@ -11036,7 +10819,6 @@ struct CaseFlightTilt: ViewModifier, Animatable {
     static func amount(progress: CGFloat, fromRow: Bool) -> CGFloat { fromRow ? 1 - min(1, max(0, progress)) : 0 }
 
     func body(content: Content) -> some View {
-        let _ = HandoffProbe.noteFlight(progress: progress, gyro: gyro, fromRow: fromRow, offset: offset)   // 335 (probe only)
         return tilted(content, a: Self.amount(progress: progress, fromRow: fromRow))
     }
 
@@ -11051,12 +10833,11 @@ struct CaseFlightTilt: ViewModifier, Animatable {
         let x0 = -JewelCase.bookletLeft * k, y0 = -(JewelCase.caseHeight - JewelCase.bookletSize) / 2 * k
         let center = CGPoint(x: x0 + W / 2, y: y0 + H / 2)
         let camera = JewelCase.detailCamera(caseWidth: W)
-        let T = Self.tilt(a, center: center, camera: camera, gyro: gyro, offset: offset)
+        let T = Self.tilt(a, center: center, camera: camera, gyro: gyro)
         let right = CATransform3DConcat(CATransform3DMakeRotation(.pi / 2, 0, 1, 0), CATransform3DMakeTranslation(x0 + W, y0, 0))
         let bottom = CATransform3DConcat(CATransform3DMakeRotation(-.pi / 2, 1, 0, 0), CATransform3DMakeTranslation(x0, y0 + H, 0))
         let band = SheenBand.strengths(rotation: SheenBand.rotation([
-            (CGFloat(-Double(offset * a) * 0.35), 0, 1, 0),   // 335: the row's own turn (0 unless tapped mid-snap)
-            (CGFloat(CaseRow.galleryRotY * .pi / 180) * a, 0, 1, 0), (CGFloat(-CaseRow.galleryRotX * .pi / 180) * a, 1, 0, 0),
+            (CGFloat(HomeCaseRestPose.yaw * .pi / 180) * a, 0, 1, 0), (CGFloat(-HomeCaseRestPose.pitch * .pi / 180) * a, 1, 0, 0),
             (gyro.height * .pi / 180 * a, 0, 1, 0), (-gyro.width * .pi / 180 * a, 1, 0, 0)]),
             camera: Double(camera), halfHeight: Double(H / 2))
         let g = SheenBand.gradient(band, peak: JewelCase.caseSheen)

@@ -206,7 +206,6 @@ struct MiniPlayerContentSnapshot {
 
 /// 首页底部正在播放条：有真实 Apple Music 曲目时显示其标题 / 艺人 / 播放状态，否则显示演示内容。
 struct MiniPlayer: View {
-    @Environment(\.discBackStyle) private var backStyle
     @EnvironmentObject private var music: AppleMusicStore
     @EnvironmentObject private var zm: LibraryZoomModel
     @Environment(\.displayScale) private var displayScale
@@ -389,7 +388,7 @@ struct MiniPlayer: View {
                                    zm.miniRenderedArtwork = resolved
                                })
                     } else if !hideDisc {
-                        Image(uiImage: backStyle.image).resizable().interpolation(.high)
+                        Image(uiImage: CaseCDArt.silver).resizable().interpolation(.high)
                     }
                 }
                 .transition(.asymmetric(insertion: .opacity, removal: .identity))
@@ -442,7 +441,7 @@ struct MiniPlayer: View {
                 VStack(alignment: .leading, spacing: 1) {
                     // t123u：换歌时逐词上飘动画（旧词向上淡出，新词从下方 8pt 模糊淡入，逐词错开）
                     FloatingText(key: trackKey,
-                                 tokens: FloatingText.words(title, font: .system(size: MiniText.title, weight: .semibold)),
+                                 tokens: FloatingText.words(SongTitle.display(title), font: .system(size: MiniText.title, weight: .semibold)),
                                  color: DS.ink)
                     // 第二行：艺人 · 歌曲时长（灰色，m:ss 用 SF Mono）；比第一行稍晚开始
                     FloatingText(key: trackKey,
@@ -707,7 +706,7 @@ struct WaveformBar: View {
         .overlay(alignment: .top) {
             if let label = displayedNowPlayingLabel, scrub == nil {
                 NowPlayingGlassLabel(
-                    title: label,
+                    title: SongTitle.display(label),
                     artist: displayedNowPlayingArtist,
                     isPlaying: isPlaying,
                     ink: theme.ink,

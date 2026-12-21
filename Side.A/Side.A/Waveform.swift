@@ -1,12 +1,6 @@
 import AVFoundation
 import Foundation
 
-/// 波形条的数据来源。
-/// • `.audioFile`：本地可读音频（AVURLAsset），用 AVAssetReader 按桶算 RMS，归一化后缓存。
-/// • `.seeded`：Apple Music（ApplicationMusicPlayer，DRM）拿不到采样，用歌曲 ID 做种子生成
-///   稳定的伪波形 —— 同一首歌每次都一样，但**不是**真实振幅。
-enum WaveformSource { case audioFile, seeded }
-
 enum Waveform {
     static let barCount = 112
 

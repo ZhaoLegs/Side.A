@@ -1,11 +1,11 @@
 # Third-party notices
 
-## Animated album backgrounds
+## Historical album backgrounds
 
-The single-album view incorporates the following creator-published clips and
-poster frames under the [Pixabay Content License](https://pixabay.com/service/license-summary/).
-The creators marked the source material as AI-generated. Side.A uses silent,
-resized loops within the player. The numbers match the bundled media filenames.
+An earlier preview used silent loops and poster frames under the
+[Pixabay Content License](https://pixabay.com/service/license-summary/).
+These clips and posters are absent from the current distribution.
+The credits below document the preview only.
 
 | Creator | Source videos |
 | --- | --- |

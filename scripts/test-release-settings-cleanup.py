@@ -62,15 +62,18 @@ checks = {
     ),
     "single_cover_style_has_its_own_section": (
         'SettingsHeader(L("个性化设置"))' in settings
-        and 'SettingsRow(icon: "text.alignleft", title: L("单张曲目文字"), divider: false)'
+        and 'SettingsRow(icon: "text.alignleft", title: L("一屏一张的字体"), divider: false)'
         in settings.split('SettingsHeader(L("个性化设置"))', 1)[1].split('SettingsHeader(', 1)[0]
         and strings["个性化设置"]["localizations"].keys() == strings["偏好设置"]["localizations"].keys()
     ),
     "single_cover_style_preserves_the_original_default": (
         '@AppStorage(SleeveTrackStyle.key) private var sleeveTrackStyle = SleeveTrackStyle.black' in settings
-        and 'Picker(L("单张曲目文字"), selection: $sleeveTrackStyle)' in settings
-        and 'Text(L("黑色文字")).tag(SleeveTrackStyle.black)' in settings
-        and 'Text(L("黑底点阵")).tag(SleeveTrackStyle.dots)' in settings
+        and 'Picker(L("一屏一张的字体"), selection: $sleeveTrackStyle)' in settings
+        and 0 <= settings.find('Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)')
+        < settings.find('Text(L("黑底点阵体")).tag(SleeveTrackStyle.dots)')
+        < settings.find('Text(L("黑体")).tag(SleeveTrackStyle.black)')
+        and all(strings[key]["localizations"].keys() == strings["一屏一张的字体"]["localizations"].keys()
+                for key in ("点阵体", "黑底点阵体", "黑体"))
     ),
     "supported_preferences_remain": all(
         marker in settings

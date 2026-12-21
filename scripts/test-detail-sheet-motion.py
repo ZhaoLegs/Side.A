@@ -55,6 +55,11 @@ content_inset = next(line for line in tokens.splitlines() if "static let content
 scale_tokens = "\n".join(line for line in tokens.splitlines() if "static let duo" in line and "DetailCaseScale:" in line)
 header_layout = detail[detail.index("        let columnTop ="):detail.index("        ZStack(alignment: .top) {", detail.index("        let columnTop ="))]
 artwork_top = blocks.block(detail, "private var artworkTopInset:").replace("private ", "")
+outer_detail = blocks.block(detail, "private var duoOuterDetail:").replace("private ", "")
+jewel = blocks.block(library, "enum JewelCase {")
+case_size = "\n".join(line for line in jewel.splitlines() if line.strip().startswith(
+    ("static let caseWidth:", "static let detailScale:", "static var detailK:")))
+case_rect = blocks.block(jewel, "static var detailCaseRect:")
 portrait_tokens = "\n".join(line for line in tokens.splitlines() if "static let duoPortrait" in line)
 assert "topInset: artworkTopInset" in detail and "content.padding(.top, topInset)" in detail
 assert "crateCase && !splitDetail && !bars.portraitTools ? -JewelCase.detailLift : 0" in detail
@@ -99,6 +104,7 @@ struct Transaction { var disablesAnimations = false }
 func withTransaction(_ t: Transaction, _ perform: () -> Void) {
     precondition(t.disablesAnimations); perform()
 }
+""" + blocks.block(tokens, "func withoutAnimation(") + r"""
 enum LayoutDirection { case leftToRight, rightToLeft }
 struct EdgeInsets {
     var top, leading, bottom, trailing: CGFloat
@@ -107,14 +113,19 @@ struct EdgeInsets {
     }
 }
 """ + viewport + "\n" + window_init + r"""
+enum JewelCase {
+""" + case_size + "\n" + case_rect + r"""
+}
 enum DS {
 """ + sleeve + "\n" + content_inset + "\n" + scale_tokens + "\n" + portrait_tokens + r"""
 }
 struct Row {
     struct Bars {
-        var insets: EdgeInsets
+        var insets = EdgeInsets()
         var width: CGFloat?
         var sideTools = false
+        var portraitTools = false
+        var tabTop: CGFloat = 0
 """ + case_width + "\n" + bar_scale + r"""
     }
     var openingViewport: DetailSheetViewport?
@@ -125,6 +136,7 @@ struct Row {
 """ + backdrop_side + r"""
     var panelLeading: CGFloat { """ + panel_leading + """ }
 """ + page_width + "\n" + split_detail + "\n" + cover_width + "\n" + artwork_width + "\n" + case_scale + r"""
+""" + outer_detail + "\n" + artwork_top + r"""
 }
 final class Model {
     var sheetDrag: CGFloat = 0
@@ -165,12 +177,7 @@ final class Bar {
 func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { print("FAIL: \(message)"); exit(1) }
 }
-struct HeaderBars {
-    var width: CGFloat?
-    var sideTools = false
-    var portraitTools = false
-    var tabTop: CGFloat
-}
+typealias HeaderBars = Row.Bars
 func headerPosition(_ bars: HeaderBars, topInset: CGFloat, crateCase: Bool = true) -> CGFloat {
 """ + header_layout + """
     return columnTop + (""" + header_offset + r""")
@@ -178,18 +185,22 @@ func headerPosition(_ bars: HeaderBars, topInset: CGFloat, crateCase: Bool = tru
 let portrait = HeaderBars(width: 444, portraitTools: true, tabTop: 28)
 let landscape = HeaderBars(width: 444, sideTools: true, tabTop: 20)
 let outer = HeaderBars(sideTools: true, tabTop: 20)
-struct Artwork {
-    let bars: HeaderBars
-    var crateCase = true
-""" + artwork_top + r"""
+extension Row {
     func gap(topInset: CGFloat) -> CGFloat {
 """ + header_layout.split("let alignHeader")[0] + r"""
         return columnTop - bars.tabTop + artworkTopInset + (DS.sleeve - DS.duoPortraitClosedCaseSize.height) / 2
     }
 }
-check(Artwork(bars: outer).artworkTopInset == 20 && Artwork(bars: portrait, crateCase: false).artworkTopInset == 20, "Preserve the ordinary inset")
+let phone = Row(bars: HeaderBars())
+let folded = Row(bars: outer)
+check(phone.artworkTopInset == 20 && Row(bars: portrait, crateCase: false).artworkTopInset == 20, "Preserve the ordinary inset")
+// On the outer display the case shrinks around its centre. Measure the
+// visible top edge relative to the unscaled phone case in the same slot.
+let foldedEdgeShift = (1 - folded.detailCaseScale) * JewelCase.detailCaseRect.height / 2
+check(abs(folded.artworkTopInset + foldedEdgeShift - 20) < 0.001,
+      "The outer display must preserve the phone's visible 20pt inset after scaling")
 for top: CGFloat in [0, 8, 28, 62, 82] {
-    check(Artwork(bars: portrait).gap(topInset: top) == 56, "Portrait case sits 56pt below the visible heading")
+    check(Row(bars: portrait).gap(topInset: top) == 56, "Portrait case sits 56pt below the visible heading")
     check(headerPosition(portrait, topInset: top) == portrait.tabTop, "Inner portrait header aligns with the status row")
     check(headerPosition(landscape, topInset: top) == landscape.tabTop, "Inner landscape header aligns with the side rail")
     check(headerPosition(outer, topInset: top) == max(top, outer.tabTop), "Outer display retains its safe area")

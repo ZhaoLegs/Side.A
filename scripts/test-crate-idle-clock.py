@@ -100,7 +100,8 @@ with tempfile.TemporaryDirectory(prefix="vinyl-crate-idle-") as temp:
     folder = Path(temp)
     swift = folder / "main.swift"
     case = "enum JewelCase {\n" + motion.dimensions + "\n}\n"
-    swift.write_text(support + case + production + checks)
+    orbit = motion.block(motion.optics, "struct JewelCaseOrbit ")
+    swift.write_text(support + case + orbit + "\n" + production + checks)
     binary = folder / "check"
     subprocess.run(["xcrun", "swiftc", "-O", str(swift), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)

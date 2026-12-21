@@ -155,28 +155,29 @@ checks = r"""
     try FileManager.default.createDirectory(at: testRoot, withIntermediateDirectories: true)
     let real = MusicCollection.album(Album(id: MusicItemID("one")), catalog: true)
     let demo = MusicCollection.album(Album(id: MusicItemID("demo-one")), catalog: false)
+    let legacyPinsURL = testRoot.appendingPathComponent("favorite-pins.json")
+    let legacyPins = Data("[{}]".utf8)
+    try legacyPins.write(to: legacyPinsURL)
+    check(HomeCache.hasPersonalData, "a legacy favorites pin file still identifies a returning user")
     HomeCache.saveLoved([real])
     HomeCache.saveTopPins([real])
-    HomeCache.saveFavPins([real])
     HomeFollowOwnership.save([real.id: ["artist-one"]])
     check(HomeFollowOwnership.load() == [real.id: ["artist-one"]],
           "authorized launch must restore cached catalog ownership")
     try Data("[{}]".utf8).write(to: testRoot.appendingPathComponent("home-feed.json"))
     check(HomeCache.hasPersonalData, "migration detects existing real caches")
-    check(HomeCache.loadLoved().count == 1 && HomeCache.loadTopPins().count == 1
-          && HomeCache.loadFavPins().count == 1, "authorized cache round trip")
+    check(HomeCache.loadLoved().count == 1 && HomeCache.loadTopPins().count == 1, "authorized cache round trip")
     let mixed: [MusicCollection] = [real, .playlist(Playlist()), .librarySongs(Array(repeating: Song(), count: 207)), demo]
     HomeCache.saveTopPins(mixed)
     HomeCache.saveLoved(mixed)
-    HomeCache.saveFavPins(mixed)
     let restored = HomeCache.loadTopPins()
     guard restored.count == 3, case .playlist = restored[1], case .librarySongs(let tracks) = restored[2],
-          tracks.count == 200, HomeCache.loadLoved().count == 1, HomeCache.loadFavPins().count == 1 else {
+          tracks.count == 200, HomeCache.loadLoved().count == 1 else {
         fatalError("Only home pins keep playlists and at most 200 library tracks")
     }
+    check((try? Data(contentsOf: legacyPinsURL)) == legacyPins, "normal use must preserve legacy favorites pin data")
     MusicAuthorization.currentStatus = .denied
-    check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty
-          && HomeCache.loadFavPins().isEmpty, "revoked launch cannot display any personal cache")
+    check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty, "revoked launch cannot display any personal cache")
     HomeCache.clear()
     check(preferenceDefaults.data(forKey: HomeFollowOwnership.defaultsKey) == nil,
           "revocation must erase cached catalog ownership")
@@ -189,9 +190,8 @@ checks = r"""
     MusicAuthorization.currentStatus = .authorized
     HomeCache.saveLoved([demo])
     HomeCache.saveTopPins([demo])
-    HomeCache.saveFavPins([demo])
     check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty
-          && HomeCache.loadFavPins().isEmpty, "bundled preview must never pollute personal storage")
+          && !FileManager.default.fileExists(atPath: legacyPinsURL.path), "bundled preview must never pollute personal storage")
     print("PASS: personal cache round trip, revoked cache reads/writes, complete cleanup and demo isolation")
 
     let store = Store()

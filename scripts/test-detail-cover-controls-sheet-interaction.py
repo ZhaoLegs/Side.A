@@ -14,7 +14,7 @@ no_artist = block(controls, "else if chromeLive && splitDetail {")
 favorite = block(controls, "if chromeLive, let collection = actionCollection {")
 more = block(controls, "if chromeLive, let collection {")
 panel = block(source, "panelLayout {")
-rail = block(source, "if splitDetail && chromeLive {")
+rail = block(source, "if (splitDetail || duoOuterDetail) && chromeLive {")
 cover, tracks = panel.split("if collection != nil {", 1)
 play_readiness = "!closing && !swipeBusy && !lyricsMode && coverControlsReady"
 

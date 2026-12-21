@@ -21,20 +21,21 @@ using namespace metal;
 kernel void check(device float3 *out [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
     uint i = gid.x;
     half3 ink = half3(i / 256, (i / 16) % 16, i % 16) / 15.0h;
-    half coverage = half(gid.y) / half(\(intervals));
-    out[gid.y * \(colors) + i] = float3(sleeveHalftoneColor(ink, coverage));
+    half coverage = half(gid.y % \(intervals + 1)) / half(\(intervals));
+    half gap = gid.y <= \(intervals) ? 0.90h : 0.84h;
+    out[gid.y * \(colors) + i] = float3(sleeveHalftoneColor(ink, coverage, gap));
 }
 """
 let library = try device.makeLibrary(source: source, options: nil)
 let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "check")!)
 typealias RGB = SIMD3<Float>
-let count = colors * (intervals + 1)
+let count = colors * (intervals + 1) * 2
 let output = device.makeBuffer(length: count * MemoryLayout<RGB>.stride, options: .storageModeShared)!
 let queue = device.makeCommandQueue()!, command = queue.makeCommandBuffer()!
 let encoder = command.makeComputeCommandEncoder()!
 encoder.setComputePipelineState(pipeline)
 encoder.setBuffer(output, offset: 0, index: 0)
-encoder.dispatchThreads(MTLSize(width: colors, height: intervals + 1, depth: 1),
+encoder.dispatchThreads(MTLSize(width: colors, height: count / colors, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
 encoder.endEncoding()
 command.commit()
@@ -44,14 +45,16 @@ if let error = command.error { throw error }
 let results = output.contents().bindMemory(to: RGB.self, capacity: count)
 for i in 0..<colors {
     let ink = RGB(Float(i / 256), Float((i / 16) % 16), Float(i % 16)) / 15
-    var previous = RGB.zero
-    for step in 0...intervals {
-        let actual = results[step * colors + i]
-        // Gaps retain 84% of each channel, half coverage 92%, and full dots 100%.
-        let expected = ink * (0.84 + 0.16 * Float(step) / Float(intervals))
-        precondition(simd_length(actual - expected) < 0.002, "Tint changed at \(ink), step \(step)")
-        precondition((actual - previous).min() >= 0, "Coverage darkened \(ink) at step \(step)")
-        previous = actual
+    for (surface, gap) in [Float(0.90), Float(0.84)].enumerated() {
+        var previous = RGB.zero
+        for step in 0...intervals {
+            let row = surface * (intervals + 1) + step
+            let actual = results[row * colors + i]
+            let expected = ink * (gap + (1 - gap) * Float(step) / Float(intervals))
+            precondition(simd_length(actual - expected) < 0.002, "Tint changed at \(ink), step \(step)")
+            precondition((actual - previous).min() >= 0, "Coverage darkened \(ink) at step \(step)")
+            previous = actual
+        }
     }
 }
 print("PASS: 4096 halftone colours, darker gaps, full-strength dots and monotonic coverage")

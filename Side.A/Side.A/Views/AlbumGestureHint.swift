@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AlbumHint: String, CaseIterable {
-    case wall, spread, pinch, shelf, flipCase, timeline, swipe, openCase, lyrics, tracks
+    case wall, spread, pinch, sleeveLyrics, sleeveTracks, shelf, flipCase, timeline, swipe, openCase, lyrics, tracks
 
     var text: String { text(parkedLeft: false) }
 
@@ -10,6 +10,8 @@ enum AlbumHint: String, CaseIterable {
         case .wall: L("轻点封面，打开专辑")
         case .spread: L("双指张开，放大封面")
         case .pinch: L("双指捏合，缩小封面")
+        case .sleeveLyrics: L("向右滑动，查看歌词")
+        case .sleeveTracks: L("向左滑动，返回曲目")
         case .shelf: L("轻点 CD 盒，打开专辑")
         case .flipCase: L("长按 CD 盒，查看曲目")
         case .timeline: L("长按底部时间轴")
@@ -48,11 +50,20 @@ enum DetailHintHistory {
         defaults.set(true, forKey: completionKey(hint, scope))
     }
 
-    static func wallStep(_ density: CoverWallDensity, scope: Scope, maximum: CoverWallDensity = .five, defaults: UserDefaults = .standard) -> AlbumHint {
+    static func wallStep(_ density: CoverWallDensity, scope: Scope, maximum: CoverWallDensity = .five,
+                         showingLyrics: Bool = false, defaults: UserDefaults = .standard) -> AlbumHint? {
         guard density != .random else { return .wall }
-        if density != .one, !completed(.spread, scope: scope, defaults: defaults) { return .spread }
+        if density == .one {
+            if showingLyrics {
+                return completed(.sleeveTracks, scope: scope, defaults: defaults) ? nil : .sleeveTracks
+            }
+            if !completed(.sleeveLyrics, scope: scope, defaults: defaults) { return .sleeveLyrics }
+        } else if !completed(.spread, scope: scope, defaults: defaults) {
+            return .spread
+        }
         if density.columns < maximum.columns, !completed(.pinch, scope: scope, defaults: defaults) { return .pinch }
-        return .wall
+        // A single cover starts playback on tap, unlike the multi-cover wall.
+        return density == .one ? nil : .wall
     }
 
     static func verticalStep(showingBack: Bool, scope: Scope, defaults: UserDefaults = .standard) -> AlbumHint? {
@@ -166,24 +177,29 @@ private struct AlbumHintCard: View {
 
     var body: some View {
         let swipe = step == .swipe || step == .timeline
+        let oneWay = step == .sleeveLyrics || step == .sleeveTracks
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         let card = VStack(spacing: 0) {
             ZStack {
                 let dot = Circle()
-                    .fill(.white)
-                    .frame(width: 22, height: 22)
-                    .overlay { Circle().strokeBorder(.white.opacity(0.30), lineWidth: 2).padding(-5) }
+                    .strokeBorder(.white, lineWidth: 2)
+                    .frame(width: 32, height: 32)
                     .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
-                if step == .spread || step == .pinch {
+                if step == .spread || step == .pinch || oneWay {
                     if reduceMotion {
-                        HStack(spacing: 26) { dot; dot }
+                        if oneWay { dot } else { HStack(spacing: 16) { dot; dot } }
                     } else {
-                        // Move in one direction only. Reset the pair while invisible.
+                        // Reset while invisible so a swipe never demonstrates the reverse gesture.
                         PhaseAnimator([0, 1, 2, 3]) { phase in
-                            let wide = (phase >= 2) == (step == .spread)
                             ZStack {
-                                dot.offset(x: wide ? -53 : -19)
-                                dot.offset(x: wide ? 53 : 19)
+                                if oneWay {
+                                    let right = (phase >= 2) == (step == .sleeveLyrics)
+                                    dot.offset(x: right ? 38 : -38)
+                                } else {
+                                    let wide = (phase >= 2) == (step == .spread)
+                                    dot.offset(x: wide ? -53 : -19)
+                                    dot.offset(x: wide ? 53 : 19)
+                                }
                             }
                             .opacity(phase == 0 || phase == 3 ? 0 : 1)
                         } animation: { phase in
@@ -248,7 +264,7 @@ private struct AlbumHintCard: View {
         .padding(.horizontal, 12)
         .accessibilityIdentifier("guide.\(step.rawValue)")
         .onAppear {
-            guard !reduceMotion, step != .flipCase, step != .timeline, step != .spread, step != .pinch else { return }
+            guard !reduceMotion, !oneWay, step != .flipCase, step != .timeline, step != .spread, step != .pinch else { return }
             withAnimation(.easeInOut(duration: swipe ? 0.85 : 0.48).repeatForever(autoreverses: true)) {
                 animate = true
             }

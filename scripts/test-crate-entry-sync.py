@@ -21,7 +21,7 @@ stack = library[library.index("HomeCrateStackView(items:"):]
 crate_focus = callback(stack, "onFocus:")
 assert "initialFocusID: focusCrateID" in stack and "vertical: homeLayout == .vertical" in stack
 shelf = motion.block(crate, "struct HomeCrateStackView")
-# The free-rotation overlay has its own activity/orientation callbacks.
+# Activation owns both the temporary preview and the persistent shelf focus.
 engine_callbacks = shelf[shelf.index(".onChange(of: g.size)"):]
 activation = callback(engine_callbacks, ".onChange(of: isActive)")
 assert "openingStack && didLayout && shouldRunEngine && launchScreenCleared" in shelf
@@ -49,6 +49,7 @@ assert "@State private var playbackFollow = CratePlaybackFollowState()" not in c
 production = (
     motion.block(crate, "struct CratePlaybackSelection")
     + "\n" + motion.block(crate, "struct CratePlaybackFollowState")
+    + "\n" + motion.block(crate, "private enum CrateFreePlayPhase:").replace("private ", "")
     + "\n" + motion.extract(crate, "New")
     + "\nfunc L(_ s: String) -> String { s }\n" + motion.block(library, "enum HomeLayout:")
 )
@@ -111,10 +112,24 @@ final class CrateHarness {
     var timelineScrubbing = false
     var playbackSelection: CratePlaybackSelection?
     var playbackFollow = CratePlaybackFollowState()
+    var freePlayPhase = CrateFreePlayPhase.idle
+    var freePlayProgress: CGFloat = 0
+    var freePlayAlbumID: String?
+    var freePlayInertia: CrateHarness { self }
+    var spinning = false, previewHidesControls = false
+    var opened: [String] = []
+    var current: Int { engine.chosen ?? 0 }
+    func grab() { spinning = false }
+    func reset() { grab() }
+    func onFreePlayChange(_ shown: Bool) { previewHidesControls = shown }
+    func onOpen(_ album: MusicCollection) { opened.append(album.id) }
+    func withoutAnimation(_ body: () -> Void) { body() }
     var count: Int { items.count }
     func reportMotion() {}
     func reportFocus() {}
-""" + motion.block(crate, "private func followPlayback()").replace("private ", "") + f"""
+""" + "\n".join(motion.block(shelf, method).replace("private ", "") for method in (
+    "private func followPlayback()", "private func hardResetFreePlay()", "private func openCurrent()"
+)) + f"""
     func changeActive(_ active: Bool) {{
         isActive = active
         {activation}
@@ -192,7 +207,20 @@ home.settle()
 home.followPlayback()
 home.settle()
 check(home.engine.chosen == 2, "routine refreshes must allow browsing away from the playing album")
+home.freePlayPhase = .expanded
+home.freePlayAlbumID = albums[1].id
+home.freePlayProgress = 1
+home.spinning = true
+home.previewHidesControls = true
+home.openCurrent()
+check(home.opened == ["b"] && !home.spinning, "open the previewed album even if the shelf focus moved")
+home.spinning = true
 home.changeActive(false)
+home.openCurrent()
+check(home.opened == ["b"], "the hidden shelf must ignore delayed taps")
+check(home.freePlayPhase == .idle && home.freePlayAlbumID == nil && home.freePlayProgress == 0,
+      "leaving the shelf must drop its enlarged case")
+check(!home.previewHidesControls && !home.spinning, "reset both shelf controls and rotation")
 home.changeActive(true)
 home.settle()
 check(home.engine.chosen == 2, "returning to home must preserve manual browsing when the playing song did not change")

@@ -42,6 +42,14 @@ assert "DetailHintHistory.complete" not in block(timeline, "onActiveChange: {")
 assert "homeTimelineNodes.count > 1" in block(home, "private func homeHint(")
 home_hint = block(home, "private func homeHint(")
 assert "if homeLayout == .wall" in home_hint and "DetailHintHistory.wallStep(" in home_hint
+assert "!sleeveLyrics.dragging" in home_hint and "showingLyrics: showingSleeveLyrics" in home_hint
+assert "DetailHintHistory.complete(opened ? .sleeveLyrics : .sleeveTracks, scope: scope)" in block(home, "onLyricsPageChange: {")
+assert "let right = (phase >= 2) == (step == .sleeveLyrics)" in guide
+assert "dot.offset(x: right ? 38 : -38)" in guide
+# The layout menu remains available in both positions without a tutorial.
+for placement in ("private func header(sideTools:", "private func sideTools(on"):
+    assert "homeAlbumSortMenu" in block(home, placement)
+assert "HomeLayoutHint" not in home and "guide.layoutMenu" not in guide
 vertical = block(home_hint, "if homeLayout == .vertical")
 assert "DetailHintHistory.verticalStep(showingBack: showingVerticalBack, scope: scope)" in vertical
 flip = block(home, "onBackChange: {")
@@ -49,6 +57,9 @@ assert "showingVerticalBack = showing" in flip
 assert "DetailHintHistory.complete(.flipCase, scope: scope)" in block(flip, "if showing {")
 assert home.count("DetailHintHistory.complete(.flipCase") == 1
 assert "step == .flipCase && !reduceMotion" in guide and "dot.phaseAnimator([false, true])" in guide
+dot = guide.split("let dot = Circle()", 1)[1].split("if step == .spread", 1)[0]
+assert ".strokeBorder(.white, lineWidth: 2)" in dot and ".fill(" not in dot
+assert ".frame(width: 32, height: 32)" in dot
 assert "isPresented, landed, !closing" in block(detail, "private var hintScope:")
 for term in ["!swipeBusy", "coverControlsReady", "trackRowsReady", "rowsShown", "lyricsParked",
              "!lyricsClosePending", "!flipBusy", "lidOpenSettled", "canPage(1) || canPage(-1)"]:
@@ -66,10 +77,11 @@ wall = (app / "Views/HomeCrateStackView.swift").read_text()
 assert "completeWallPinch(from: source, to: pinch.density)" in block(home, "let resize: (CoverWallPinch)")
 assert home.count("completeWallPinch(") == 2
 assert "target.columns < source.columns ? .spread : .pinch" in block(home, "private func completeWallPinch(")
+layout = "\n".join(block(wall, name) for name in ("enum CoverWallDensity:", "enum HomeCoverWallBand:"))
 swift = """
 import Foundation
 func L(_ s: String) -> String { s }
-""" + block(wall, "enum CoverWallDensity:") + "\n" + guide[guide.index("enum AlbumHint:"):guide.index("struct AlbumGestureHint:")] + r"""
+""" + layout + "\n" + guide[guide.index("enum AlbumHint:"):guide.index("struct AlbumGestureHint:")] + r"""
 let id = "vinyl.guide.test." + UUID().uuidString
 let store = UserDefaults(suiteName: id)!
 defer { store.removePersistentDomain(forName: id) }
@@ -119,23 +131,31 @@ for scope in History.Scope.allCases {
         page.arrived(tip, album: "b", defaults: store)
         precondition(History.completed(tip, scope: scope, defaults: relaunched))
     }
-    func wallStep(_ density: CoverWallDensity) -> AlbumHint {
-        History.wallStep(density, scope: scope, defaults: relaunched)
+    func wallStep(_ density: CoverWallDensity, lyrics: Bool = false) -> AlbumHint? {
+        History.wallStep(density, scope: scope, showingLyrics: lyrics, defaults: relaunched)
     }
     precondition(wallStep(.random) == .wall)
+    // Detail taps and the two directions on the single cover have independent histories.
+    precondition(wallStep(.one) == .sleeveLyrics)
+    precondition(wallStep(.one, lyrics: true) == .sleeveTracks)
+    History.complete(.sleeveLyrics, scope: scope, defaults: store)
+    precondition(wallStep(.one, lyrics: true) == .sleeveTracks)
     precondition(wallStep(.one) == .pinch && wallStep(.five) == .spread)
+    History.complete(.sleeveTracks, scope: scope, defaults: store)
+    precondition(wallStep(.one, lyrics: true) == nil)
+    precondition(wallStep(.one) == .pinch)
     precondition(wallStep(.three) == .spread)
     let first: AlbumHint = scope == .preview ? .pinch : .spread
     History.complete(first, scope: scope, defaults: store)
     precondition(wallStep(.three) == (first == .pinch ? .spread : .pinch))
-    precondition(wallStep(first == .pinch ? .one : .five) == .wall)
+    precondition(first == .pinch ? wallStep(.one) == nil : wallStep(.five) == .wall)
     if first == .spread {
         precondition(History.wallStep(.five, scope: scope, maximum: .seven, defaults: relaunched) == .pinch)
         precondition(History.wallStep(.seven, scope: scope, maximum: .seven, defaults: relaunched) == .wall)
     }
     History.complete(first == .pinch ? .spread : .pinch, scope: scope, defaults: store)
     for level in CoverWallDensity.fixed(upTo: .seven) {
-        precondition(History.wallStep(level, scope: scope, maximum: .seven, defaults: relaunched) == .wall)
+        precondition(History.wallStep(level, scope: scope, maximum: .seven, defaults: relaunched) == (level == .one ? nil : .wall))
     }
     func verticalStep(back: Bool = false) -> AlbumHint? {
         History.verticalStep(showingBack: back, scope: scope, defaults: relaunched)

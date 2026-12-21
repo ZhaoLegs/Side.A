@@ -46,6 +46,7 @@ enum PlaybackFailureLog { static func record(_ error: Error, stage: String) {} }
     var mode = Mode.default
     var categoryOptions: CategoryOptions = [.mixWithOthers]
     var active = false
+    var activations = 0
     var failure: Error?
     func setCategory(_ category: Category, mode: Mode, options: CategoryOptions = []) throws {
         if let failure { throw failure }
@@ -54,6 +55,7 @@ enum PlaybackFailureLog { static func record(_ error: Error, stage: String) {} }
         categoryOptions = options
     }
     func setActive(_ value: Bool) throws {
+        activations += 1
         if let failure { throw failure }
         active = value
     }
@@ -387,9 +389,18 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     switching.player.state.playbackStatus = .playing
     let unavailableIntro = Song(id: "unavailable", playParameters: nil)
     let mixed = [unavailableIntro, songs[0], songs[1], unavailableIntro, songs[1]]
+    let beforeSwitch = AVAudioSession.instance.activations
     _ = await switching.play(songs[0], in: mixed, fromCatalog: true, collection: destination)
     check(switching.queueStarts == [["one", "two", "two"]] && switching.queueOwnerSongIDs == ["one", "two"],
           "Switching albums must exclude blocked entries without dropping intentional duplicates")
+    check(switching.player.pauses == 0 && switching.queueOwner?.id == destination.id,
+          "Keep the live transport while transferring album ownership")
+    check(AVAudioSession.instance.activations == beforeSwitch,
+          "Do not reactivate a correctly configured session during playback")
+    AVAudioSession.instance.categoryOptions = [.mixWithOthers]
+    _ = await switching.play(songs[1], in: songs, fromCatalog: true, collection: destination)
+    check(AVAudioSession.instance.activations == beforeSwitch + 1 && AVAudioSession.instance.categoryOptions.isEmpty,
+          "Restore a changed audio session even if the outgoing track is playing")
     let failedSwitch = Store()
     failedSwitch.queueOwner = (outgoing.id, outgoing.title, false)
     failedSwitch.queueOwnerCollection = outgoing
@@ -441,6 +452,23 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     AVAudioSession.instance.failure = nil
     check(early.retries == 0 && early.queueStarts.isEmpty && !early.playbackRequestAccepted,
           "A session error must not stop and rebuild the playing album")
+    let delayed = Store()
+    delayed.player.state.playbackStatus = .paused
+    delayed.queueError = NSError(domain: preparationError.domain, code: 6, userInfo: [
+        NSUnderlyingErrorKey: NSError(domain: preparationError.domain, code: 9)
+    ])
+    delayed.onQueueStart = {
+        delayed.player.queue.currentEntry = .init(transientItem: songs[1])
+        delayed.player.state.playbackStatus = .playing
+    }
+    delayed.retryError = preparationError
+    _ = await delayed.play(songs[1], in: songs, fromCatalog: false)
+    delayed.reconcilePlaybackFailure(playing: true, songID: songs[1].id, alternateID: nil)
+    check(delayed.usedTimeoutRecovery && delayed.retries == 1 && !delayed.playbackRequestAccepted && delayed.errorMessage != nil,
+          "A timed-out switch from pause needs a prepared entry before accepting the target or retiring its failure")
+    delayed.player.isPreparedToPlay = true
+    delayed.reconcilePlaybackFailure(playing: true, songID: songs[1].id, alternateID: nil)
+    check(delayed.errorMessage == nil, "Confirmed late playback must clear its own timeout")
     let resolving = Store()
     resolving.queueError = preparationError
     resolving.onQueueStart = {

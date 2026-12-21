@@ -85,16 +85,11 @@
   - 唱片滑入（tuck）仍为 easeInOut 0.25s、−25°；1.2s 兜底滑出仍为 `PeekDisc.out`。
 - 333 注意：332 把关闭开头的状态合并到一个事务导致收藏关闭不缩回，333 已恢复 331 原顺序（`beginCloseFlight`）。**不要再合并/重排这段状态写入。**
 
-## 3. 收藏置顶叠卡（333 新；**335 起隐藏**）
+## 3. 收藏页的专辑顺序
 
-> 335（用户 t1119u）：`PinFeature.enabled = false`。收藏顶部不显示叠卡；长按菜单没有 置顶 / 取消置顶；所有收藏专辑（包括以前置顶的）都在普通网格里。已存的置顶数据保留不动。下面的代码和参数都还在，改回 `true` 就恢复。首页自己的 置顶 不受影响。
+收藏页用 `CascadeView` 展示 `displayedLovedItems`。长按 CD 盒并上下拖动可调整顺序，点开专辑后左右翻页也按这个顺序浏览。
 
-- 视图：LV `FavPinStack` + `FavPinStackStyle`。
-- 叠放：depth 0/1/2 → 旋转 0° / 6° / −5°（anchor .bottom），x 偏移 0 / 34 / 62，y 0 / −6 / 4，缩放 1 / 0.92 / 0.85；整体左移 dx[last]/2 居中。
-- 横滑：拖动时前卡 x = dragX，旋转 dragX/22°；松手 |dx|>70 或预测 >160 → 前卡到最后，`FavPinStackStyle.spring` = `.spring(response: 0.45, dampingFraction: 0.7)`；否则同弹簧回位。触感 `.selection`。
-- 点前卡 → `openTile` → 同 §2 的整盒缩放（无唱片 tuck 步骤）；关闭飞回叠卡前卡位置。
-- 置顶 / 取消置顶：菜单关闭 0.35s 后 `withAnimation(FavPinStackStyle.move)` = `.spring(response: 0.5, dampingFraction: 0.82)`，`matchedGeometryEffect(id: c.id, in: pinNS)` 在网格格子与叠卡之间移动；网格 `.spring(duration: 0.4, bounce: 0)` 重排。
-- 最多 3 个，第 4 个顶掉最早（AMS `toggleFavPin`）。
+旧版的收藏置顶记录保留在设备上。首页仍可在专辑长按菜单中置顶，首页排序与收藏排序分别保存。
 
 ## 4. 艺人页 / 其他外部入口
 
@@ -119,7 +114,7 @@
   - 关闭时 mini 条在抽屉**上面**升起：overlay 里画一份同样的 mini 条 + 搜索钮（`BarSlideDown(progress: barOut)`，不可点），首页那份在 `sheetEntry && closing` 时隐藏；关闭完成同一事务里换回。仍 0.05s 开始。
 - 关闭时 mini 条回升：**338（用户 t1141u）** 抽屉关闭开始后 `Motion.sheetBarReturnDelay` = 0.05s 就回升（实测 52ms），与抽屉下滑同时；原来要等关闭弹簧移除（约 0.5–0.8s）。曲线 `Motion.poolOpen` 不变。首页横滑 CD / 搜索 / 艺人页关闭不变（落地后回升），收藏仍 0.12s。
 - **337（用户 t1132u）**：抽屉入口下面的首页保持原样 —— 顶栏（tab 切换 / 设置）、首页标题 / 艺人、首页不变暗（`gridDim` 不动）都不淡出，关闭时也无需淡入；只有底栏（mini 条 + 搜索钮）照常下滑 / 回升，抽屉盖上去。实现：`zm.homeKeep`（每次 open 开始时 = `sheetEntry`）→ `HomeTopChromeHide(out: homeKeep ? 0 : barOut)`、标题 `opacity(presented && !homeKeep ? 0 : 1)`、`gridDim = 1` 只在非抽屉入口。缩放入口的淡出不变。
-- 底栏滑出 / 回升实现：LV `BarPushAway` → `BarSlideDown(progress: zm.barOut)`，位移 = 屏幕底 − 底栏顶 + 8 + 120pt。334 起用普通 `.offset(y:)`（原 `visualEffect` 偏移；用户 iPhone iOS 27.2 上不再滑出）。`top` 只在 progress == 0 时测量。所有入口（横滑 CD、收藏格子、置顶叠卡、搜索、艺人页、mini 抽屉）都在 `startOpenAnimations` 里置 `barOut = 1`。
+- 底栏滑出 / 回升实现：LV `BarPushAway` → `BarSlideDown(progress: zm.barOut)`，位移 = 屏幕底 − 底栏顶 + 8 + 120pt。334 起用普通 `.offset(y:)`（原 `visualEffect` 偏移；用户 iPhone iOS 27.2 上不再滑出）。`top` 只在 progress == 0 时测量。所有入口（横滑 CD、收藏、搜索、艺人页、mini 抽屉）都在 `startOpenAnimations` 里置 `barOut = 1`。
 - 333 修复：ζ = 1 时 `ZoomDriver.value` 原式除零 → NaN → 崩溃（326 起）。
 
 - **337 修复（用户 t1122u）抽屉到顶一跳**：原因 —— SwiftUI 按页面在屏幕上的实际位置算安全区：抽屉在灵动岛下方时页面 safeTop = 0（内容相对抽屉高 62pt，背景不延伸到岛周围），落定那一帧变 62 → 背景瞬间铺满、内容下跳。修法：页面在 offset 之外 `.ignoresSafeArea(.container, edges: .top)`，详情内容列固定 `padding(.top, topInset)`；`topInset` = overlay 背景 GeometryReader 测得的顶部安全区（存 `@State pageTopInset`）。滑动全程布局与落定相同；offset 0 的缩放入口仍是 62pt。曲线 / 时长不变。（在详情外包 `.safeAreaPadding` / `.safeAreaInset`，或在 body 里读窗口 insets，会 AttributeGraph 循环、详情停更 —— 别用。）
@@ -325,15 +320,13 @@
 - [ ] 337 mini 抽屉：上滑全程内容已在最终位置，到顶无跳、无背景突然铺满；首页顶栏 / 标题 / 艺人不淡出、不变暗。
 - [ ] 335 起飞交接：模拟器跑 `--perf-332 --handoff-probe`（加 `--inject-tilt` 再跑一遍；`--handoff-legacy` = 修复前对照）。每行都要满足：`takeoff` ≤ 0.5pt / 0.2°，`mismatchFrames=0`。横滑 CD 行 `windowSnapshot=false`。场景包括：静止、snap 进行中 60–460ms、落地小弹后 50–500ms、冷缓存、无同步图、收藏。
 - [ ] 335：snap 还没停时点前排盒，飞行从盒当前画面姿态起飞，不跳到静止姿态；只看到一个盒（行内盒同帧隐藏）。
-- [ ] （`PinFeature.enabled` 为 true 时）335：置顶叠卡横滑回弹中点前卡 → 等回弹结束再起飞（`FavPinStack.pendingTap`），不从「将来的位置」起飞。
 - [ ] 横滑 CD 关闭：缩回并连续回到行内倾斜；落地小弹；文字 0.25s 淡入。
 - [ ] 收藏打开：唱片先滑入 0.25s，再飞；源格子无透明闪。
 - [ ] 收藏 / 搜索 / 艺人页关闭：**有缩回动画**（飞回格子）；收藏落地后唱片 0.05s 后柔和滑出（0.6/0.82，−12°），搜索仍 0.45/0.68、−25°。
 - [ ] 长按菜单：关注 = `plus`，取消关注 = `checkmark`（与详情页按钮一致）。
-- [ ] 335：收藏顶部没有叠卡，长按菜单没有 置顶；网格从第一行开始，切 tab 唱片依次滑出、点开 / 关闭正常。
-- [ ] （`PinFeature.enabled` 为 true 时）置顶叠卡：横滑循环、点前卡缩放进出、置顶 / 取消置顶有移动动画。
+- [ ] 在收藏页长按 CD 盒调整顺序，点开后左右翻页应与新顺序一致。首页置顶的专辑仍在首页最前。
 - [ ] mini 条：抽屉上滑 / 下滑，mini 条同时下滑 / 回升，**不崩溃**；下拉跟手与取消回弹。
-- [ ] **每个入口**（横滑 CD、收藏、置顶叠卡、搜索、艺人页、mini 抽屉）打开时：底部 mini 播放条 + 搜索按钮一起滑出屏幕下沿；关闭落地后滑回。
+- [ ] **每个入口**（横滑 CD、收藏、搜索、艺人页、mini 抽屉）打开时：底部 mini 播放条 + 搜索按钮一起滑出屏幕下沿；关闭落地后滑回。
 - [ ] 详情页任意位置横滑换专辑（盒、按钮行、表头、列表），纵向拖动仍滚动列表；换页动画不变。
 - [ ] 342 盒盖开 / 合（含歌词往返、关闭前先合盖、暂停收回）全程有动画，zoom-log `LID … done after ≈1300 / 1105ms`，无 20ms 级完成。
 - [ ] 开盖 → 完成后才转盘；合盖 → 完成后才翻面；翻面全程有 3D 转动（不跳）；翻回 → 开盖 → 转。

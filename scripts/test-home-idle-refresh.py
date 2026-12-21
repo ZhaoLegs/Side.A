@@ -7,6 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+tokens = (root / "Side.A/Side.A/DesignTokens.swift").read_text()
 spec = importlib.util.spec_from_file_location("motion", Path(__file__).with_name("check-crate-motion.py"))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
@@ -43,9 +44,10 @@ final class Music {
 }
 struct Transaction { var disablesAnimations = false }
 func withTransaction(_ t: Transaction, _ action: () -> Void) { action() }
-""" + production + r"""
+""" + motion.block(tokens, "func withoutAnimation(") + "\n" + production + r"""
 final class Home {
     let music = Music()
+    var launchScreenCleared = true
     var homeIncomingItems = [MusicCollection]()
     var homeCrateDisplayedSnapshot: HomeCrateSnapshot?
     var homeCratePendingSnapshot: HomeCrateSnapshot?
@@ -93,6 +95,13 @@ focus.homeCrateDisplayedSnapshot = focus.snapshot(["demo-a", "album-demo-b", "re
 check(focus.homeItems.isEmpty, "one real item must gate the entire snapshot")
 focus.homeCrateDisplayedSnapshot = focus.homeCrateDisplayedSnapshot?.filtered { $0.id != "real" }
 check(focus.homeItems.count == 2, "re-evaluate demo status after removing the only live album")
+let launching = Home()
+launching.launchScreenCleared = false
+launching.receivePreparedHomeCrateSnapshot(launching.snapshot(["cached"]))
+launching.revision += 1
+launching.receivePreparedHomeCrateSnapshot(launching.snapshot(["updated"]))
+check(launching.homeItems.map(\.id) == ["updated"] && launching.homeCratePendingSnapshot == nil,
+      "A refresh under the launch screen must replace the hidden shelf before its entrance")
 let home = Home()
 home.homeIncomingItems = [MusicCollection(id: "a")]
 check(home.homeItems.map(\.id) == ["a"], "first load can use incoming data before its artwork is prepared")

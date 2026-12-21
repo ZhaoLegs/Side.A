@@ -43,12 +43,12 @@ static float sleeveScreen(float2 grid, float2 origin, float pitch,
 }
 
 // Keep the detail title hue in the gaps, leaving full dots at the original colour.
-static inline half3 sleeveHalftoneColor(half3 ink, half coverage) {
-    return ink * mix(0.84h, 1.0h, coverage);
+static inline half3 sleeveHalftoneColor(half3 ink, half coverage, half gapBrightness) {
+    return ink * mix(gapBrightness, 1.0h, coverage);
 }
 
 [[ stitchable ]] half4 sleeveHalftone(float2 p, SwiftUI::Layer art, half4 ink,
-                                     float pitch, float pixel, float amount, float4 tile) {
+                                     float gapBrightness, float pitch, float pixel, float amount, float4 tile) {
     // A stationary page uses the entire layer. On the zoom plane keep the
     // neighbouring covers untouched and crossfade just the selected artwork.
     if (tile.z > tile.x && (any(p < tile.xy) || any(p >= tile.zw))) {
@@ -57,6 +57,6 @@ static inline half3 sleeveHalftoneColor(half3 ink, half coverage) {
     float2 g = p / pitch;
     float a = sleeveScreen(g, float2(0.25), pitch, pixel, art, false);
     float b = sleeveScreen(g, float2(0.75), pitch, pixel, art, true);
-    half4 printed = half4(sleeveHalftoneColor(ink.rgb, half(max(a, b))), 1);
+    half4 printed = half4(sleeveHalftoneColor(ink.rgb, half(max(a, b)), half(gapBrightness)), 1);
     return amount >= 1.0f ? printed : mix(art.sample(p), printed, half(amount));
 }

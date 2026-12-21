@@ -55,16 +55,6 @@ enum EmptyAlbumProbe {
         if keys.contains(where: { knownNonEmpty.contains($0) }) { return false }
         return true
     }
-
-    static func uniqueCandidates(_ lists: [[(id: String, keys: [String], trackCount: Int)]], confirmed: Set<String>, knownNonEmpty: Set<String>) -> [String] {
-        var used = Set<String>()
-        var out: [String] = []
-        for item in lists.flatMap({ $0 }) {
-            guard needsVerification(trackCount: item.trackCount, keys: item.keys, confirmed: confirmed, knownNonEmpty: knownNonEmpty) else { continue }
-            if used.insert(item.id).inserted { out.append(item.id) }
-        }
-        return out
-    }
 }
 
 /// t77u / 393: display-only hide of albums whose tracks loaded successfully with zero *playable* songs.
@@ -106,21 +96,17 @@ enum ConfirmedEmptyAlbums {
         return store.contains(scope: scope, keys: [c.id])
     }
 
-    static func contains(albumID raw: String) -> Bool {
-        loadIfNeeded()
-        return store.contains(scope: scope, keys: ["album-\(raw)"])
-    }
-
     /// Filter a *home* display list. A successful zero-playable load stays hidden even if
     /// MusicKit metadata later reports `trackCount >= 1` (that used to put concert/empty
     /// albums like 「Eason Chan Duo Concert 2010」 back on 首页). Playlists and library-songs pass through.
     /// Do not use this on 收藏 lists.
     static func displayed(_ list: [MusicCollection]) -> [MusicCollection] {
         loadIfNeeded()
-        let s = scope
+        let hidden = store.keys(in: scope)
+        guard !hidden.isEmpty else { return list }
         return list.filter { c in
             guard case .album = c else { return true }
-            return !store.contains(scope: s, keys: [c.id])
+            return !hidden.contains(c.id)
         }
     }
 

@@ -1,10 +1,17 @@
-Punctum Bold — The Punctum Project Authors, SIL Open Font License 1.1
+Side A Dots Latin Bold — based on Punctum Bold by The Punctum Project Authors
+SIL Open Font License 1.1. See Punctum-OFL.txt.
 https://github.com/sundyme/punctum
+Side.A uses 88-unit dots on the original 100-unit grid. The modified font adds
+accented Latin letters, combining marks, composition and mark positioning.
 
-Dotted Songti Circle Regular — wixette, GNU GPL v2
+Side A Dots Han Regular — based on Dotted Songti Circle Regular by wixette, GNU GPL v2
 https://github.com/wixette/dotted-chinese-fonts
 Original release v0.1, derived from WenQuanYi Bitmap Song.
 Sources: https://github.com/wixette/dotted-chinese-fonts/tree/ae60462b56/converter
+Side.A enlarged the dots to 68 units for all scripts on 2026-12-21.
+The dot grid, character advances and baseline are preserved. See Songti-license.txt.
+Rebuild with scripts/build-sleeve-han-font.py using DottedSongtiCircleRegular.otf from
+https://github.com/wixette/dotted-chinese-fonts/blob/master/release/v_0_1/dotted_songti_v_0_1.zip
 
 Side A Dots Kana and Side A Dots Hangul — subsets of Tenten v0.100, SIL Open Font License 1.1
 https://github.com/linyiru/tenten/releases/tag/v0.100
@@ -12,3 +19,7 @@ Copyright 2026 The Tenten Project Authors. See Tenten/OFL.txt and Tenten/LICENSE
 FontTools static instances at ROND 100, wght 650 from TentenJP-Full.ttf
 (kana and additional CJK glyphs) and TentenKR-KSX.ttf (Hangul).
 Renamed for Side.A. Existing Latin and Han glyphs are excluded.
+Side.A enlarged the common dot to 90 units on the original 100-unit grid.
+
+Rebuild the Latin, Kana and Hangul fonts with scripts/build-sleeve-dot-fonts.py.
+Use the original three TTF files in Side.A/Side.A/Resources/SideAFonts at revision 64dbd13.

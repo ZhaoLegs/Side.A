@@ -1,13 +1,13 @@
 # Third-party notices
 
-## Discography — jewel-case look and open motion
+## Discography
 
-Side.A's jewel-case home grid and the detail page's case (Build 315: `JewelCase`, `JewelCaseArt`,
-`JewelCaseCell` in `Side.A/Views/LibraryView.swift`; `JewelCaseOpen`, `JewelLidPlate`, `JewelHingeStrip` in
-`Side.A/Components/SleeveArtwork.swift`) are ported from **Discography** by Dmytro Barylo (dmtrbrl):
+Side.A's earlier jewel-case renderer and gallery (builds 315 and 316) incorporated
+work from **Discography** by Dmytro Barylo (dmtrbrl). Some case dimensions, layout
+and material values retain that provenance. Side.A now implements the six-face
+projection, hinge travel, lighting, retaining clips and disc placement separately.
 
-- Source: https://github.com/dmtrbrl/discography (`src/scene.ts`: the `C` tuning object, `CASE`, `ease`, the open
-  motion in the per-frame case update)
+- Source: https://github.com/dmtrbrl/discography (`src/scene.ts`)
 - Live site: https://dmtrbrl.github.io/discography/
 - License: PolyForm Noncommercial License 1.0.0 — full text in [Discography-LICENSE.md](Discography-LICENSE.md)
 

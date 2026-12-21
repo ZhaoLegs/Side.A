@@ -62,6 +62,9 @@ enum DS {
     static let albumHeadingGap: CGFloat = 4
     /// 单张封面滑至歌词时，原图达到详情页动态封面的高斯模糊半径。
     static let sleeveLyricsBlur: CGFloat = 36
+    /// 网点间隙保留的原色比例。单张封面用低对比度，盒内印刷沿用原来的深色。
+    static let sleeveGapBrightness = 0.90
+    static let bookletGapBrightness = 0.84
     /// Duo 外屏和展开横屏的系统状态栏顶边。
     static let sideBarEdgeInset: CGFloat = 20
     /// Duo 展开竖屏时，右上角系统状态图标的顶边。
@@ -133,19 +136,23 @@ struct SideATextFont: DynamicProperty {
         self.weight = weight ?? (style == .headline ? .semibold : .regular)
     }
 
-    // Script-only subsets keep Punctum's Latin and Songti's existing Han glyphs.
+    // Resolve accented Latin and decomposed marks before the wider CJK fallbacks.
     // Check Kana before Songti so full- and half-width titles share the same dots.
-    private static let dotDescriptor = UIFontDescriptor(name: "Punctum-Bold", size: 0)
+    private static let dotDescriptor = UIFontDescriptor(name: "SideADotsLatin-Bold", size: 0)
         .addingAttributes([
             .cascadeList: [
                 UIFontDescriptor(name: "SideADotsKana-Regular", size: 0),
                 UIFontDescriptor(name: "SideADotsHangul-Regular", size: 0),
-                UIFontDescriptor(name: "DottedSongtiCircleRegular", size: 0)
+                UIFontDescriptor(name: "SideADotsHan-Regular", size: 0)
             ]
         ])
 
+    static func dots(size: CGFloat) -> Font {
+        Font(UIFont(descriptor: dotDescriptor, size: size))
+    }
+
     var font: Font {
-        if dotMatrix { return Font(UIFont(descriptor: Self.dotDescriptor, size: size)) }
+        if dotMatrix { return Self.dots(size: size) }
         return .system(size: size, weight: weight)
     }
 }
@@ -183,9 +190,11 @@ enum Motion {
     static let retract = Animation.spring(response: 0.36, dampingFraction: 1.0)
     static let flipDuration: TimeInterval = 11.0 / 30
     static let flip = Animation.timingCurve(0.42, 0.0, 0.2, 1.0, duration: flipDuration)
+    /// 仅在背面印刷内容迟到时使用，盒子本身继续按原曲线翻转。
+    static let inlayReveal = Animation.easeOut(duration: 0.18)
     // Covers use the transport controls' press timing with less travel on a large surface.
     static let albumTapScale: CGFloat = 0.96
-    // Small tiles and projected cases need a more visible press than a full-size sleeve.
+    // Wall tiles, immersive pages and projected cases share a more visible press.
     static let albumPressScale: CGFloat = 0.92
     static let albumTapDown: TimeInterval = 0.07
     static let albumTapRelease = Spring(duration: 0.24, bounce: 0.18)
@@ -499,6 +508,13 @@ final class AlbumPress<Key: Equatable>: ObservableObject {
     private var shrinking = false
     private var pending: (() -> Void)?
     private var generation = 0
+
+    /// For taps recognized on release, finish one visible downstroke before navigating.
+    func tap(_ key: Key, reduceMotion: Bool, action: @escaping () -> Void = {}) {
+        guard target == nil else { return }
+        if !reduceMotion { begin(key) }
+        release(action)
+    }
 
     func begin(_ key: Key) {
         generation += 1

@@ -59,11 +59,11 @@ for name in ("VS", "VinyleCamera", "CrateVariation"):
     initial_artwork = re.sub(rf"\b{name}\b", "New" + name, initial_artwork)
 production += "\nstruct InitialArtwork {\n" + initial_artwork + "\n}\n"
 methods = "\n".join(
-    motion.block(source, marker).replace("private ", "").replace("VinyleCamera", "NewVinyleCamera")
+    motion.block(crate, marker).replace("private ", "").replace("VinyleCamera", "NewVinyleCamera")
     for marker in [
         "private func applySize", "private func followPlayback",
         "private func positionInitialAlbum", "private func refreshItems", "private func reportFocusedBack",
-    ] if marker in source
+    ] if marker in crate
 )
 appearance = body(".onAppear {").replace("engine.start()", "")
 harness = """
@@ -75,6 +75,10 @@ final class Home {
     var isActive = true
     var shouldRunEngine = true
     var dragging = false
+    struct DragState { func cancelHold() {} }
+    let dragState = DragState()
+    var freePlayAlbumID: String?
+    func hardResetFreePlay() { freePlayAlbumID = nil }
     var timelineScrubbing = false
     var innerDisplay = false
     var launchScreenCleared = false
@@ -320,6 +324,7 @@ for frameCount in [3, 360] {
     home.appear()
     for _ in 0..<frameCount { home.engine.step() }
     let selected = home.engine.chosen!
+    home.freePlayAlbumID = albums[selected].id
     let before = home.engine.pull(selected)
     let velocity = home.engine.vits[selected]
     let variation = home.engine.variation(selected)
@@ -357,6 +362,9 @@ for frameCount in [3, 360] {
     home.appear()
     check(home.engine.chosen == afterDelete && close(home.engine.pull(afterDelete), pull),
           "reappearing with no playback must not repeat the launch pull")
+    check(home.freePlayAlbumID == albums[selected].id, "reordering must preserve the preview's album")
+    home.update(home.items.filter { $0.id != albums[selected].id })
+    check(home.freePlayAlbumID == nil, "a removed album's back must not appear on the next CD")
 }
 
 // Start with an already flipped case. Drive the real selection threshold on

@@ -16,8 +16,19 @@ swift += tokens[tokens.rindex("extension View {", 0, tokens.index("func animatio
 swift += source[source.index("final class ZoomPresentation"):source.index("private struct CoverWallZoom:")]
 swift += source[source.index("struct ZoomCovers:"):source.index("private struct ZoomCover:")]
 swift += r"""
-// Only replace MusicKit artwork. Use the live window, IDs, offsets, blend and transform.
+// Keep the live window, IDs, offsets, blend and transform. Substitute solid blue
+// artwork and leave the optional print effect off so it cannot hide red gaps.
 struct MusicCollection { let id: String }
+private struct ZoomSleeveHalftone: ViewModifier {
+    let item: MusicCollection
+    let sessionID: UUID
+    let tile: CGRect
+    let amount: CGFloat
+    func body(content: Content) -> some View {
+        precondition((0...1).contains(amount) && !tile.isEmpty && tile.width == tile.height)
+        return content
+    }
+}
 private struct ZoomCover: View, Equatable {
     let item: MusicCollection
     let sessionID: UUID

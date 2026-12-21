@@ -31,6 +31,7 @@ final class Engine {
 }
 final class Shelf {
     let engine = Engine()
+    var launchSelectionOpen = true
     var isActive = true
     var didLayout = true
     var dragging = false
@@ -195,6 +196,7 @@ shelf.browseRequest = CrateBrowseRequest(collectionID: "c1")
 shelf.followBrowseRequest()
 check(shelf.engine.targets == [2] && shelf.browseTargetID == "c1",
       "selecting C must use the crate's smooth focus target")
+check(!shelf.launchSelectionOpen, "A deliberate timeline selection must end launch restoration")
 check(shelf.playbackID == "playing-album", "browsing must never replace the playback selection")
 shelf.followBrowseRequest()
 check(shelf.engine.targets == [2], "an unchanged request must not restart the catch-up motion")

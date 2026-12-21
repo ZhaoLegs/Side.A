@@ -1053,15 +1053,19 @@ public actor LyricsRepository {
         // A late foreground completion must not downgrade a word-timed upgrade from its own flight.
         if let current = memory[key], current.value.improvesTiming(over: entry.value) { return current }
         memory[key] = entry
+        var encoded: Data?
         do {
+            let data = try JSONEncoder().encode(entry)
+            encoded = data
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try JSONEncoder().encode(entry).write(to: file(key), options: .atomic)
+            try data.write(to: file(key), options: .atomic)
         } catch { print("[lyrics] cache write failed: \(error.localizedDescription)") }
         if upgraded {
             LyricsTrace.log("repo upgrade \(query.title) → \(entry.value.source)")
             let info: [String: Any?] = ["title": query.title, "artist": query.artist, "album": query.album ?? "",
                                         "duration": query.duration ?? -1,
-                                        "entry": try? JSONEncoder().encode(entry)]
+                                        // Keep the public JSON payload, but pass the same immutable value to the panel.
+                                        "entry": encoded, "decodedEntry": encoded.map { _ in entry }]
             NotificationCenter.default.post(name: Self.upgraded, object: nil, userInfo: info.compactMapValues { $0 })
         }
         return entry

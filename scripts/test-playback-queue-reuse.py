@@ -11,7 +11,7 @@ spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 markers = [
-    "private func applyPlayMode(",
+    "private func applyPlayMode(", "private func isQueuePreparationFailure",
     "private struct PlaybackQueueContext", "private struct PreparedPlaybackQueue",
     "private func invalidatePlaybackQueue", "private func rememberPreparedQueue",
     "private func reusePlaybackQueue", "private func startPlaybackQueue",
@@ -81,6 +81,7 @@ extension MusicPlayer.Queue.Entry {
             }
         }
     }
+    var nextFailure: Error?
     var isPreparedToPlay = false
     var plays = 0
     var restarts = 0
@@ -104,6 +105,10 @@ extension MusicPlayer.Queue.Entry {
     func play() async throws {
         plays += 1
         atPlay = queue.entries.compactMap(\.songID)
+        if let nextFailure {
+            self.nextFailure = nil
+            throw nextFailure
+        }
         if failNext {
             failNext = false
             throw NSError(domain: "MPMusicPlayerControllerErrorDomain", code: 6)
@@ -145,9 +150,89 @@ extension MusicPlayer.Queue.Entry {
     func applyCrossfade() {}
 """ + methods + r"""
 }
+@MainActor func checkTimedOutPreparation(_ songs: [Song]) async {
+    let domain = "MPMusicPlayerControllerErrorDomain"
+    let timeout = NSError(domain: domain, code: 6, userInfo: [
+        NSUnderlyingErrorKey: NSError(domain: domain, code: 9)
+    ])
+    let target = songs[1]
+    let late = Store()
+    late.player.nextFailure = timeout
+    let ready = Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(240))
+        late.player.isPreparedToPlay = true
+        late.player.state.playbackStatus = .playing
+    }
+    do { try await late.startPlaybackQueue(songs, startingAt: target) }
+    catch { fatalError("Late playback confirmation was discarded: \(error)") }
+    await ready.value
+    precondition(late.player.plays == 1 && late.preparedQueue != nil)
+    for playing in [false, true] {
+        let store = Store()
+        let player = store.player
+        player.queue = .init(for: songs, startingAt: target)
+        let original = player.queue
+        player.state.playbackStatus = playing ? .playing : .stopped
+        player.isPreparedToPlay = true
+        do { try await store.retryQueuePreparation(songs, startingAt: target, timedOut: true) }
+        catch { fatalError("Ready album must be reused: \(error)") }
+        precondition(player.queue === original && player.preparations == 0 && player.plays == (playing ? 0 : 1)
+                     && store.queueOwnerEntryIDs == Set(original.entries.map(\.id)))
+    }
+    let wrongOrder = Store()
+    wrongOrder.player.queue = .init(for: Array(songs.reversed()), startingAt: target)
+    wrongOrder.player.isPreparedToPlay = true
+    do { try await wrongOrder.retryQueuePreparation(songs, startingAt: target, timedOut: true) }
+    catch { fatalError("Mismatched album did not recover: \(error)") }
+    precondition(wrongOrder.player.preparedIDs == [[target.id]]
+                 && wrongOrder.player.atPlay == songs.map(\.id), "Matching the song alone must not reuse a different queue")
+    for playing in [false, true] {
+        let store = Store()
+        let player = store.player
+        player.prepareFailure = timeout
+        player.onPrepare = {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(240))
+                player.isPreparedToPlay = true
+                if playing { player.state.playbackStatus = .playing }
+            }
+        }
+        do { try await store.retryQueuePreparation(songs, startingAt: target, timedOut: true) }
+        catch { print("FAIL: late readiness after 6 -> 9, playing=\(playing): \(error)"); exit(1) }
+        precondition(player.preparedIDs == [[target.id]] && player.queue.currentEntry?.songID == target.id)
+        precondition(player.plays == (playing ? 0 : 1) && player.startedIDs == (playing ? [] : [target.id]),
+                     "Start the prepared song once, never restart an already playing song")
+        precondition(player.queue.entries.compactMap(\.songID) == songs.map(\.id)
+                     && store.queueOwnerEntryIDs == Set(player.queue.entries.map(\.id)),
+                     "Restore both sides of the album around the exact timed-out entry")
+    }
+    for reason in ["nonTimeout", "superseded", "interrupted"] {
+        let store = Store()
+        let player = store.player
+        player.prepareFailure = reason == "nonTimeout" ? NSError(domain: domain, code: 6) : timeout
+        player.onPrepare = {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                if reason == "superseded" { store.playbackErrorRequest += 1 }
+                if reason == "interrupted" { player.state.playbackStatus = .interrupted }
+                player.isPreparedToPlay = true
+            }
+        }
+        do {
+            try await store.retryQueuePreparation(songs, startingAt: target, timedOut: true)
+            fatalError("Unexpected recovery after " + reason)
+        } catch is CancellationError {
+            precondition(reason != "nonTimeout")
+        } catch {
+            precondition(reason == "nonTimeout" && (error as NSError).domain == domain && (error as NSError).code == 6)
+        }
+        precondition(player.plays == 0 && player.queue.entries.count == 1 && store.preparedQueue == nil)
+    }
+}
 @MainActor func run() async throws {
     let store = Store()
     let songs = [Song(id: "one"), Song(id: "two"), Song(id: "three")]
+    await checkTimedOutPreparation(songs)
     for (list, i) in [(songs, 0), (songs, 1), (songs, 2), ([songs[0]], 0), (songs + [songs[0]], 1)] {
         let recover = Store()
         recover.playMode = 2

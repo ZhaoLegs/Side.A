@@ -21,8 +21,6 @@ struct ForegroundAccessCheck {
 
 @main
 struct SideAApp: App {
-    @AppStorage(DiscBackStyle.key) private var backStyle = DiscBackStyle.silver
-    @AppStorage(JewelCaseColor.key) private var caseColor = JewelCaseColor.clear
     @StateObject private var music = AppleMusicStore()
     @State private var accessCheck = ForegroundAccessCheck()
     @Environment(\.scenePhase) private var scenePhase
@@ -69,10 +67,6 @@ struct SideAApp: App {
                 // 295: live language switch — locale for formatters / Text keys, root re-identified so every
                 // L() lookup re-runs (the music store above survives; playback keeps going)
                 .preferredColorScheme(.dark)
-                // t1991u: the default disc is the earlier silver laser style with light, not the transparent clear-ring disc.
-                // .environment(\.discBackStyle, backStyle == .clearRing ? .clearRing : .silver)
-                .environment(\.discBackStyle, .silver)
-                .environment(\.jewelCaseColor, JewelCaseColor.clear)
                 .environment(\.locale, AppLanguage.locale)
                 .id(language.appliedID)
                 .onChange(of: scenePhase, initial: true) { _, phase in

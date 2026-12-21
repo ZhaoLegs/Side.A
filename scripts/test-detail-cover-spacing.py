@@ -13,7 +13,7 @@ tokens = (root / "DesignTokens.swift").read_text()
 block = run_path(str(Path(__file__).with_name("check-crate-motion.py")))["block"]
 panel = block(source, "panelLayout {")
 artwork, tracks = panel.split(".modifier(DetailArtworkColumn(", 1)
-rail = block(source, "if splitDetail && chromeLive {")
+rail = block(source, "if (splitDetail || duoOuterDetail) && chromeLive {")
 actions = block(source, "private var albumActions:")
 home_tools = block(library, "private func sideTools(on")
 placement = block(tokens, "struct SideToolPlacement:")
@@ -77,7 +77,7 @@ checks = {
     "swiping_and_lyrics_stay_on_their_side": source.count("let w = coverColumnWidth > 0 ? coverColumnWidth") == 2
     and "let out = -CGFloat(dir) * (coverColumnWidth + 40)" in source
     and "LyricsCoverPark.Effect(active: lyricsParked && !splitDetail" in source,
-    "landscape_collapse_uses_the_status_rail": "if splitDetail && chromeLive" in source
+    "landscape_and_outer_collapse_use_the_status_rail": "if (splitDetail || duoOuterDetail) && chromeLive" in source
     and 'GlassCircleButton(systemImage: "chevron.down"' in source
     and "ink: chromeIconInk, action: collapseDetail" in source
     and "Button(action: collapseDetail)" in source,

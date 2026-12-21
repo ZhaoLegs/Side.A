@@ -148,6 +148,7 @@ struct Music {
 }
 @MainActor final class Home {
     var scenePhase = ScenePhase.active
+    var launchScreenCleared = true
     var homeCratePreparationID = 1
     var homeCrateCoverSessionID = UUID()
     var homeCrateSnapshotReady = false

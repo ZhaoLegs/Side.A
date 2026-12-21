@@ -351,6 +351,7 @@ struct AlbumDetailView: View {
     /// Apple palette first, then the displayed cover; neutral artwork stays white.
     @State private var theme = DetailTheme.onColor   // t640u
     @State private var sleeveTap: UUID?
+    @StateObject private var collapsePress = AlbumPress<String>()
     @State private var resolvedThemeCover: (key: String, image: UIImage)?
     private var themeKey: String { collection?.id ?? "demo:" + coverName }
     /// t1861u: accent for the opened-case left inlay (album tint, else detail theme ink).
@@ -368,15 +369,6 @@ struct AlbumDetailView: View {
     /// Fine-print footer: long jewel-case legal block from real copyright or title / artist / year.
     private var backInlayFooter: [String] { [Self.inlayLegalCopy(collection: collection, title: title, artist: artist)] }
 
-    private var discLetteringForPicker: DiscLettering {
-        var year = ""
-        if case .album(let album, _)? = collection, let date = album.releaseDate {
-            year = String(Calendar.current.component(.year, from: date))
-        } else if let date = collection?.releaseDate {
-            year = String(Calendar.current.component(.year, from: date))
-        }
-        return DiscLettering(title: title, artist: artist, year: year, tracks: CaseTrackPage(allSongs: songs) ?? backTracks)
-    }
     /// Shared with the home-crate closed back (t1870u); keep the opened left face wording identical.
     static func inlayLegalCopy(collection: MusicCollection?, title: String, artist: String) -> String {
         var name = title
@@ -515,7 +507,6 @@ struct AlbumDetailView: View {
                     .scaleEffect(pagerArrivalScale)
                     // t593u: gyro tilt on the settled artwork only (inside the hand-off; off during the open / close flight)
                     .modifier(GyroTilt(active: isPresented && landed && settled && !closing, lightOnly: lyricsMode))
-                    .onAppear { TempBackCover.prewarm() }   // 333
                     // 333: motion cover on the booklet — only while settled on the front side
                     .environment(\.motionCover, collection.map { MotionCoverSpec(collection: $0,
                         active: isPresented && landed && settled && !closing && !closeIntent && !lyricsMode && !swipeBusy && flip < 1 && !reduceMotion
@@ -906,6 +897,7 @@ struct AlbumDetailView: View {
             }
         }
         .onDisappear {
+            collapsePress.cancel()
             if let pendingRowRequest { music.cancelPlaybackWait(for: pendingRowRequest.playbackRequest) }
             pendingRowRequest = nil
             acceptedRow = nil
@@ -934,7 +926,7 @@ struct AlbumDetailView: View {
         }
         // 300: the 298 in-album track-change row slide is removed (user); only album changes slide (swipe)
         .onChange(of: closing) { _, now in
-            if now { invalidateRowRelease() }
+            if now { collapsePress.cancel(); invalidateRowRelease() }
             ZoomLog.log("CHROME close \(now ? "start" : "end") presented=\(isPresented) landed=\(landed) closing=\(now) chromeIn=\(String(format: "%.2f", chromeIn)) titleIn=\(String(format: "%.2f", titleIn))")
             if now && !sheet { setCopy(0, animated: true) }
             if now && !sheet { withAnimation(.easeOut(duration: 0.15)) { followAlpha = 0 } }   // t645u; 338: the sheet keeps it
@@ -992,6 +984,7 @@ struct AlbumDetailView: View {
                 setCopy(1, animated: false)
             }
             guard !shown else { return }
+            collapsePress.cancel()
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { reveal = 0; barIn = 0; titleIn = 0; chromeIn = 0; listIn = 0; rowsShown = false; rowsLive = false; rowsHold = false; rowsSlide = false; dismissBarOffset = nil }
         }
@@ -1112,6 +1105,7 @@ struct AlbumDetailView: View {
     /// 判定阈值：最小 10pt 才开始识别；|dx| > 1.4·|dy| 才算横向主导（否则交给列表纵向滚动）；
     /// 松手位移 > 70pt 或预测位移 > 160pt 即翻页；首尾专辑橡皮筋阻尼。
     private func beginDismissDrag(_ dy: CGFloat) {
+        if dismissBarOffset == nil { collapsePress.cancel() }
         let offset = waveformVerticalOffset
         withoutAnimation {
             if dismissBarOffset == nil { dismissBarOffset = offset }
@@ -1633,11 +1627,13 @@ struct AlbumDetailView: View {
                         .font(.system(size: DS.barButtonGlyph, weight: .medium))
                         .imageScale(.large)
                         .foregroundStyle(chromeIconInk)
+                        .scaleEffect(collapseScale)
                         .frame(width: DS.barButtonSize, height: DS.barButtonSize)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("关闭"))
+                .accessibilityIdentifier("detail.collapse")
             }
 
             // t129u：标题 / 艺人各限一行，超长在右侧以 … 截断；占满两按钮之间（两侧各留 10pt），绝不压到按钮
@@ -1648,7 +1644,7 @@ struct AlbumDetailView: View {
                 let song = lyricsMode ? lyricsSong : nil
                 let key = song.map { themeKey + "|lyrics|\($0.id)" } ?? themeKey
                 FloatingText(key: key,
-                             tokens: FloatingText.words(song?.title ?? title,
+                             tokens: FloatingText.words(song.map { SongTitle.display($0.title) } ?? title,
                                                         font: bars.width == nil ? .system(size: 16, weight: .semibold) : innerTitle.font),
                              color: theme.ink, alignment: .center, animateOnAppear: false)
                 FloatingText(key: key,
@@ -1673,8 +1669,15 @@ struct AlbumDetailView: View {
         .padding(.horizontal, DS.contentInset)
     }
 
+    private var collapseScale: CGFloat {
+        collapsePress.target == nil ? 1 : Motion.albumPressScale
+    }
+
     private func collapseDetail() {
-        if lyricsMode || flip >= 90 { onLyricsClose() } else { onClose() }
+        guard isPresented, !closing, !closeIntent else { return }
+        collapsePress.tap(themeKey, reduceMotion: reduceMotion) {
+            if lyricsMode || flip >= 90 { onLyricsClose() } else { onClose() }
+        }
     }
 
     private var sideCollapseButton: some View {
@@ -1683,6 +1686,7 @@ struct AlbumDetailView: View {
         return GlassCircleButton(systemImage: "chevron.down", accessibilityText: L("关闭"),
                                  ink: chromeIconInk, action: collapseDetail)
             .environment(\.glassCircleSize, DS.sideToolSize)
+            .scaleEffect(collapseScale)
             .accessibilityIdentifier("detail.collapse")
             .padding(leading ? .leading : .trailing, DS.contentInset)
             // t2033u: on the Duo outer screen the vertical system status bar (time, battery, Wi-Fi, dots) reaches
@@ -1723,8 +1727,7 @@ struct AlbumDetailView: View {
                            backTracks: backTracks,
                            backInlayAccent: backInlayAccent,
                            backInlaySeed: backInlaySeed,
-                           backInlayFooter: backInlayFooter,
-                           discLettering: discLetteringForPicker)
+                           backInlayFooter: backInlayFooter)
             } else {
                 SleeveArtwork(coverName: coverName, artwork: collection?.artwork, official: collection?.officialQuery,
                               snapshot: miniArtwork,
@@ -1733,11 +1736,9 @@ struct AlbumDetailView: View {
                               backTracks: backTracks,
                               backInlayAccent: backInlayAccent,
                               backInlaySeed: backInlaySeed,
-                              backInlayFooter: backInlayFooter,
-                              discLettering: discLetteringForPicker)
+                              backInlayFooter: backInlayFooter)
             }
         }
-            .environment(\.discLettering, discLetteringForPicker)
             .frame(width: DS.sleeve, height: DS.sleeve)
             .modifier(AlbumTapFeedback(trigger: sleeveTap))
             // Parked: hit only the visible jewel-case silhouette (rotation / offset applied outside), not the 306 pt slot.
@@ -1946,7 +1947,7 @@ struct AlbumDetailView: View {
     }
 
 
-    /// Use the space normally occupied by the repeated artist for the version.
+    /// Keep versions distinguishable to VoiceOver even when their printed names match.
     /// Some single releases only put the remix credit on the album.
     private func versionTitle(_ song: Song) -> String? {
         guard let release = singleVersionAlbums[song.id] else { return nil }
@@ -1964,7 +1965,7 @@ struct AlbumDetailView: View {
         let pending = pendingID == song.id
         let current = (pendingID == nil || pending) && music.isCurrent(song)
             && (singleVersionAlbums.isEmpty || currentVersionID == song.id)
-        let displayActive = current || pending
+        let displayActive = pending ? coverPlaybackFeedback.target != false : current && music.isPlaying
         return Button {
             // Synchronous local feedback precedes Task creation and every await.
             // Never optimistically change the store's actual playback state.
@@ -1973,7 +1974,7 @@ struct AlbumDetailView: View {
             requestRowPlayback(song, in: songs, current: current)
         } label: {
             TrackRowLabel(side: row.side, time: row.time, title: row.title,
-                          current: current, playing: current && music.isPlaying, pending: pending,
+                          active: displayActive,
                           ink: theme.ink, mid: theme.mid)
                 .equatable()
                 .truncationMode(singleVersionAlbums.isEmpty ? .tail : .middle)
@@ -1984,7 +1985,7 @@ struct AlbumDetailView: View {
         .disabled(!row.playable)
         .opacity(row.playable ? 1 : 0.45)
         // Song rows support tap-to-play and scrolling only; no long-press context/share menu.
-        .accessibilityLabel("\(displayActive && (music.isPlaying || pending) ? L("暂停") : L("播放")) \(singleVersionAlbums.isEmpty ? song.title : row.title)，\(song.artistName)")
+        .accessibilityLabel("\(displayActive ? L("暂停") : L("播放")) \(row.spokenTitle)，\(song.artistName)")
     }
 
     private func requestCoverPlayback() {
@@ -2062,13 +2063,11 @@ struct AlbumDetailView: View {
         let side: String
         let time: String
         let title: String
-        let current: Bool
-        let playing: Bool
-        let pending: Bool
+        let active: Bool
         let ink: Color
         let mid: Color
         /// One source for the playing/pending title, time and equalizer, including alpha.
-        private var playbackInk: Color { current || pending ? mid.opacity(0.65) : ink }
+        private var playbackInk: Color { active ? mid.opacity(0.65) : ink }
 
         var body: some View {
             let _ = TracklistProfile.count("TrackRowLabel.body")
@@ -2081,13 +2080,12 @@ struct AlbumDetailView: View {
                 Text(time)
                     .font(.system(size: TL.row, weight: .regular, design: .monospaced))
                     .foregroundStyle(playbackInk)
-                    .animation(.easeInOut(duration: 0.15), value: current)
+                    .animation(.easeInOut(duration: 0.15), value: active)
                     .frame(width: TL.bpmW, alignment: .leading)
                     .lineLimit(1)
                 Group {
-                    if current || pending {
-                        // The same three bars animate for pending, without claiming playback.
-                        EqualizerGlyph(playing: pending || playing, color: playbackInk, height: TL.glyph * 0.85)
+                    if active {
+                        EqualizerGlyph(playing: true, color: playbackInk, height: TL.glyph * 0.85)
                     } else {
                         Image(systemName: "play.fill")
                             .font(.system(size: TL.glyph, weight: .regular))
@@ -2096,15 +2094,14 @@ struct AlbumDetailView: View {
                 }
                 // Playback feedback stays inside the glyph; the fixed Side column must
                 // inherit the pager's timing for both its slide and its compensation.
-                .animation(.easeInOut(duration: 0.15), value: current)
-                .animation(.easeInOut(duration: 0.15), value: current && playing)
+                .animation(.easeInOut(duration: 0.15), value: active)
                 .frame(width: TL.glyphW - TL.glyphTrail, alignment: .center)
                 .padding(.trailing, TL.glyphTrail)
                 .offset(x: -TL.iconShift)
                 Text(title)
                     .font(.system(size: TL.row, weight: .regular))
                     .foregroundStyle(playbackInk)   // t263u: playing title = same grey as its time
-                    .animation(.easeInOut(duration: 0.15), value: current)
+                    .animation(.easeInOut(duration: 0.15), value: active)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -2141,7 +2138,7 @@ struct AlbumDetailView: View {
             ForEach(AlbumData.tracks) { track in
                 let index = AlbumData.tracks.firstIndex { $0.id == track.id } ?? 0
                 // t131u：灰色「正在播放」行只出现在真正在播放的那张专辑里
-                let current = music.demoTrack == index && music.demoCoverName == coverName
+                let playing = music.demoPlaying && music.demoTrack == index && music.demoCoverName == coverName
                 Button {
                     OpenHaptic.fire()
                     music.selectDemo(index, cover: coverName)
@@ -2153,19 +2150,19 @@ struct AlbumDetailView: View {
                             .frame(width: TL.sideW, alignment: .leading)
                         Text("\(track.bpm)")
                             .font(.system(size: TL.row, weight: .regular, design: .monospaced))   // t115u：数字列用 SF Mono
-                            .foregroundStyle(current ? theme.mid : theme.ink)   // t104u：播放中灰、其余黑
+                            .foregroundStyle(playing ? theme.mid : theme.ink)
                             .frame(width: TL.bpmW, alignment: .leading)
                         // SF Symbols：当前曲目播放中 = pause.fill，其余 / 暂停 = play.fill
-                        Image(systemName: current && music.demoPlaying ? "pause.fill" : "play.fill")
+                        Image(systemName: playing ? "pause.fill" : "play.fill")
                             .font(.system(size: TL.glyph, weight: .regular))
-                            .foregroundStyle(current ? theme.dim : theme.ink)
+                            .foregroundStyle(playing ? theme.dim : theme.ink)
                             // 图标在列内右对齐：图标右缘 → 歌名首字母（含 D 的 ~1.5pt 字形边距）= 8pt，play / pause 一致
                     .frame(width: TL.glyphW - TL.glyphTrail, alignment: .center)
                     .padding(.trailing, TL.glyphTrail)
-                            .offset(x: (current && music.demoPlaying ? TL.pauseNudge : 0) - TL.iconShift)
-                        Text(track.title)
+                            .offset(x: (playing ? TL.pauseNudge : 0) - TL.iconShift)
+                        Text(SongTitle.display(track.title))
                             .font(.system(size: TL.row, weight: .regular))
-                            .foregroundStyle(current ? theme.dim : theme.ink)   // t104u：播放中灰、其余黑
+                            .foregroundStyle(playing ? theme.dim : theme.ink)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -2173,9 +2170,8 @@ struct AlbumDetailView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .animation(.easeInOut(duration: 0.15), value: current)
-                .animation(.easeInOut(duration: 0.15), value: current && music.demoPlaying)
-                .accessibilityLabel("\(current && music.demoPlaying ? L("暂停") : L("播放")) \(track.title)")
+                .animation(.easeInOut(duration: 0.15), value: playing)
+                .accessibilityLabel("\(playing ? L("暂停") : L("播放")) \(track.title)")
                 .modifier(rowReveal(index + 1))
             }
         }
@@ -2753,6 +2749,7 @@ struct TrackRowModel: Identifiable {
     let side: String
     let time: String
     let title: String
+    let spokenTitle: String
     let playable: Bool
     var id: MusicItemID { song.id }
 }
@@ -2779,10 +2776,13 @@ final class TrackRows: ObservableObject {
         rows = songs.enumerated().map { offset, song in
             let index = indices[song.id] ?? offset
             indices[song.id] = index
+            let name = SongTitle.display(song.title)
+            let version = versionTitle(song)
             return TrackRowModel(song: song, index: index,
                                  side: index == 0 ? "A" : (index == half && songs.count > 1 ? "B" : ""),
                                  time: musicTime(song.duration ?? 0),
-                                 title: versionTitle(song) ?? "\(ArtistNames.display(id: song.id.rawValue, raw: song.artistName)) - \(song.title)",
+                                 title: version == nil ? "\(ArtistNames.display(id: song.id.rawValue, raw: song.artistName)) - \(name)" : name,
+                                 spokenTitle: version ?? song.title,
                                  playable: song.playParameters != nil)
         }
     }
@@ -3120,44 +3120,32 @@ extension EnvironmentValues {
     }
 }
 
-/// 主题色选取：优先 MusicKit Artwork 自带的颜色（background / primary / secondary / tertiary / quaternaryTextColor），
-/// 取其中「最饱和、非近白」的一个，压暗到与浅色页面背景对比度 ≥ 4.5:1；都偏灰 / 近白 → nil（默认黑）。
-/// 没有 Artwork 颜色（演示 / 本地封面）时才从位图取色（40×40 降采样，后台线程）。
-/// 304: album-coloured playhead — the most saturated of the album's MusicKit artwork colours (background / primary /
-/// secondary / tertiary / quaternary text), lightened (hue kept) until it reads ≥ 3:1 on the dark glass bar.
-/// Neutral / missing artwork colours → nil (playhead stays the theme ink). Cached per album.
+/// Shared album tint for the dark-glass playhead and the CD inlay.
 @MainActor enum PlayheadColor {
     private static var cache: [String: Color?] = [:]
-    static let barLuminance: CGFloat = 0.06   // the glass bar over the darkened blurred cover
+    static let barLuminance: CGFloat = 0.06
     static func tint(for c: MusicCollection?) -> Color? {
         guard let c, let art = c.artwork else { return nil }
         if let hit = cache[c.id] { return hit }
-        let fields: [(String, CGColor?)] = [("backgroundColor", art.backgroundColor), ("primaryTextColor", art.primaryTextColor),
-                                            ("secondaryTextColor", art.secondaryTextColor), ("tertiaryTextColor", art.tertiaryTextColor),
-                                            ("quaternaryTextColor", art.quaternaryTextColor)]
-        let cands = fields.compactMap { f -> (String, ThemeColor.RGB)? in ThemeColor.RGB(f.1).map { (f.0, $0) } }
-        let best = cands.filter { $0.1.chroma >= ThemeColor.minChroma }.max { $0.1.chroma < $1.1.chroma }
-        var out: Color? = nil
-        if let best {
-            let rgb = ThemeColor.deepen(best.1, page: barLuminance, target: 3.0)
-            out = ThemeColor.color(rgb)
-            ZoomLog.log("PLAYHEAD \(c.title): \(best.0) \(best.1.hex) → \(rgb.hex)")
-        } else {
-            ZoomLog.log("PLAYHEAD \(c.title): no saturated artwork colour → ink")
-        }
+        let out = ink(art, logTitle: c.title).map { ThemeColor.color($0.0) }
         cache[c.id] = out
         return out
     }
 
-    /// The same RGB the timeline playhead uses (before wrapping in Color).
     static func inkRGB(for c: MusicCollection?) -> (ThemeColor.RGB, String)? {
-        guard let c, let art = c.artwork else { return nil }
-        let fields: [(String, CGColor?)] = [("backgroundColor", art.backgroundColor), ("primaryTextColor", art.primaryTextColor),
-                                            ("secondaryTextColor", art.secondaryTextColor), ("tertiaryTextColor", art.tertiaryTextColor),
-                                            ("quaternaryTextColor", art.quaternaryTextColor)]
-        let cands = fields.compactMap { f -> (String, ThemeColor.RGB)? in ThemeColor.RGB(f.1).map { (f.0, $0) } }
-        guard let best = cands.filter({ $0.1.chroma >= ThemeColor.minChroma }).max(by: { $0.1.chroma < $1.1.chroma }) else { return nil }
-        return (ThemeColor.deepen(best.1, page: barLuminance, target: 3.0), best.0)
+        guard let art = c?.artwork else { return nil }
+        return ink(art)
+    }
+
+    private static func ink(_ art: Artwork, logTitle: String? = nil) -> (ThemeColor.RGB, String)? {
+        let (candidate, source) = ThemeColor.artworkCandidate(art)
+        guard let candidate else {
+            if let logTitle { ZoomLog.log("PLAYHEAD \(logTitle): no saturated artwork colour → ink") }
+            return nil
+        }
+        let rgb = ThemeColor.deepen(candidate, page: barLuminance, target: 3.0)
+        if let logTitle { ZoomLog.log("PLAYHEAD \(logTitle): \(source) \(candidate.hex) → \(rgb.hex)") }
+        return (rgb, source)
     }
 }
 
@@ -3187,28 +3175,13 @@ enum ThemeColor {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    /// Darken on light grounds, lighten on dark, until contrast vs the actual page is ≥ 4.5:1.
-    static func readable(_ c: RGB, page: CGFloat? = nil) -> RGB {
-        let page = page ?? pageLuminance
+    /// Stop at the first qualifying shade. The playhead uses 5% steps, page text 8%.
+    static func deepen(_ c: RGB, page: CGFloat, target: CGFloat, step: CGFloat = 0.95, passes: Int = 80) -> RGB {
         var x = c
-        let lighten = page < 0.5
-        for _ in 0..<40 where contrast(page, x.luminance) < minContrast {
-            if lighten {
-                x = RGB(r: 1 - (1 - x.r) * 0.92, g: 1 - (1 - x.g) * 0.92, b: 1 - (1 - x.b) * 0.92)
-            } else {
-                x = RGB(r: x.r * 0.92, g: x.g * 0.92, b: x.b * 0.92)
-            }
-        }
-        return x
-    }
-
-    /// t467u: keep the hue; darken on light pages / lighten on dark ones in 5 % steps until ≥ target.
-    static func deepen(_ c: RGB, page: CGFloat, target: CGFloat) -> RGB {
-        var x = c
-        let lighten = page < 0.5
-        for _ in 0..<80 where contrast(page, x.luminance) < target {
-            x = lighten ? RGB(r: 1 - (1 - x.r) * 0.95, g: 1 - (1 - x.g) * 0.95, b: 1 - (1 - x.b) * 0.95)
-                        : RGB(r: x.r * 0.95, g: x.g * 0.95, b: x.b * 0.95)
+        for _ in 0..<passes {
+            guard contrast(page, x.luminance) < target else { break }
+            x = page < 0.5 ? RGB(r: 1 - (1 - x.r) * step, g: 1 - (1 - x.g) * step, b: 1 - (1 - x.b) * step)
+                           : RGB(r: x.r * step, g: x.g * step, b: x.b * step)
         }
         return x
     }
@@ -3261,15 +3234,27 @@ enum ThemeColor {
         return RGB(r: encoded(result.x), g: encoded(result.y), b: encoded(result.z))
     }
 
+    /// Preserve metadata order when two swatches have the same chroma.
+    static func artworkCandidate(_ a: Artwork, avoidNearWhite: Bool = false) -> (RGB?, String) {
+        let fields = [("backgroundColor", a.backgroundColor), ("primaryTextColor", a.primaryTextColor),
+                      ("secondaryTextColor", a.secondaryTextColor), ("tertiaryTextColor", a.tertiaryTextColor),
+                      ("quaternaryTextColor", a.quaternaryTextColor)]
+        var best: RGB?
+        var source = "no-artwork-colors"
+        for (name, color) in fields {
+            guard let rgb = RGB(color) else { continue }
+            if best == nil { source = "neutral→black" }
+            guard rgb.chroma >= minChroma, rgb.chroma > (best?.chroma ?? 0),
+                  !avoidNearWhite || rgb.luminance < 0.85 else { continue }
+            best = rgb
+            source = name
+        }
+        return (best, source)
+    }
+
     static func fromArtwork(_ a: Artwork) -> (RGB?, String) {
-        let fields: [(String, CGColor?)] = [("backgroundColor", a.backgroundColor), ("primaryTextColor", a.primaryTextColor),
-                                            ("secondaryTextColor", a.secondaryTextColor), ("tertiaryTextColor", a.tertiaryTextColor),
-                                            ("quaternaryTextColor", a.quaternaryTextColor)]
-        let cands = fields.compactMap { f -> (String, RGB)? in RGB(f.1).map { (f.0, $0) } }
-        guard !cands.isEmpty else { return (nil, "no-artwork-colors") }
-        let ok = cands.filter { $0.1.chroma >= minChroma && $0.1.luminance < 0.85 }
-        guard let best = ok.max(by: { $0.1.chroma < $1.1.chroma }) else { return (nil, "neutral→black") }
-        return (readable(best.1), best.0)
+        let (rgb, source) = artworkCandidate(a, avoidNearWhite: true)
+        return (rgb.map { deepen($0, page: pageLuminance, target: minContrast, step: 0.92, passes: 40) }, source)
     }
 
     /// The actual square cover, sampled off the main thread. Hue buckets keep
@@ -3425,7 +3410,6 @@ enum Lyrics {
         let over = e + bounce * sin(.pi * e) * (1 - e) // 中后段略过冲再回落
         return CGFloat(over)
     }
-    static var font: Font { .system(size: fontSize, weight: .bold) }
     static let topInset: CGFloat = LyricsTopFade.height * 0.55   // t231u：首行落在顶部模糊带之下，可读；上方溶开
     static let topViewportFade: CGFloat = 72
     static let bottomGap: CGFloat = 24     // t175u：最后一行底 → 时间条顶 = 24pt
@@ -3460,7 +3444,8 @@ final class LyricsStore {
                                                                  queue: .main) { note in
             guard let info = note.userInfo, let title = info["title"] as? String, let artist = info["artist"] as? String,
                   let data = info["entry"] as? Data,
-                  let entry = try? JSONDecoder().decode(LyricsCacheEntry.self, from: data) else { return }
+                  let entry = info["decodedEntry"] as? LyricsCacheEntry
+                      ?? (try? JSONDecoder().decode(LyricsCacheEntry.self, from: data)) else { return }
             let d = info["duration"] as? Double
             let album = info["album"] as? String
             MainActor.assumeIsolated {
@@ -3778,7 +3763,10 @@ struct LyricsPanel: View {
     @EnvironmentObject private var timeline: PlaybackTimeline
     @Environment(\.detailTheme) private var theme
     @Environment(\.lyricsFontSizeOverride) private var fontSizeOverride
-    private var lyricFont: Font { fontSizeOverride.map { .system(size: $0, weight: .bold) } ?? Lyrics.font }
+    private var lyricFont: Font {
+        let size = fontSizeOverride ?? Lyrics.fontSize
+        return usesDotFont ? SideATextFont.dots(size: size) : .system(size: size, weight: .bold)
+    }
     private var lyricEstimatedLineH: CGFloat {
         fontSizeOverride.map { (32 * $0 / 22).rounded() } ?? Lyrics.estimatedLineH
     }
@@ -3788,6 +3776,7 @@ struct LyricsPanel: View {
     let albumTitle: String
     let fromCatalog: Bool
     var presentation: Presentation = .detail
+    var usesDotFont = false
     var onPlayedAlbum: (MusicCollection) -> Void = { _ in }
     var onReady: () -> Void = {}
     /// Fixed extra clearance for the full-screen sleeve's top fade.
@@ -4523,7 +4512,8 @@ struct LyricsPanel: View {
     }
 
     private func contentHeight(_ lines: [LyricLine], heights: [Int: CGFloat]) -> CGFloat {
-        return lines.reduce(CGFloat(0)) { $0 + (heights[$1.id] ?? lyricEstimatedLineH) }
+        lazy var estimated = lyricEstimatedLineH
+        return lines.reduce(CGFloat(0)) { $0 + (heights[$1.id] ?? estimated) }
             + Lyrics.lineGap * CGFloat(max(0, lines.count - 1))
     }
 
@@ -4538,11 +4528,11 @@ struct LyricsPanel: View {
 
     private func followOffset(_ current: Int, lines: [LyricLine]) -> CGFloat {
         guard lines.indices.contains(current), viewportH > 0 else { return 0 }
+        let heights = lineHeights
+        lazy var estimated = lyricEstimatedLineH
         var y = Lyrics.topInset + topExtend
-        for i in 0..<current {
-            y += (lineHeights[i] ?? lyricEstimatedLineH) + Lyrics.lineGap
-        }
-        y += (lineHeights[current] ?? lyricEstimatedLineH) / 2
+        for i in 0..<current { y += (heights[i] ?? estimated) + Lyrics.lineGap }
+        y += (heights[current] ?? estimated) / 2
         return viewportH * Lyrics.anchor.y - y
     }
 
@@ -5007,36 +4997,7 @@ struct AlbumColorBackdrop: View {
     /// 333: every variant the album has (key → HLS url); [] = none / failed
     private static var cache: [String: [String: URL]] = [:]
     private static var inflight: [String: Task<[String: URL], Never>] = [:]
-    private static var catalogPages: [String: (storefront: String, id: String)] = [:]
-    private static var wallCache: [String: (until: Date, artwork: AlbumMotionPage.Artwork?)] = [:]
     static var loggedKeys = false
-
-    /// Only the settled full-screen wall uses the page fallback. Never perform
-    /// web lookups for the library survey, the shelf or adjacent scroll targets.
-    static func wallArtwork(for c: MusicCollection) async -> AlbumMotionPage.Artwork? {
-        guard case .album = c else { return nil }
-        if let cached = wallCache[c.id], cached.until > Date() { return cached.artwork }
-        let page: (storefront: String, id: String)?
-        if let track = DemoLibrary.songs(for: c)?.first {
-            // Bundled preview IDs are local, not Apple Music catalog IDs.
-            let sf = Locale.current.region?.identifier.lowercased() ?? "us"
-            let id = await AlbumMotionPage.previewID(album: c.title, track: track.title, artist: track.artistName)
-            page = id.map { (sf, $0) }
-        } else {
-            if let official = await url(for: c) { return .init(url: official, lightBackground: false) }
-            page = catalogPages[c.id]
-        }
-        guard !Task.isCancelled, let page else { return nil }
-        do {
-            let result = try await AlbumMotionPage.fetch(storefront: page.storefront, albumID: page.id)
-            guard !Task.isCancelled else { return nil }
-            wallCache[c.id] = (Date().addingTimeInterval(1800), result)
-            return result
-        } catch {
-            // Don't cache a network failure as a missing video.
-            return nil
-        }
-    }
 
     /// 301: the page background — tall cut first
     static func url(for c: MusicCollection) async -> URL? {
@@ -5069,7 +5030,6 @@ struct AlbumColorBackdrop: View {
             if catalogID == nil { catalogID = await catalogMatch(album) }
             guard let catalogID else { MotionLog.write("\(album.title): no catalog id (relationship + search)"); return [:] }
             let sf = (try? await MusicDataRequest.currentCountryCode) ?? "us"
-            catalogPages[k] = (sf, catalogID)
             guard let u = URL(string: "https://api.music.apple.com/v1/catalog/\(sf)/albums/\(catalogID)?extend=editorialVideo"),
                   let r = try? await MusicDataRequest(urlRequest: URLRequest(url: u)).response(),
                   let obj = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any],
@@ -5120,54 +5080,6 @@ enum AlbumMotionPage {
     struct Artwork: Sendable {
         let url: URL
         let lightBackground: Bool
-    }
-
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 6
-        config.timeoutIntervalForResource = 10
-        return URLSession(configuration: config)
-    }()
-
-    // Match the English preview metadata in its source catalog. The actual
-    // motion page always uses the listener's storefront.
-    static func previewID(album: String, track: String, artist: String) async -> String? {
-        var query = URLComponents(string: "https://itunes.apple.com/search")
-        query?.queryItems = [
-            .init(name: "term", value: "\(track) \(artist)"), .init(name: "country", value: "us"),
-            .init(name: "entity", value: "song"), .init(name: "media", value: "music"), .init(name: "limit", value: "12")
-        ]
-        guard let url = query?.url, let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host == "itunes.apple.com",
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let songs = json["results"] as? [[String: Any]] else { return nil }
-        let match = songs.first {
-            $0["collectionName"] as? String == album && $0["trackName"] as? String == track
-                && $0["artistName"] as? String == artist
-        }
-        return (match?["collectionId"] as? Int).map(String.init)
-    }
-
-    static func fetch(storefront: String, albumID: String, followStorefront: Bool = true) async throws -> Artwork? {
-        guard storefront.count == 2, storefront.allSatisfy(\.isLetter),
-              !albumID.isEmpty, albumID.allSatisfy(\.isNumber),
-              let url = URL(string: "https://music.apple.com/\(storefront)/album/\(albumID)") else { return nil }
-        let (data, response) = try await session.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              response.url?.host == "music.apple.com", response.url?.scheme == "https" else {
-            throw URLError(.badServerResponse)
-        }
-        try Task.checkCancellation()
-        // When locale and storefront differ Apple can redirect to /<country>/new.
-        // Retry the same ID once in that storefront, never read the landing page.
-        if followStorefront, let path = response.url?.pathComponents, path.count == 3,
-           path[2] == "new", path[1] != storefront {
-            return try await fetch(storefront: path[1], albumID: albumID, followStorefront: false)
-        }
-        guard response.url?.lastPathComponent == albumID else { throw URLError(.badServerResponse) }
-        return video(in: data, albumID: albumID)
     }
 
     static func video(in data: Data, albumID: String) -> Artwork? {
@@ -5391,7 +5303,6 @@ struct LiveSleeve: View {
     var backInlayAccent: Color = .white
     var backInlaySeed: String = ""
     var backInlayFooter: [String] = []
-    var discLettering: DiscLettering = .init()
     var body: some View {
         SleeveArtwork(coverName: coverName, artwork: artwork, official: official, snapshot: snapshot,
                       pull: lid.value, flip: flip, spin: .zero, spinClock: spinClock, pageWidth: pageWidth,
@@ -5399,8 +5310,7 @@ struct LiveSleeve: View {
                       backTracks: backTracks,
                       backInlayAccent: backInlayAccent,
                       backInlaySeed: backInlaySeed,
-                      backInlayFooter: backInlayFooter,
-                      discLettering: discLettering)
+                      backInlayFooter: backInlayFooter)
     }
 }
 
