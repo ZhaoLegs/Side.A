@@ -7642,6 +7642,7 @@ struct SettingsSheet: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
     @AppStorage(SleeveTrackStyle.key) private var sleeveTrackStyle = SleeveTrackStyle.black
+    @AppStorage(SleeveBackgroundStyle.key) private var sleeveBackgroundStyle = SleeveBackgroundStyle.halftone
     @State private var versionTaps = 0          // 302
     @State private var lastVersionTap: Double = 0
     /// t490u: false when shown as a tab
@@ -7688,6 +7689,7 @@ struct SettingsSheet: View {
                             Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)
                             Text(L("黑底点阵体")).tag(SleeveTrackStyle.dots)
                             Text(L("黑体")).tag(SleeveTrackStyle.black)
+                            Text(L("色条体")).tag(SleeveTrackStyle.strips)
                         }
                         .pickerStyle(.menu)
                         .menuOrder(.fixed)
@@ -7695,6 +7697,18 @@ struct SettingsSheet: View {
                         .tint(.secondary)
                         .padding(.trailing, -10)
                         .accessibilityIdentifier("settings.sleeveTrackStyle")
+                    }
+                    SettingsRow(icon: "photo", title: L("一屏一张的背景")) {
+                        Picker(L("一屏一张的背景"), selection: $sleeveBackgroundStyle) {
+                            Text(L("网点")).tag(SleeveBackgroundStyle.halftone)
+                            Text(verbatim: "ASCII").tag(SleeveBackgroundStyle.ascii)
+                        }
+                        .pickerStyle(.menu)
+                        .menuOrder(.fixed)
+                        .labelsHidden()
+                        .tint(.secondary)
+                        .padding(.trailing, -10)
+                        .accessibilityIdentifier("settings.sleeveBackgroundStyle")
                     }
 
                     // t741u: the app language uses iOS's per-app Language picker (Settings ▸ Side.A ▸ 语言), shown there

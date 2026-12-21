@@ -60,3 +60,37 @@ static inline half3 sleeveHalftoneColor(half3 ink, half coverage, half gapBright
     half4 printed = half4(sleeveHalftoneColor(ink.rgb, half(max(a, b)), half(gapBrightness)), 1);
     return amount >= 1.0f ? printed : mix(art.sample(p), printed, half(amount));
 }
+
+// Keep the text grid in screen coordinates through a pinch. Only the source
+// samples move, and edge cells never pull colour from an adjacent album.
+[[ stitchable ]] half4 sleeveASCII(float2 p, SwiftUI::Layer art, half4 ink, float gapBrightness,
+                                  float2 cell, float pixel, float amount, float4 tile, float4 bounds,
+                                  texture2d<half> atlas, float count) {
+    bool zooming = tile.z > tile.x;
+    if (zooming && (any(p < tile.xy) || any(p >= tile.zw))) return art.sample(p);
+    float2 lo = bounds.xy, hi = lo + bounds.zw;
+    if (zooming) {
+        lo = max(lo, tile.xy);
+        hi = min(hi, tile.zw);
+    }
+    float2 grid = p / cell;
+    float2 center = (floor(grid) + 0.5f) * cell;
+    float2 inset = min((hi - lo) * 0.5f, cell * 0.21f + pixel);
+    float2 q = clamp(center, lo + inset, hi - inset);
+    float2 d = max(inset - pixel, 0.0f);
+    half3 rgb = (art.sample(q + d).rgb + art.sample(q - d).rgb
+               + art.sample(q + float2(d.x, -d.y)).rgb
+               + art.sample(q + float2(-d.x, d.y)).rgb) * 0.25h;
+    float light = dot(float3(rgb), float3(0.2126f, 0.7152f, 0.0722f));
+    // Lift shadow detail and alternate adjacent glyphs at tonal boundaries.
+    // The small ordered threshold stays fixed on the page while scrolling.
+    constexpr float thresholds[] = {0.125f, 0.625f, 0.875f, 0.375f};
+    uint2 parity = uint2(floor(grid)) & 1u;
+    float tone = sqrt(smoothstep(0.012f, 0.95f, light));
+    float glyph = floor(tone * (count - 1) + thresholds[parity.y * 2 + parity.x]);
+    float2 uv = (fract(grid) + float2(glyph, 0)) / float2(count, 1);
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    half coverage = atlas.sample(linearSampler, uv).a;
+    half4 printed = half4(sleeveHalftoneColor(ink.rgb, coverage, half(gapBrightness)), 1);
+    return amount >= 1.0f ? printed : mix(art.sample(p), printed, half(amount));
+}

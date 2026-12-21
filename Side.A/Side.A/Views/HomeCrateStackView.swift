@@ -1075,6 +1075,7 @@ final class ZoomPresentation {
 }
 
 private struct CoverWallZoom: ViewModifier {
+    @AppStorage(SleeveBackgroundStyle.key) private var sleeveBackgroundStyle = SleeveBackgroundStyle.halftone
     let items: [MusicCollection]
     let sessionID: UUID
     let density: CoverWallDensity
@@ -1146,6 +1147,8 @@ private struct CoverWallZoom: ViewModifier {
             .onChange(of: maximum) { _, _ in reset() }
             .onDisappear { reset() }
         surface
+            // Both the settled page and the moving tile inherit this. The CD insert stays halftone.
+            .environment(\.sleeveBackgroundStyle, sleeveBackgroundStyle)
             // At the last grid a closing pinch can start with a tiny spread
             // while the second finger lands. Ignore that initial wobble.
             .highPriorityGesture(MagnifyGesture(minimumScaleDelta: density == maximum ? 0.03 : 0.004)
@@ -1864,9 +1867,18 @@ private enum SleeveTrackLine: Hashable {
 
 enum SleeveTrackStyle: String, CaseIterable {
     // Preserve the stored selection for users of the former inverted style.
-    case black = "contrast", dots, unbackedDots
+    case black = "contrast", dots, unbackedDots, strips
     static let key = "vinyl.sleeveTrackStyle"
     var usesDotFont: Bool { self != .black }
+}
+
+enum SleeveBackgroundStyle: String {
+    case halftone, ascii
+    static let key = "vinyl.sleeveBackgroundStyle"
+}
+
+private extension EnvironmentValues {
+    @Entry var sleeveBackgroundStyle = SleeveBackgroundStyle.halftone
 }
 
 /// Grow the shadow once per record side. Keep the glyphs above the combined
@@ -1896,6 +1908,25 @@ private struct SleeveDotBacking: ViewModifier {
     }
 }
 
+/// One shared, transparent strip of actual monospaced glyphs, ordered by ink coverage.
+private enum SleeveASCII {
+    static let characters = " .-+*#"
+    static let cell = CGSize(width: 6, height: 9)
+    static let atlas: CGImage? = {
+        let font = CTFontCreateWithName("Menlo-Bold" as CFString, 30, nil)
+        let codes = Array(characters.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: codes.count)
+        guard CTFontGetGlyphsForCharacters(font, codes, &glyphs, codes.count),
+              let ctx = CGContext(data: nil, width: 20 * codes.count, height: 30, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        let positions = codes.indices.map { CGPoint(x: 1 + 20 * $0, y: 4) }
+        CTFontDrawGlyphs(font, glyphs, positions, codes.count, ctx)
+        return ctx.makeImage()
+    }()
+}
+
 /// The single-cover wall uses the same ink as the detail track titles.
 /// Keep this effect behind the text, lyrics, player and navigation controls.
 struct SleeveHalftone: ViewModifier {
@@ -1904,6 +1935,7 @@ struct SleeveHalftone: ViewModifier {
     var tile: CGRect = .zero
     var amount: CGFloat = 1
     @Environment(\.displayScale) private var scale
+    @Environment(\.sleeveBackgroundStyle) private var style
     private let pitch: CGFloat = 4.25
 
     /// Match the midpoint of the cover during zoom and loading.
@@ -1911,14 +1943,22 @@ struct SleeveHalftone: ViewModifier {
         ink.colorMultiply(Color(white: (1 + DS.sleeveGapBrightness) / 2))
     }
 
+    private var screen: Shader {
+        let rect = Shader.Argument.float4(Float(tile.minX), Float(tile.minY), Float(tile.maxX), Float(tile.maxY))
+        let shade = Shader.Argument.float(Float(gapBrightness))
+        let progress = Shader.Argument.float(Float(amount))
+        let pixel = Shader.Argument.float(Float(1 / scale))
+        if style == .ascii, amount > 0, let atlas = SleeveASCII.atlas {
+            return ShaderLibrary.sleeveASCII(.color(ink), shade, .float2(SleeveASCII.cell), pixel,
+                                             progress, rect, .boundingRect, .image(Image(decorative: atlas, scale: 1)),
+                                             .float(Float(SleeveASCII.characters.count)))
+        }
+        return ShaderLibrary.sleeveHalftone(.color(ink), shade, .float(Float(pitch)), pixel, progress, rect)
+    }
+
     func body(content: Content) -> some View {
-        content.layerEffect(ShaderLibrary.sleeveHalftone(.color(ink), .float(Float(gapBrightness)),
-                                                         .float(Float(pitch)),
-                                                         .float(Float(1 / scale)), .float(Float(amount)),
-                                                         .float4(Float(tile.minX), Float(tile.minY),
-                                                                 Float(tile.maxX), Float(tile.maxY))),
-                            maxSampleOffset: CGSize(width: pitch, height: pitch),
-                            isEnabled: amount > 0)
+        let offset = style == .ascii ? SleeveASCII.cell : CGSize(width: pitch, height: pitch)
+        content.layerEffect(screen, maxSampleOffset: offset, isEnabled: amount > 0)
     }
 }
 
@@ -1948,6 +1988,18 @@ private struct ZoomSleeveHalftone: ViewModifier {
     }
 }
 
+/// Preserve the unmodified artwork swatch on the strip. Only its lettering changes contrast.
+private struct SleeveStrip {
+    let background: Color
+    let ink: Color
+
+    init(_ rgb: ThemeColor.RGB) {
+        background = ThemeColor.color(rgb)
+        let light = rgb.luminance
+        ink = ThemeColor.contrast(light, 0) >= ThemeColor.contrast(light, 1) ? .black : .white
+    }
+}
+
 private struct PrintedSleeve: View {
     @AppStorage(SleeveTrackStyle.key) private var trackStyle = SleeveTrackStyle.black
     /// Single-album lyrics dissolve only at the screen's bottom edge, not above the playback bars.
@@ -1969,7 +2021,9 @@ private struct PrintedSleeve: View {
     @EnvironmentObject private var music: AppleMusicStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .largeTitle) private var lineHeight: CGFloat = 36   // t2002u: restored pre-clean row height for 34pt titles
+    @ScaledMetric(relativeTo: .largeTitle) private var titleHeight: CGFloat = 36
+    @ScaledMetric(relativeTo: .title3) private var stripHeight: CGFloat = 28
+    private var lineHeight: CGFloat { trackStyle == .strips ? stripHeight : titleHeight }
     /// t2020u: non-nil only on the unfolded (inner) Duo display
     @Environment(\.expandedHomeHeaderHeight) private var expandedHomeHeaderHeight
     @Environment(\.homeToolsEdge) private var toolsEdge
@@ -1979,6 +2033,11 @@ private struct PrintedSleeve: View {
     @State private var fadingDots = false
     @State private var cover: CGImage?
     @State private var resolvedInk: Color?
+    @State private var sampledStrip: ThemeColor.RGB?
+    private var strip: SleeveStrip? {
+        guard trackStyle == .strips else { return nil }
+        return SleeveStrip(ThemeColor.RGB(item.artwork?.backgroundColor) ?? sampledStrip ?? .init(r: 0, g: 0, b: 0))
+    }
     private var dotsInk: Color {
         resolvedInk ?? WallImages.ink(item.id, in: sessionID) ?? DetailTheme.onColor.ink
     }
@@ -2000,6 +2059,15 @@ private struct PrintedSleeve: View {
             .overlay { pages }
             .clipped()
             .onDisappear { cover = nil }
+            .task(id: trackStyle == .strips && item.artwork?.backgroundColor == nil ? cover.map(ObjectIdentifier.init) : nil) {
+                // Local artwork can lack MusicKit swatches. Sample the already loaded image only.
+                guard trackStyle == .strips, item.artwork?.backgroundColor == nil, let cover else { return }
+                let dominant = await Task.detached(priority: .utility) {
+                    ColorBlobBackdrop.dominantColors(cover).first
+                }.value
+                guard !Task.isCancelled, let dominant else { return }
+                sampledStrip = ThemeColor.RGB(r: dominant.x, g: dominant.y, b: dominant.z)
+            }
             .task(id: cover.map(ObjectIdentifier.init)) {
                 if cover == nil, WallImages.ink(item.id, in: sessionID) != nil { return }
                 let theme = await DetailTheme.playback(for: item, image: cover, themeKey: item.id)
@@ -2064,29 +2132,32 @@ private struct PrintedSleeve: View {
         let plain = playing == nil ? Color.black : DetailTheme.tinted(.black).mid
         let text = trackStyle == .dots ? Color.white : plain
         let ink = trackStyle == .dots ? dotsInk : Color.black
+        let strip = strip
+        let sideInset = DS.contentInset + (strip == nil ? 0 : abs(outerTracklistShift))
         let split = lines.dropFirst().firstIndex(of: .side("B")) ?? lines.endIndex
         let sides = [lines[..<split], lines[split...]].filter { !$0.isEmpty }
         return VStack(spacing: DS.coverGap) {
             ForEach(sides.indices, id: \.self) { side in
-                VStack(spacing: 0) {
+                VStack(alignment: strip == nil ? .center : .leading, spacing: 0) {
                     ForEach(Array(zip(sides[side].indices, sides[side])), id: \.1) { position, line in
                         switch line {
                         case .side(let letter):
-                            sleeveLine(letter, position: position, count: lines.count)
+                            sleeveLine(letter, position: position, count: lines.count, strip: strip)
                                 .foregroundStyle(text)
-                                .padding(.bottom, DS.albumHeadingGap)
+                                .padding(.bottom, strip == nil ? DS.albumHeadingGap : 0)
                         case .track(let i):
                             sleeveLine(rows[i].title, number: i + 1, duration: rows[i].duration,
-                                       position: position, count: lines.count)
+                                       position: position, count: lines.count, strip: strip, playing: i == playing)
                                 .foregroundStyle(i == playing ? ink : text)
                         }
                     }
                 }
                 .modifier(SleeveDotBacking(enabled: trackStyle == .dots, lineHeight: lineHeight))
                 .opacity(trackStyle == .dots && !revealed ? 0 : 1)
+                .frame(maxWidth: strip == nil ? nil : .infinity, alignment: .leading)
             }
         }
-        .frame(width: max(1, size.width - 2 * DS.contentInset))
+        .frame(width: max(1, size.width - 2 * sideInset))
         .fixedSize(horizontal: false, vertical: true)
         // t2040u: Duo outer screen — the bottom mini player is pushed left by the right side rail
         // (search / layout / settings). Device screenshot 15:44: track text centre ≈ 232 pt (screen centre),
@@ -2098,7 +2169,7 @@ private struct PrintedSleeve: View {
     }
 
     private func sleeveLine(_ title: String, number: Int? = nil, duration: String? = nil,
-                            position: Int, count: Int) -> some View {
+                            position: Int, count: Int, strip: SleeveStrip?, playing: Bool = false) -> some View {
         let visible = revealed || (trackStyle == .dots && fadingDots)
         let glyphs = HStack(alignment: .firstTextBaseline, spacing: 2 * DS.albumHeadingGap) {
             if let number {
@@ -2112,7 +2183,11 @@ private struct PrintedSleeve: View {
             }
         }
         return Group {
-            if trackStyle.usesDotFont {
+            if let strip {
+                glyphs.sideATextStyle(.title3, weight: playing ? .heavy : .regular)
+                    .fontDesign(.monospaced)
+                    .foregroundStyle(strip.ink)
+            } else if trackStyle.usesDotFont {
                 glyphs.sideATextStyle(.sleeveDots)
             } else {
                 glyphs.sideATextStyle(.sleeveTrack, weight: .semibold)
@@ -2120,8 +2195,11 @@ private struct PrintedSleeve: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(height: lineHeight)
+        .padding(.horizontal, strip == nil ? 0 : 2 * DS.albumHeadingGap)
         .background {
-            if trackStyle == .dots, number != nil {
+            if let strip {
+                strip.background
+            } else if trackStyle == .dots, number != nil {
                 // Join words and the duration before the side's shadow is drawn.
                 // Keep both ends inset so the glyphs still shape the outer edge.
                 Capsule()
