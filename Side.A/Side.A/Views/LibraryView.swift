@@ -7648,6 +7648,10 @@ struct SettingsSheet: View {
     /// t490u: false when shown as a tab
     var showsClose = true
     private static let contactEmail = "bytaosu@gmail.com"
+    private static var backgroundStyleIcon: String {
+        if #available(iOS 26.0, *) { return "app.background.dotted" }
+        return "circle.grid.3x3.fill"
+    }
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -7670,7 +7674,7 @@ struct SettingsSheet: View {
                         }
                     } action: { openSpotify }
                     .accessibilityIdentifier("settings.spotify")
-                    SettingsHeader(L("偏好设置"))
+                    SettingsHeader(L("偏好"))
                     SettingsRow(icon: "square.stack", title: L("专辑播完后接着播放下一张"), divider: false) {
                         Toggle("", isOn: Binding(
                             get: { music.autoNextAlbum },
@@ -7684,12 +7688,12 @@ struct SettingsSheet: View {
                         )).labelsHidden().tint(Self.switchTint)
                     }
                     SettingsHeader(L("个性化设置"))
-                    SettingsRow(icon: "text.alignleft", title: L("一屏一张的字体"), divider: false) {
-                        Picker(L("一屏一张的字体"), selection: $sleeveTrackStyle) {
+                    SettingsRow(icon: "text.alignleft", title: L("字体样式"), divider: false) {
+                        Picker(L("字体样式"), selection: $sleeveTrackStyle) {
                             Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)
-                            Text(L("黑底点阵体")).tag(SleeveTrackStyle.dots)
+                            Text(L("黑色底点阵体")).tag(SleeveTrackStyle.dots)
                             Text(L("黑体")).tag(SleeveTrackStyle.black)
-                            Text(L("色条体")).tag(SleeveTrackStyle.strips)
+                            Text(L("彩色底黑体")).tag(SleeveTrackStyle.strips)
                         }
                         .pickerStyle(.menu)
                         .menuOrder(.fixed)
@@ -7698,8 +7702,8 @@ struct SettingsSheet: View {
                         .padding(.trailing, -10)
                         .accessibilityIdentifier("settings.sleeveTrackStyle")
                     }
-                    SettingsRow(icon: "photo", title: L("一屏一张的背景")) {
-                        Picker(L("一屏一张的背景"), selection: $sleeveBackgroundStyle) {
+                    SettingsRow(icon: Self.backgroundStyleIcon, title: L("背景样式")) {
+                        Picker(L("背景样式"), selection: $sleeveBackgroundStyle) {
                             Text(L("网点")).tag(SleeveBackgroundStyle.halftone)
                             Text(verbatim: "ASCII").tag(SleeveBackgroundStyle.ascii)
                         }

@@ -35,7 +35,7 @@ assert 'close ? L("关闭搜索") : L("设置")' in header
 settings = block("struct SettingsSheet:")
 assert 'SettingsHeader(L("外观"))' not in settings and "SettingsCaseAppearanceRow" not in source
 assert settings.index("SettingsHeader(") == settings.index('SettingsHeader(L("音乐"))')
-assert settings.index('"settings.appleMusic"') < settings.index('"settings.spotify"') < settings.index('SettingsHeader(L("偏好设置"))')
+assert settings.index('"settings.appleMusic"') < settings.index('"settings.spotify"') < settings.index('SettingsHeader(L("偏好"))')
 assert "SettingsHomeLayoutRow" not in source and '"settings.homeLayout"' not in source
 assert "homeLayout" not in settings and "HomeLayout.key" not in settings
 assert source.count("@AppStorage(HomeLayout.key)") == 1

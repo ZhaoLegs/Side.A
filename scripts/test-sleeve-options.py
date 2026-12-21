@@ -17,6 +17,12 @@ paper = block(section, "selection: $sleeveBackgroundStyle")
 assert font.index(".tag(SleeveTrackStyle.black)") < font.index(".tag(SleeveTrackStyle.strips)")
 assert paper.index(".tag(SleeveBackgroundStyle.halftone)") < paper.index(".tag(SleeveBackgroundStyle.ascii)")
 
+# The strips change the face and backing, but share the large track size and row height.
+sleeve = block(wall, "private struct PrintedSleeve:")
+line = block(sleeve, "private func sleeveLine(")
+assert ".sideATextStyle(.sleeveTrack," in block(line, "if let strip {")
+assert "@ScaledMetric(relativeTo: .largeTitle) private var lineHeight:" in sleeve
+
 
 def bindings(source):
     # Keep the actual keys and defaults, redirect only the store and expose the values.

@@ -2021,9 +2021,7 @@ private struct PrintedSleeve: View {
     @EnvironmentObject private var music: AppleMusicStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .largeTitle) private var titleHeight: CGFloat = 36
-    @ScaledMetric(relativeTo: .title3) private var stripHeight: CGFloat = 28
-    private var lineHeight: CGFloat { trackStyle == .strips ? stripHeight : titleHeight }
+    @ScaledMetric(relativeTo: .largeTitle) private var lineHeight: CGFloat = 36
     /// t2020u: non-nil only on the unfolded (inner) Duo display
     @Environment(\.expandedHomeHeaderHeight) private var expandedHomeHeaderHeight
     @Environment(\.homeToolsEdge) private var toolsEdge
@@ -2184,7 +2182,7 @@ private struct PrintedSleeve: View {
         }
         return Group {
             if let strip {
-                glyphs.sideATextStyle(.title3, weight: playing ? .heavy : .regular)
+                glyphs.sideATextStyle(.sleeveTrack, weight: playing ? .heavy : .regular)
                     .fontDesign(.monospaced)
                     .foregroundStyle(strip.ink)
             } else if trackStyle.usesDotFont {

@@ -885,54 +885,54 @@
         }
       }
     },
-    "一屏一张的背景": {
+    "背景样式": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hintergrund im Einzelbild"
+            "value": "Hintergrundstil"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Single-cover background"
+            "value": "Background style"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fondo en vista individual"
+            "value": "Estilo de fondo"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fond en vue individuelle"
+            "value": "Style de fond"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1枚表示の背景"
+            "value": "背景スタイル"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "한 장 보기 배경"
+            "value": "배경 스타일"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "一屏一张的背景"
+            "value": "背景样式"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "一屏一張的背景"
+            "value": "背景樣式"
           }
         }
       }
@@ -989,106 +989,106 @@
         }
       }
     },
-    "色条体": {
+    "彩色底黑体": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Farbstreifen"
+            "value": "Serifenlos auf Farbe"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Color strips"
+            "value": "Sans serif on color"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Franjas de color"
+            "value": "Sin serifas sobre color"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bandes colorées"
+            "value": "Sans empattement sur fond coloré"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "カラーバー"
+            "value": "色地のゴシック体"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "컬러 띠"
+            "value": "컬러 배경 고딕체"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "色条体"
+            "value": "彩色底黑体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "色條體"
+            "value": "彩色底黑體"
           }
         }
       }
     },
-    "一屏一张的字体": {
+    "字体样式": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schrift in der Einzelansicht"
+            "value": "Schriftstil"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Single-cover font"
+            "value": "Font style"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fuente en vista individual"
+            "value": "Estilo de fuente"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Police en vue individuelle"
+            "value": "Style de police"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1枚表示のフォント"
+            "value": "フォントスタイル"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "한 장 보기 글꼴"
+            "value": "글꼴 스타일"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "一屏一张的字体"
+            "value": "字体样式"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "一屏一張的字體"
+            "value": "字體樣式"
           }
         }
       }
@@ -1145,7 +1145,7 @@
         }
       }
     },
-    "黑底点阵体": {
+    "黑色底点阵体": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -1186,13 +1186,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑底点阵体"
+            "value": "黑色底点阵体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑底點陣體"
+            "value": "黑色底點陣體"
           }
         }
       }
@@ -4005,7 +4005,7 @@
         }
       }
     },
-    "偏好设置": {
+    "偏好": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -4046,13 +4046,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "偏好设置"
+            "value": "偏好"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "偏好設定"
+            "value": "偏好"
           }
         }
       }
