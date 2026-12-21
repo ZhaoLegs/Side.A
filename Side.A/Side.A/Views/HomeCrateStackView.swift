@@ -2204,7 +2204,7 @@ private extension PrintedSleeve {
                         let next = destination.flatMap { $0 == item.id ? nil : $0 }
                         SleeveLyricsReader(target: next.map(SleeveLyricsChange.Target.album)
                                             ?? .track(song, preview: !music.isCurrent(song)),
-                                           songs: songs, item: item, usesDotFont: trackStyle.usesDotFont,
+                                           songs: songs, item: item,
                                            onPlayedAlbum: onPlayedAlbum,
                                            onFollowAlbum: onFollowAlbum)
                     } else {
@@ -2214,7 +2214,7 @@ private extension PrintedSleeve {
                 // Only the album pager is locked. Unsynced lyrics have their own ScrollView.
                 .environment(\.isScrollEnabled, true)
                 .environment(\.detailLive, settled)
-                .environment(\.detailTheme, trackStyle.usesDotFont ? .tinted(.black) : .onColor)
+                .environment(\.detailTheme, .onColor)
                 .environment(\.lyricsFontSizeOverride, expandedHomeHeaderHeight != nil ? 34 : nil)
                 .padding(.top, insets.top)
                 // t2055u: single-album lyrics run to the screen's bottom edge (no bottom inset reserved for the
@@ -2307,7 +2307,6 @@ private struct SleeveLyricsReader: View {
     let target: SleeveLyricsChange.Target
     let songs: [Song]
     let item: MusicCollection
-    let usesDotFont: Bool
     let onPlayedAlbum: (MusicCollection) -> Void
     let onFollowAlbum: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2321,7 +2320,6 @@ private struct SleeveLyricsReader: View {
                 LyricsPanel(song: song, songs: songs, collection: item,
                             albumTitle: song.albumTitle ?? item.title, fromCatalog: item.isCatalog,
                             presentation: preview ? .sleevePreview : .sleeve,
-                            usesDotFont: usesDotFont,
                             onPlayedAlbum: onPlayedAlbum,
                             onReady: {
                                 withAnimation(reduceMotion ? nil : .easeIn(duration: Lyrics.songChangeFade)) {

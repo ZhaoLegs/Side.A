@@ -35,8 +35,8 @@ checks = {
     and "struct LyricsExitState" in source,
     "lyrics_line_tap_seeks": ".onTapGesture { seek(to: line, in: lines) }" in panel
     and "private func seek(to line: LyricLine, in lines: [LyricLine])" in panel
-    and "if music.isCurrent(song)" in panel
-    and "let request = music.reservePlaybackRequest()" in panel
+    and "let request = music.isCurrent(song) ? nil : music.reservePlaybackRequest()" in panel
+    and "if let request {" in panel
     and "await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)" in panel
     and "guard accepted, music.isCurrentPlaybackRequest(request)" in panel
     and "generation == seekGeneration, music.isCurrent(song)" in panel

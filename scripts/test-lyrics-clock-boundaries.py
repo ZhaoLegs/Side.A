@@ -33,6 +33,13 @@ assert "highlight.progress(at: t + lead)" in karaoke
 assert "LyricsTiming.wipeLead" not in karaoke.split("TimelineView(.animation", 1)[1]
 assert "music.isPlaying && timeline.isAdvancing" in source
 assert ".onChange(of: song.id)" in source
+seek = declaration("private func seek(to line:")
+assert seek.index("previewSeekPending = true") < seek.index("await music.play(") < seek.index("await requestSeek(")
+assert "if generation == seekGeneration && previewSeekPending" in seek and "previewSeekPending = false" in seek
+for marker in ("private func suspendFollow()", "private func beginFollowRecovery()"):
+    assert "previewSeekPending = false" in declaration(marker)
+assert "!previewSeekPending" in declaration("private var canApplyTiming:")
+assert "let liveFocus = focusIndex(lines, current: liveCurrent)" in source
 assert 'let requestID = song.id' in source and 'guard !Task.isCancelled else { return }' in source
 
 harness = r"""
@@ -61,6 +68,7 @@ struct Fixture {
     var exitState = ExitState()
     var timeline = Timeline()
     var tappedLine: TappedLine?
+    var previewSeekPending = false
     let lineHold = LineHold()
     var boundaryTick = 0
     var lyricClockRunning = false
@@ -68,7 +76,8 @@ struct Fixture {
     var anchorDate = Date()
     var music = Music()
     var song = Song(id: "1")
-""" + declaration("private func currentIndex(").replace("private ", "") + "\n" + read + "\nmutating func receive(_ p: Double) {" + callback + r"""
+""" + declaration("private func currentIndex(").replace("private ", "") + "\n" + \
+    declaration("private func focusIndex(").replace("private ", "") + "\n" + read + "\nmutating func receive(_ p: Double) {" + callback + r"""
 }
 }
 var f = Fixture()
@@ -98,6 +107,23 @@ check(f.anchorPos == 0, "outgoing frozen lyric group is not reanchored")
 var tap = Fixture()
 tap.timeline.sampledAt = Date()
 let lines = [0.0, 10, 20, 30, 34, 40].map { LyricLine(time: $0) }
+var preview = Fixture()
+preview.music.current = false
+check(preview.focusIndex(lines) == -1, "browsing a different album has no active line")
+preview.previewSeekPending = true
+preview.music.current = true
+// The queue changes first, then the old position, the intro and the seek result arrive.
+for sample in [41.0, 0.0, 0.1, 29.85] {
+    preview.anchorPos = sample
+    check(preview.focusIndex(lines) == -1 && preview.focusIndex(lines, current: -1) == -1,
+          "neither a layout pass nor playback may scroll a pending preview")
+}
+preview.tappedLine = TappedLine(id: 3, start: 30, end: 34)
+preview.previewSeekPending = false
+check(preview.focusIndex(lines) == 3, "the first focus after confirmation is the tapped lyric")
+preview.tappedLine = nil
+preview.anchorPos = 34
+check(preview.focusIndex(lines) == 4, "ordinary following resumes after the preview")
 tap.tappedLine = TappedLine(id: 3, start: 30, end: 34)
 tap.receive(29.85)
 check(tap.currentIndex(lines) == 3, "tolerate a slightly early confirmed tap")

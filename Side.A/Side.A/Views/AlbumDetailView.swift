@@ -3764,8 +3764,7 @@ struct LyricsPanel: View {
     @Environment(\.detailTheme) private var theme
     @Environment(\.lyricsFontSizeOverride) private var fontSizeOverride
     private var lyricFont: Font {
-        let size = fontSizeOverride ?? Lyrics.fontSize
-        return usesDotFont ? SideATextFont.dots(size: size) : .system(size: size, weight: .bold)
+        .system(size: fontSizeOverride ?? Lyrics.fontSize, weight: .bold)
     }
     private var lyricEstimatedLineH: CGFloat {
         fontSizeOverride.map { (32 * $0 / 22).rounded() } ?? Lyrics.estimatedLineH
@@ -3776,7 +3775,6 @@ struct LyricsPanel: View {
     let albumTitle: String
     let fromCatalog: Bool
     var presentation: Presentation = .detail
-    var usesDotFont = false
     var onPlayedAlbum: (MusicCollection) -> Void = { _ in }
     var onReady: () -> Void = {}
     /// Fixed extra clearance for the full-screen sleeve's top fade.
@@ -3805,6 +3803,9 @@ struct LyricsPanel: View {
     @State private var loadFailed = false
     @State private var retryID = UUID()
     @State private var seekGeneration = 0
+    // Starting a preview publishes the new track before its seek completes.
+    // Keep the preview still through both the previous clock and the intro.
+    @State private var previewSeekPending = false
     @State private var tappedLine: TappedLine?
     /// 播放时钟 0.25s 一跳：记下最近一次的位置与时刻，帧间按真实时间外推
     @State private var anchorPos: Double = 0
@@ -4061,7 +4062,7 @@ struct LyricsPanel: View {
 
     private var canApplyTiming: Bool {
         exitState.snapshot == nil && music.isCurrent(song)
-            && !manual && !dragging && tappedLine == nil && scenePhase == .active
+            && !manual && !dragging && !previewSeekPending && tappedLine == nil && scenePhase == .active
     }
 
     private func offerTiming(_ improved: LyricsFetch) {
@@ -4141,24 +4142,25 @@ struct LyricsPanel: View {
         return lineHold.monotonic(lo, time: t, song: song.id.rawValue)
     }
 
-    private func focusIndex(_ lines: [LyricLine]) -> Int {
-        let current = currentIndex(lines)
+    private func focusIndex(_ lines: [LyricLine], current: Int? = nil) -> Int {
+        guard !previewSeekPending else { return -1 }
+        let current = current ?? currentIndex(lines)
         return current < 0 && music.isCurrent(song) && !lines.isEmpty ? 0 : current
     }
 
     private func synced(_ lines: [LyricLine]) -> some View {
-        let liveCurrent = currentIndex(lines)
+        let liveCurrent = previewSeekPending ? -1 : currentIndex(lines)
         // t400u: before the first line starts (intro) the playing song had current = -1 → followY 0 (lines stacked from the
         // top inset), no scale, no blur; at the first timestamp everything switched at once and the lyrics jumped down.
         // Keep the first row in place during the intro, dim until the first timestamp.
-        let liveFocus = liveCurrent < 0 && music.isCurrent(song) && !lines.isEmpty ? 0 : liveCurrent
+        let liveFocus = focusIndex(lines, current: liveCurrent)
         // The player is shared, but an exiting group must not adopt the next song's timeline or scroll position.
         let frozen = exitState.snapshot ?? (!music.isCurrent(song) && presentation != .sleevePreview
             ? LyricsExitState.Snapshot(focus: lastVisibleFocus, followY: followY)
             : nil)
         let current = frozen?.focus ?? liveCurrent
         let focus = frozen?.focus ?? liveFocus
-        let reading = manual || presentation == .sleevePreview
+        let reading = manual || presentation == .sleevePreview || previewSeekPending
         // During recovery every row shares its final displacement immediately. No per-row delayed animation
         // can replay the missed lines, even before onChange has reconciled followY.
         let renderedFollowY = frozen?.followY ?? (canAnimateFollow ? followY : followOffset(focus, lines: lines))
@@ -4168,7 +4170,8 @@ struct LyricsPanel: View {
                     ForEach(lines) { line in
                         let isCurrent = line.id == focus
                         let d = focus < 0 ? 0 : abs(line.id - focus)
-                        Group {
+                        // Keep transforms on a stable row when its text switches to karaoke.
+                        ZStack {
                             if isCurrent {
                                 KaraokeLine(line: line, end: lineEnd(lines, line.id),
                                             anchorPos: anchorPos, anchorDate: anchorDate,
@@ -4177,10 +4180,10 @@ struct LyricsPanel: View {
                             } else {
                                 Text(verbatim: line.text)
                                     .foregroundStyle(theme.ink)
-                                    .transaction { $0.animation = nil }
                                     .transition(.identity)
                             }
                         }
+                        .transaction { $0.animation = nil }
                         .lineSpacing(Lyrics.lineGap)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -4201,6 +4204,7 @@ struct LyricsPanel: View {
                         .animation(frozen == nil && canAnimateFollow ? Lyrics.scaleSpring : nil, value: isCurrent)
                         .opacity(isCurrent ? 1 : (reading ? Lyrics.manualOpacity : (focus < 0 ? Lyrics.unsungOpacity : Lyrics.dimOpacity)))
                         .blur(radius: manual ? 0 : Lyrics.blur(distance: d))
+                        .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll : nil, value: focus)
                         .offset(y: cascadeY)
                         .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll.delay(Lyrics.staggerDelay(d)) : nil, value: cascadeY)
                     }
@@ -4209,7 +4213,6 @@ struct LyricsPanel: View {
                 .padding(.horizontal, DS.contentInset)
                 .padding(.top, Lyrics.topInset + topExtend)
                 .padding(.bottom, Lyrics.bottomGap)
-                .animation(frozen == nil && canAnimateFollow ? Lyrics.scroll : nil, value: focus)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .offset(y: renderedFollowY - cascadeY + manualY)
                 // Rebuild only the lyric rows to discard animations frozen mid-flight by scene suspension.
@@ -4253,7 +4256,7 @@ struct LyricsPanel: View {
             }
             .task(id: "\(anchorDate.timeIntervalSince1970)-\(current)") {
                 // t297u: wake exactly when the extrapolated clock crosses the next line's start
-                guard frozen == nil, lyricClockRunning, !LyricsTiming.legacy,
+                guard frozen == nil, !previewSeekPending, lyricClockRunning, !LyricsTiming.legacy,
                       music.isCurrent(song), current + 1 < lines.count else { return }
                 guard let wait = LyricsTiming.boundaryDelay(next: lines[current + 1].time,
                     anchorPos: anchorPos, anchorDate: anchorDate, at: Date()) else { return }
@@ -4350,6 +4353,7 @@ struct LyricsPanel: View {
             followRecovery.suspend()
             idleToken &+= 1
             seekGeneration &+= 1
+            previewSeekPending = false
             dragging = false
         }
     }
@@ -4362,6 +4366,7 @@ struct LyricsPanel: View {
             followRecovery.begin()
             idleToken &+= 1
             seekGeneration &+= 1
+            previewSeekPending = false
             tappedLine = nil
             lineHold.reset()
             dragging = false
@@ -4454,52 +4459,54 @@ struct LyricsPanel: View {
         let recordID = fetch?.recordID ?? "nil"
         LyricsTrace.log(String(format: "tap seek line=%d lineTime=%.3f offset=%+.3f target=%.3f source=%@ recordID=%@",
                                line.id, line.time, LyricsTiming.userOffset, target, source, recordID))
-        if music.isCurrent(song) {
-            requestSeek(to: target, tappedLine: tappedLine, line: line, source: source, recordID: recordID)
-            return
-        }
-
         seekGeneration &+= 1
         let generation = seekGeneration
-        let request = music.reservePlaybackRequest()
+        let request = music.isCurrent(song) ? nil : music.reservePlaybackRequest()
+        if request != nil && presentation == .sleevePreview { previewSeekPending = true }
         Task { @MainActor in
-            // Detail starts its disc animation on tap. A sleeve updates the mini player only on acceptance.
-            if presentation == .detail { onPlayedAlbum(collection) }
-            let accepted = await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)
-            guard accepted, music.isCurrentPlaybackRequest(request) else { return }
-            if presentation != .detail { onPlayedAlbum(collection) }
+            defer {
+                // A superseded tap must not release the newer tap's preview.
+                if generation == seekGeneration && previewSeekPending {
+                    if self.tappedLine == nil { readPlaybackAnchor() }
+                    previewSeekPending = false
+                }
+            }
+            if let request {
+                // Detail starts its disc animation on tap. A sleeve updates the mini player only on acceptance.
+                if presentation == .detail { onPlayedAlbum(collection) }
+                let accepted = await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)
+                guard accepted, music.isCurrentPlaybackRequest(request) else { return }
+                if presentation != .detail { onPlayedAlbum(collection) }
+            }
             guard generation == seekGeneration, music.isCurrent(song) else { return }
-            requestSeek(to: target, tappedLine: tappedLine, line: line, source: source, recordID: recordID)
+            await requestSeek(to: target, tappedLine: tappedLine, line: line, source: source,
+                              recordID: recordID, generation: generation)
         }
     }
 
     private func requestSeek(to target: Double, tappedLine: TappedLine, line: LyricLine,
-                             source: String, recordID: String) {
-        seekGeneration &+= 1
-        let generation = seekGeneration
+                             source: String, recordID: String, generation: Int) async {
         self.tappedLine = nil
         lineHold.reset()
-        Task { @MainActor in
-            let actual = await music.seekAndConfirm(to: target)
-            guard generation == seekGeneration, music.isCurrent(song) else { return }
-            // A word-timed upgrade may have changed the line indices during
-            // the seek. Retain the player's time without pinning a stale row.
-            guard case .synced(let displayed)? = lyricFetch?.result,
-                  displayed.indices.contains(line.id), displayed[line.id] == line else {
-                readPlaybackAnchor()
-                resumeFollow()
-                return
-            }
-            guard let actual else {
-                self.tappedLine = nil
-                LyricsTrace.log(String(format: "tap seek timeout line=%d lineTime=%.3f offset=%+.3f target=%.3f playerActual=%.3f source=%@ recordID=%@",
-                                       line.id, line.time, LyricsTiming.userOffset, target, music.livePlaybackTime, source, recordID))
-                return
-            }
-            LyricsTrace.log(String(format: "tap seek confirmed line=%d lineTime=%.3f offset=%+.3f target=%.3f playerActual=%.3f source=%@ recordID=%@",
-                                   line.id, line.time, LyricsTiming.userOffset, target, actual, source, recordID))
-            applyConfirmedSeek(to: actual, tappedLine: tappedLine)
+        let actual = await music.seekAndConfirm(to: target)
+        guard generation == seekGeneration, music.isCurrent(song) else { return }
+        // A word-timed upgrade may have changed the line indices during
+        // the seek. Retain the player's time without pinning a stale row.
+        guard case .synced(let displayed)? = lyricFetch?.result,
+              displayed.indices.contains(line.id), displayed[line.id] == line else {
+            readPlaybackAnchor()
+            resumeFollow()
+            return
         }
+        guard let actual else {
+            self.tappedLine = nil
+            LyricsTrace.log(String(format: "tap seek timeout line=%d lineTime=%.3f offset=%+.3f target=%.3f playerActual=%.3f source=%@ recordID=%@",
+                                   line.id, line.time, LyricsTiming.userOffset, target, music.livePlaybackTime, source, recordID))
+            return
+        }
+        LyricsTrace.log(String(format: "tap seek confirmed line=%d lineTime=%.3f offset=%+.3f target=%.3f playerActual=%.3f source=%@ recordID=%@",
+                               line.id, line.time, LyricsTiming.userOffset, target, actual, source, recordID))
+        applyConfirmedSeek(to: actual, tappedLine: tappedLine)
     }
 
     private func applyConfirmedSeek(to actual: Double, tappedLine: TappedLine) {

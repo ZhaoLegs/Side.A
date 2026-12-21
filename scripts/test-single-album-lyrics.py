@@ -248,9 +248,10 @@ with TemporaryDirectory(prefix="sleeve-lyrics-") as directory:
     subprocess.run(["xcrun", "swift", str(path)], check=True)
 
 assert "LyricsTarget.index(" in sleeve and "SleeveLyricsReader(" in sleeve and "LyricsPanel(song: song" in reader
-assert "usesDotFont: trackStyle.usesDotFont" in sleeve and "usesDotFont: usesDotFont" in reader
-assert r".environment(\.detailTheme, trackStyle.usesDotFont ? .tinted(.black) : .onColor)" in sleeve
-assert "var usesDotFont = false" in panel and "usesDotFont ? SideATextFont.dots(size: size)" in panel
+assert "usesDotFont" not in reader and "usesDotFont" not in panel
+assert r".environment(\.detailTheme, .onColor)" in block(sleeve, "var pages: some View")
+assert ".system(size: fontSizeOverride ?? Lyrics.fontSize, weight: .bold)" in block(panel, "private var lyricFont:")
+assert "glyphs.sideATextStyle(.sleeveDots)" in sleeve
 assert "Text(text) .font(lyricFont)" in " ".join(panel.split())
 assert ".font(lyricFont)" in block(panel, "private func synced(")
 assert "AlbumColorBackdrop(" not in sleeve and "ultraThinMaterial" not in sleeve
