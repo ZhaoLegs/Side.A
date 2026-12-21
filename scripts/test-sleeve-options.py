@@ -20,7 +20,10 @@ assert paper.index(".tag(SleeveBackgroundStyle.halftone)") < paper.index(".tag(S
 # The strips change the face and backing, but share the large track size and row height.
 sleeve = block(wall, "private struct PrintedSleeve:")
 line = block(sleeve, "private func sleeveLine(")
-assert ".sideATextStyle(.sleeveTrack," in block(line, "if let strip {")
+strip = block(line, "if let strip {")
+assert ".sideATextStyle(.sleeveTrack, weight: .regular)" in strip
+assert "playing: i == playing" in sleeve
+assert ".foregroundStyle(playing ? DetailTheme.tinted(strip.ink).mid : strip.ink)" in strip
 assert "@ScaledMetric(relativeTo: .largeTitle) private var lineHeight:" in sleeve
 
 
