@@ -24,6 +24,7 @@ if "private func requestCoverPlayback()" in detail:
 
 swift = r"""
 import Foundation
+@MainActor enum PlaybackHaptic { static func fire() {} }
 struct Song: Equatable { let id: String; var playParameters: Bool? = true }
 struct MusicCollection { let id: String; var isCatalog = true }
 """ + blocks.block(bars, "struct PlaybackButtonFeedback") + r"""
@@ -76,7 +77,6 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var pendingRowRequest: RowPlaybackRequest?
     var acceptedRow: (song: Song, request: Int)?
     var rowWorkerRunning = false
-    var coverPlayTick = 0
     var albumIsPlaying: Bool { songs?.contains(where: music.isCurrent) == true }
     func userInteracted() {}
     func onPlayedAlbum(_ collection: MusicCollection) {}

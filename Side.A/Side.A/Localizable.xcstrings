@@ -885,54 +885,54 @@
         }
       }
     },
-    "背景样式": {
+    "专辑背景样式": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hintergrundstil"
+            "value": "Albumhintergrundstil"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Background style"
+            "value": "Album Background Style"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Estilo de fondo"
+            "value": "Estilo del fondo del álbum"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Style de fond"
+            "value": "Style du fond d’album"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "背景スタイル"
+            "value": "アルバムの背景スタイル"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "배경 스타일"
+            "value": "앨범 배경 스타일"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "背景样式"
+            "value": "专辑背景样式"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "背景樣式"
+            "value": "專輯背景樣式"
           }
         }
       }
@@ -989,106 +989,54 @@
         }
       }
     },
-    "彩色底黑体": {
+    "曲目样式": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Serifenlos auf Farbe"
+            "value": "Trackstil"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sans serif on color"
+            "value": "Track Style"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sin serifas sobre color"
+            "value": "Estilo de pista"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sans empattement sur fond coloré"
+            "value": "Style des titres"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "色地のゴシック体"
+            "value": "曲目スタイル"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "컬러 배경 고딕체"
+            "value": "곡 목록 스타일"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "彩色底黑体"
+            "value": "曲目样式"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "彩色底黑體"
-          }
-        }
-      }
-    },
-    "字体样式": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Schriftstil"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Font style"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estilo de fuente"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Style de police"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フォントスタイル"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "글꼴 스타일"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "字体样式"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "字體樣式"
+            "value": "曲目樣式"
           }
         }
       }
@@ -1104,7 +1052,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sans serif"
+            "value": "Sans Serif"
           }
         },
         "es": {
@@ -1116,7 +1064,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sans empattement"
+            "value": "Sans sérif"
           }
         },
         "ja": {
@@ -1145,54 +1093,54 @@
         }
       }
     },
-    "黑色底点阵体": {
+    "黑体 · 色条": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Punktmatrix auf Schwarz"
+            "value": "Serifenlos · Farbbalken"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dot matrix on black"
+            "value": "Sans Serif · Strips"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Matriz de puntos sobre negro"
+            "value": "Sin serifas · Bandas"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Matricielle sur fond noir"
+            "value": "Sans sérif · Bandes"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "黒地のドット体"
+            "value": "ゴシック体 · 色帯"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "검은 배경 도트체"
+            "value": "고딕체 · 색 띠"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑色底点阵体"
+            "value": "黑体 · 色条"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "黑色底點陣體"
+            "value": "黑體 · 色條"
           }
         }
       }
@@ -1208,13 +1156,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dot matrix"
+            "value": "Dot Matrix"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Matriz de puntos"
+            "value": "Puntos"
           }
         },
         "fr": {
@@ -1245,6 +1193,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "點陣體"
+          }
+        }
+      }
+    },
+    "点阵体 · 熔融": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Punktmatrix · Fließend"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dot Matrix · Melt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puntos · Fusión"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matricielle · Fusion"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ドット体 · 融合"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도트체 · 멜팅"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点阵体 · 熔融"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點陣體 · 熔融"
           }
         }
       }
@@ -3953,54 +3953,54 @@
         }
       }
     },
-    "个性化设置": {
+    "单张专辑外观": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personalisierung"
+            "value": "Darstellung der Einzelalbumansicht"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personalization"
+            "value": "Single Album Appearance"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personalización"
+            "value": "Apariencia de la vista de un álbum"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personnalisation"
+            "value": "Apparence de la vue par album"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "パーソナライズ"
+            "value": "アルバム単体表示の外観"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "개인 맞춤 설정"
+            "value": "단일 앨범 보기 스타일"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "个性化设置"
+            "value": "单张专辑外观"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "個人化設定"
+            "value": "單張專輯外觀"
           }
         }
       }
@@ -10661,6 +10661,58 @@
         }
       }
     },
+    "连接 Apple Music，或者先试听几首。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde Apple Music oder hör erst mal rein."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Apple Music or preview a few tracks."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta Apple Music o escucha unos fragmentos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez Apple Music ou écoutez quelques extraits."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Musicに接続するか、まずは数曲試聴してみましょう。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music에 연결하거나 먼저 몇 곡을 미리 들어보세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接 Apple Music，或者先试听几首。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接 Apple Music，或先試聽幾首歌。"
+          }
+        }
+      }
+    },
     "选个音乐平台，或者先试听几首。": {
       "localizations": {
         "de": {
@@ -10709,6 +10761,58 @@
           "stringUnit": {
             "state": "translated",
             "value": "選個音樂平台，或先試聽幾首歌。"
+          }
+        }
+      }
+    },
+    "请检查 Apple Music 订阅或音乐资料库后重试。": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prüfe dein Apple Music-Abo oder deine Mediathek und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your Apple Music subscription or music library and try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comprueba tu suscripción a Apple Music o tu biblioteca y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vérifiez votre abonnement Apple Music ou votre bibliothèque musicale, puis réessayez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Musicのサブスクリプションまたはライブラリを確認してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 구독 또는 음악 보관함을 확인한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查 Apple Music 订阅或音乐资料库后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查 Apple Music 訂閱或音樂資料庫後再試一次。"
           }
         }
       }
@@ -10813,58 +10917,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "請連接"
-          }
-        }
-      }
-    },
-    "请在独立的 Side.A Spotify 应用中连接。": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verbinde dich über die separate App Side.A Spotify."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect in the separate Side.A Spotify app."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conéctate desde la app independiente Side.A Spotify."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connectez-vous dans l’application distincte Side.A Spotify."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "別のアプリ「Side.A Spotify」で接続してください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "별도의 Side.A Spotify 앱에서 연결하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在独立的 Side.A Spotify 应用中连接。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請在獨立的 Side.A Spotify 應用程式中連線。"
           }
         }
       }

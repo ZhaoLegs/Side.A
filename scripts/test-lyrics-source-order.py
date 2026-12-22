@@ -42,19 +42,24 @@ let words = LyricsFetch(result: .synced(LyricsParser.parseLRC("[00:01]<00:01>red
                         source: AMLLTiming.source, recordID: "123", matchedDuration: 60)
 let base = LyricsFetch(result: .synced(LyricsParser.parseLRC("[00:01]red blue")),
                        source: "LRCLIB", recordID: nil, matchedDuration: 60)
-for exactFirst in [false, true] {
-    let panel = Panel()
-    if exactFirst { panel.offerTiming(words) }
-    panel.present(fetch: base, for: "A")
-    if !exactFirst { panel.offerTiming(words) }
-    precondition(panel.loadedFetch == words && panel.loadedID == "A" && panel.resyncs == 1)
-    panel.present(fetch: base, for: "B")
-    precondition(panel.loadedFetch == words && panel.pendingTiming == nil)
+let split = LyricsFetch(result: .synced(LyricsParser.parseLRC("[00:01]<00:01>red<00:02>\n[00:02]<00:02>blue<00:03>")),
+                        source: LyricsRepository.yrcSource, recordID: "456", matchedDuration: 60)
+for fallback in [base, split] {
+    for exactFirst in [false, true] {
+        let panel = Panel()
+        if exactFirst { panel.offerTiming(words) }
+        panel.present(fetch: fallback, for: "A")
+        if !exactFirst { panel.offerTiming(words) }
+        precondition(panel.loadedFetch == words && panel.loadedID == "A" && panel.resyncs == 1)
+        panel.present(fetch: base, for: "B")
+        precondition(panel.loadedFetch == words && panel.pendingTiming == nil)
+    }
 }
 let panel = Panel()
 panel.present(fetch: base, for: "A")
 panel.canApplyTiming = false
 panel.offerTiming(words)
+panel.offerTiming(split)
 precondition(panel.loadedFetch == base && panel.pendingTiming == words && panel.resyncs == 0)
 panel.measuredContent = (1, 44)
 panel.canApplyTiming = true

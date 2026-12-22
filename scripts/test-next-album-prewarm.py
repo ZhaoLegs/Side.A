@@ -18,7 +18,9 @@ assert "TrackPrefetch.shared.inFlight(c)" in blocks.block(source, "private func 
 assert "TrackPrefetch.shared.quick(c)" in page
 for forbidden in ["prepareToPlay", "player.queue =", "queue.insert", "PlaybackAudioSession", "await play(", "ArtworkCache"]:
     assert forbidden not in warm + cache, forbidden
-assert "priority: .utility" in cache and "(1...100).contains(album.trackCount)" in warm
+eligible = blocks.block(source, "func canPrewarmSongs(")
+assert "priority: .utility" in cache and "next.canPrewarmSongs(maximumSongs: 100)" in warm
+assert "(1...maximumSongs).contains(album.trackCount)" in eligible
 assert "Task.isCancelled" in blocks.block(source, "func catalogSongs(")
 assert "TrackPrewarmBudget.accepts" in blocks.block(source, "private func loadSongs(")
 assert "TrackPrewarmBudget.accepts" in blocks.block(source, "private static func localizedTracks(")
@@ -68,15 +70,20 @@ struct Album: Sendable {
     static func unblock(_ id: String) { blocked.remove(id); waiting.removeValue(forKey: id)?.resume() }
 }
 enum MusicCollection: Sendable {
-    case album(Album, catalog: Bool), playlist, librarySongs([Song])
+    var isSpotify: Bool { false }
+    case album(Album, catalog: Bool), playlist(Date), librarySongs([Song])
     var id: String { if case .album(let a, _) = self { return a.id.rawValue }; return "playlist" }
     var title: String { if case .album(let a, _) = self { return a.title }; return "Playlist" }
     var artist: String { "Artist" }; var releaseDate: Date? { nil }
-    var isCatalog: Bool { if case .album(_, let value) = self { return value }; return false }
+    var mixLastModified: Date? { if case .playlist(let date) = self { return date }; return nil }
+    var isStation: Bool { false }
+    var isPersonalMix: Bool { mixLastModified != nil }
+    var isCatalog: Bool { if case .album(_, let value) = self { return value }; return isPersonalMix }
     @MainActor func songs() async throws -> [Song] {
         Reads.counts[id, default: 0] += 1
         if Reads.blocked.contains(id) { await withCheckedContinuation { Reads.waiting[id] = $0 } }
         if Reads.failures.contains(id) { throw NSError(domain: "metadata", code: 1) }
+        if let date = mixLastModified { return [Song(id: "mix-\(Int(date.timeIntervalSince1970))")] }
         if let length = Reads.lengths[id] { return (0..<length).map { Song(id: id + "-" + String($0)) } }
         return [Song(id: id + "-unavailable", playParameters: nil), Song(id: id + "-first")]
     }
@@ -85,7 +92,7 @@ enum MusicCollection: Sendable {
         if let length = Reads.catalogLengths[id] { return (0..<length).map { Song(id: id + "-catalog-" + String($0)) } }
         return nil
     }
-""" + blocks.block(source, "func prewarmSongs(") + r"""
+""" + eligible + "\n" + blocks.block(source, "func prewarmSongs(") + r"""
 
 }
 struct TracklistCacheDescriptor: Equatable {
@@ -106,6 +113,7 @@ actor TracklistDiskCache {
     let queue = ["actual-A-song"] // No queue setter/prepare/play exists for speculative work.
 }
 @MainActor final class Store {
+    var usesSpotify = false
     var foregroundWorkActive = true, authorized = true, isPreparing = false
     var playbackDisplayDismissed = false, playbackPauseRequested = false
     var existingPlayer: ReadOnlyPlayer? = ReadOnlyPlayer()
@@ -285,6 +293,23 @@ extension TrackPrefetch {
     precondition(Reads.counts["expanded"] == 1)
     cache.setPlaybackNext(expanded, context: "catalog-bound"); await cache.settlePrefetch(expanded)
     precondition(Reads.counts["expanded"] == 1, "Budget rejection must not retry on every sync")
+    // The same playlist ID can refer to a new week's selection even while last week's read is suspended.
+    let mix = MusicCollection.playlist(Date(timeIntervalSince1970: 1000))
+    let nextWeek = MusicCollection.playlist(Date(timeIntervalSince1970: 605800))
+    store.home = [a, mix]; store.queueOwner = ("A", false); store.playbackOrderRevision += 1
+    store.updateNextAlbumPrewarm()
+    await cache.settlePrefetch(mix)
+    precondition(cache.cached(mix)?.first?.id == "mix-1000" && cache.cached(nextWeek) == nil,
+                 "Mix metadata must be prewarmed and scoped to its modification date")
+    await cache.reset()
+    Reads.blocked.insert(mix.id); cache.warm(mix); await waiting(mix.id)
+    Reads.blocked.remove(mix.id)
+    let newRead = Task { try? await cache.firstSongs(nextWeek) }
+    await expect({ cache.cached(nextWeek) != nil }, "A newer revision must not wait on the old request")
+    Reads.unblock(mix.id); await ticks()
+    let newSongs = await newRead.value
+    precondition(newSongs?.first?.id == "mix-605800" && cache.cached(nextWeek) == newSongs && cache.cached(mix) == nil,
+                 "A late response must not replace the refreshed mix")
     print("PASS: production prewarm + real swipe callback; single-flight, actual home/favorites order, no queue mutation, stale cancellation, background/energy gates, memory pressure, locale and revocation")
 }
 Task { await run(); exit(0) }

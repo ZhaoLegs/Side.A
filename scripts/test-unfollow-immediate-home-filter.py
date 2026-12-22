@@ -27,7 +27,7 @@ checks = {
     and "Set(followedArtists.map(\\.id))" in rebuild
     and "HomeFollowFilter.filterCatalog(newReleases," in rebuild
     and "followedArtistIDs: followedArtistIDs" in rebuild
-    and "publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))" in rebuild,
+    and "publishHomeDisplay(Self.uniqueItems(mixes + topPinsFirst(fresh)))" in rebuild,
     "unfollow_publishes_when_home_is_visible": "HomeCache.save(collections)" in helper
     and "homePageRevision += 1" in helper
     and "guard !homeFrozen || forceVisibleUpdate else { return }" in helper,

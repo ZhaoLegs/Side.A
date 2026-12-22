@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the production bookmark policy and atomic disk storage."""
 from pathlib import Path
+from runpy import run_path
 import subprocess
 import tempfile
 
@@ -8,6 +9,11 @@ root = Path(__file__).resolve().parents[1]
 path = root / "Side.A/Side.A/PlaybackMemory.swift"
 assert path.exists(), "Playback progress has no durable bookmark storage"
 source = path.read_text().replace("import MusicKit", "")
+block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
+store = (path.parent / "AppleMusicStore.swift").read_text()
+checkpoint = block(store, "private func checkpointPlaybackMemory(")
+assert "!isStationQueue" in checkpoint[:checkpoint.index("playbackMemoryGate.shouldSave(")], \
+    "MusicKit station tracks must never be saved as a resumable song queue"
 swift = r"""
 import Foundation
 struct MusicItemID: Codable, Sendable, Equatable { let rawValue: String }

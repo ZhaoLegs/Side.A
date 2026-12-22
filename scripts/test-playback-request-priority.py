@@ -20,11 +20,26 @@ assert "guard isCurrentPlaybackRequest(request)" in blocks.block(source, "privat
 swift = r"""
 import Foundation
 struct Song { let id: String }
-struct MusicCollection { let id: String; var isCatalog: Bool { true } }
+struct MusicCollection { let id: String; var isStation = false; var isCatalog: Bool { true } }
+struct SpotifySource {
+    var catalog: Self { self }
+    func action(for item: MusicCollection) -> String? { item.id }
+}
 @MainActor final class Store {
 """ + playback_gate_swift(blocks.block) + r"""
+    var spotify: SpotifySource?
+    func runSpotify(_ id: String, owner: MusicCollection, request: Int) async -> Bool {
+        precondition(id == owner.id && isCurrentPlaybackRequest(request))
+        submitted.append(id)
+        return true
+    }
     var pendingUserPlaybackRequest: Int?
     var submitted = [String](), feedback = [Bool]()
+    func playStation(_ c: MusicCollection, request: Int? = nil) async {
+        precondition(request == playbackErrorRequest && c.isStation)
+        submitted.append(c.id)
+        if let request { releasePlaybackRequest(request) }
+    }
     var waiting: [String: CheckedContinuation<[Song], Never>] = [:]
     func beginPlaybackErrorRequest() -> Int { playbackErrorRequest += 1; return playbackErrorRequest }
     func cancelPendingSkips() {}
@@ -45,6 +60,16 @@ struct MusicCollection { let id: String; var isCatalog: Bool { true } }
 }
 @MainActor func until(_ test: () -> Bool) async { while !test() { await Task.yield() } }
 @MainActor func run() async {
+    let radio = Store()
+    let request = radio.reservePlaybackRequest()
+    await radio.playCollection(.init(id: "radio", isStation: true), shuffle: false, request: request)
+    precondition(radio.pendingUserPlaybackRequest == nil && radio.waiting.isEmpty && radio.submitted == ["radio"])
+    let remote = Store()
+    remote.spotify = SpotifySource()
+    let stale = remote.reservePlaybackRequest()
+    await remote.playCollection(.init(id: "B"), shuffle: false)
+    await remote.playCollection(.init(id: "A"), shuffle: false, request: stale)
+    precondition(remote.submitted == ["B"] && remote.feedback == [true] && remote.pendingUserPlaybackRequest == nil)
     let s = Store()
     let a = Task { await s.playCollection(.init(id: "A"), shuffle: false) }
     await until { s.waiting["A"] != nil }

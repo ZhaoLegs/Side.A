@@ -19,6 +19,11 @@ memory = "\n".join(motion.block(source, marker) for marker in [
 support = r"""
 import Foundation
 typealias UIImage = NSNumber
+enum SpotifyArtwork {
+    static func image(for url: URL) -> UIImage? {
+        url.absoluteString == "sidea-spotify-art://cover/playlist" ? 17 : nil
+    }
+}
 final class URLReads: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
@@ -30,6 +35,7 @@ struct Artwork: Sendable {
     static let reads = URLReads()
     func url(width: Int, height: Int) -> URL? {
         Self.reads.record()
+        if id == -1 { return URL(string: "sidea-spotify-art://cover/playlist") }
         return URL(string: "https://example.invalid/\(id)/\(width)")
     }
 }
@@ -116,6 +122,14 @@ func run() async {
           "a permanently failed cover must report incomplete artwork after bounded retries")
     check(await failed.requests.count == albums.count + 2,
           "only the failed cover may consume the two extra retry attempts")
+    let remote = ArtworkCache(), playlist = Artwork(id: -1)
+    await remote.requests.release()
+    check(await remote.warmHomeAppleArtwork([MusicCollection(artwork: playlist)]),
+          "App Remote artwork should already be ready in memory")
+    check(await remote.requests.count == 0, "App Remote identifiers must not reach the network")
+    check(remote.preview(for: playlist) == 17, "App Remote artwork should be visible at every preview size")
+    check(remote.cached(for: playlist.url(width: 448, height: 448)!, pixelSize: 960) == 17,
+          "App Remote artwork should also be available to the CD at full size")
     print("PASS: artwork warm cancellation, retries, full and partial exact-size hits, preview registration")
 }
 Task { await run(); exit(0) }

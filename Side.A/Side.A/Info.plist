@@ -40,6 +40,8 @@
     <!-- Explicit constraints match the live overlay, including the full-screen logo center. -->
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
+    <key>SpotifyClientID</key>
+    <string>e9b9bd36e6414a23947b0af36584eb3f</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -48,6 +50,7 @@
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>sidea</string>
+                <string>sidea-spotify</string>
             </array>
         </dict>
     </array>

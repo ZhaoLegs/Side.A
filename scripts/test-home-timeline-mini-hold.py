@@ -7,6 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
+crate = (root / "Side.A/Side.A/Views/HomeCrateStackView.swift").read_text()
 store = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
@@ -77,19 +78,30 @@ struct Song {
 }
 enum MusicCollection {
     case album(String)
+    case mix(String, Date? = nil)
+    case station(String)
+    var isStation: Bool { if case .station = self { return true }; return false }
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
+    var isPersonalMix: Bool { if case .mix = self { return true }; return false }
+    var mixLastModified: Date? { if case .mix(_, let date) = self { return date }; return nil }
+""" + production(library, "var cdContentID:") + r"""
+""" + production(library, "func matchesMixQueue(") + "\n" + production(library, "var showsOwnCD:") + r"""
     static func album(_ album: Album, catalog: Bool) -> Self { .album(album.id.rawValue) }
     static func librarySongs(_ songs: [Song]) -> Self { .album("library-songs") }
     init(id: String) { self = .album(id) }
-    var id: String { switch self { case .album(let id): return id } }
+    var id: String { switch self { case .album(let id), .mix(let id, _), .station(let id): return id } }
     var title: String { "Album " + id }
     var artist: String { "Artist " + id }
     var artwork: Artwork? { Artwork(id: id) }
     var officialQuery: OfficialCoverQuery { OfficialCoverQuery(id: id) }
     var isCatalog: Bool { true }
 }
+enum HomeDisplayIdentity { static func key(_ c: MusicCollection) -> String { c.id } }
+""" + production(crate, "struct CratePlaybackSelection:") + r"""
 struct QueueFixture {
     struct Demo { var active = false }
     var demoAudio = Demo()
+    var isStationQueue = false
     var queueOwnerCollection: MusicCollection?, queueOwner: MusicCollection?
     var currentSongID: MusicItemID?, currentSongCatalogID: MusicItemID?, currentCatalogID: MusicItemID?
     var queueOwnerSongIDs = Set<MusicItemID>(), queueOwnerEntryIDs = Set<String>()
@@ -122,6 +134,7 @@ final class TrackPrefetch {
     func firstSongs(_ c: MusicCollection) async throws -> [Song] { cache[c.id] ?? [] }
 }
 final class AppleMusicStore {
+    var usesSpotify = false
     var homeSingleGroups = [String: SingleGroup]()
     var currentQueueCollection: MusicCollection?
     var currentSong: Song?
@@ -156,8 +169,13 @@ final class AppleMusicStore {
     func releasePlaybackRequest(_ id: Int) {}
     func isCurrentPlaybackRequest(_ id: Int) -> Bool { request == id }
     func finishPlaybackFeedback(accepted: Bool) {}
-    @MainActor func play(_ song: Song, in songs: [Song], fromCatalog: Bool, collection: MusicCollection, request: Int) async -> Bool {
-        actions.append(collection.id + "/" + song.id.rawValue); return true
+    var playbackRequestAccepted = true
+    @MainActor func playStation(_ c: MusicCollection, request: Int) async { actions.append(c.id) }
+    @MainActor func playHomeTrack(in collection: MusicCollection, offset: Int, loaded: [Song]?, request: Int) async -> Bool {
+        let songs = (loaded ?? TrackPrefetch.shared.cache[collection.id] ?? []).filter { $0.playParameters != nil }
+        guard isCurrentPlaybackRequest(request), songs.indices.contains(offset) else { return false }
+        actions.append(collection.id + "/" + songs[offset].id.rawValue)
+        return true
     }
 }
 final class Zoom {
@@ -192,8 +210,10 @@ struct Home {
         "private var idleHomeAlbum:",
         "private var miniUsesCurrentTrack:",
         "private var resumablePlayback:",
+        "private var cratePlaybackSelection:",
         "private var resolvedPlayingCollection:",
         "private var miniAlbum:",
+        "private func playStationFromHome(",
         "private var miniSuggestion:",
         "private func miniHomeCoverURL(",
         "private var miniCover:",
@@ -283,6 +303,18 @@ queue.queueOwnerEntryIDs = ["queue-item"]
 check(queue.currentQueueCollection?.id == b.id, "A known queue entry is sufficient before Song resolves")
 queue.demoAudio.active = true
 check(queue.currentQueueCollection == nil, "Preview playback cannot reuse a retired MusicKit entry")
+let radio = MusicCollection.station("station-1")
+var radioQueue = QueueFixture(queueOwnerCollection: radio, queueOwner: radio)
+check(radioQueue.currentQueueCollection == nil, "An old station cannot reclaim the queue")
+radioQueue.isStationQueue = true
+radioQueue.currentSongID = bSong.id
+check(radioQueue.currentQueueCollection?.id == radio.id, "A station retains ownership across songs")
+let stationHome = Home()
+stationHome.suggestedCollection = radio
+check(stationHome.miniSuggestion?.title == radio.title && stationHome.miniSuggestion?.canPlayNext == false,
+      "The radio preview must not promise a first track or a second track")
+stationHome.miniSuggestion?.play(0)
+await expectAction(stationHome, radio.id)
 let home = Home()
 let cache = ArtworkCache.shared
 var firstBar = home.display
@@ -426,6 +458,35 @@ func queuedHome() -> Home {
     return h
 }
 let browsing = queuedHome()
+let mix = MusicCollection.mix("favorites")
+let personal = queuedHome()
+let updated = MusicCollection.mix("favorites", Date(timeIntervalSince1970: 123))
+check(updated.id == mix.id && updated.cdContentID != mix.cdContentID,
+      "A refreshed mix retains the same focus but replaces its printed content")
+let previewMix = Home()
+previewMix.suggestedCollection = mix
+previewMix.completeSuggestion(requestID: mix.cdContentID, songs: [aSong])
+previewMix.suggestedCollection = updated
+check(previewMix.miniSuggestionRequestID == updated.cdContentID && previewMix.display.title == mix.title,
+      "The previous week's first song cannot be reused after the mix changes")
+personal.music.currentQueueCollection = mix
+personal.music.currentSong = Song(id: .init(rawValue: "live"), title: "Track", artistName: "Artist",
+                                  duration: 200, artwork: a.artwork, albums: [Album(id: .init(rawValue: a.id))])
+personal.music.isPlaying = true
+check(personal.miniAlbum?.id == mix.id && personal.display.discArtwork == mix.artwork,
+      "An original album must not replace its weekly mix on the mini player")
+check(personal.cratePlaybackSelection?.index(in: [a, mix]) == 1 &&
+      personal.cratePlaybackSelection?.index(in: [a]) == nil,
+      "Queue follow selects the mix, never the original release even when filtered")
+check(!personal.hidesCurrentPlayback(a) && personal.hidesCurrentPlayback(mix),
+      "Hiding a song's source album must leave its mix playing")
+personal.music.isPlaying = false
+personal.suggestedCollection = mix
+check(personal.miniUsesCurrentTrack && personal.miniAlbum?.id == mix.id && personal.display.discArtwork == mix.artwork,
+      "A paused mix retains its CD and queue")
+personal.music.currentQueueCollection = nil
+personal.music.rememberedPlayback = PlaybackBookmark(context: .init(collection: mix), song: personal.music.currentSong)
+check(personal.resolvedPlayingCollection?.id == mix.id, "A restored mix beats the song's original album metadata")
 browsing.music.isPlaying = true
 browsing.music.hasNextTrack = true
 let grouped = queuedHome()

@@ -53,6 +53,7 @@ struct Song {
 }
 struct MusicCollection {
     let id: String
+    var isStation = false
     var isCatalog = true
     var artwork: Int? { nil }
     let tracks: [Song]
@@ -125,6 +126,7 @@ struct Animation {}
     }
 }
 @MainActor final class Host {
+    func playStationFromHome(_ station: MusicCollection, request: Int?) { fatalError("Unexpected radio playback") }
     let zm = Zoom()
     let music = Music()
     var detailPageLoadGeneration = 0

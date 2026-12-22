@@ -172,7 +172,18 @@ struct MusicCatalogSearchRequest {
                           ? Server.topResults[term] ?? [] : []))
     }
 }
+@MainActor final class SpotifyCatalog {
+    func search(_ term: String) async throws -> (albums: [Album], songs: [Song]) {
+        let page = try await Server.response(source: "spotify", term: term)
+        return (page.items, Server.songResponses["spotify:\(term)"] ?? [])
+    }
+    func collection(for song: Song) -> MusicCollection? {
+        Server.owningAlbums[song.id.rawValue]?.first.map { .album($0, catalog: false) }
+    }
+}
 @MainActor final class Music {
+    var spotifyCatalog: SpotifyCatalog?
+    var usesSpotify: Bool { spotifyCatalog != nil }
     struct FollowedArtist { let id: String; let name: String }
     var collections: [MusicCollection] = []
     var followedArtists: [FollowedArtist] = []
@@ -693,6 +704,26 @@ func song(_ id: String, _ title: String, artist: String = "Artist", albumTitle: 
     Server.songResponses["catalog:夜曲"] = [song("real-song", "夜曲")]
     await demoSong.runSearch()
     check(demoSong.shownAlbums.isEmpty && Server.requests.isEmpty, "Demo mode must not leak catalog song matches")
+
+    Server.reset()
+    let spotify = Search()
+    spotify.music.spotifyCatalog = SpotifyCatalog()
+    spotify.submitted = "夜曲"
+    Server.responses["spotify:夜曲"] = [[album("first")]]
+    Server.songResponses["spotify:夜曲"] = [song("one", "夜曲"), song("two", "夜曲")]
+    Server.owningAlbums["one"] = [album("first")]
+    Server.owningAlbums["two"] = [album("second")]
+    await spotify.runSearch()
+    check(spotify.shownAlbums.map(\.id) == ["album-first", "album-second"] && spotify.songs.count == 2,
+          "Spotify search must deduplicate albums but preserve both song results")
+    check(Server.requests == ["spotify:夜曲:0"] && spotify.music.verified.isEmpty,
+          "Spotify search must not request Apple catalog, library, album relationships or verification")
+    spotify.submitted = "Failure"
+    Server.failures = ["spotify:Failure:0"]
+    await spotify.runSearch()
+    check(spotify.searchFailed && spotify.shownAlbums.isEmpty && spotify.songs.isEmpty
+          && Server.requests == ["spotify:夜曲:0", "spotify:Failure:0"],
+          "A Spotify failure must end search without revealing Apple results")
     if !failures.isEmpty { failures.forEach { print("FAIL: \($0)") }; exit(1) }
     print("PASS: artist relevance, complete album pages, song-to-album search, artist/title queries, localized aliases, shared relationship loads, partial failures, cancellation and demo isolation")
 }

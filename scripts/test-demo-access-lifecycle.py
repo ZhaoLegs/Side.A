@@ -22,7 +22,9 @@ preference_harness = (
     'enum PreviewPreference { static let prefKey = "vinyl.demoLibraryEnabled"\n'
     + preference.replace("UserDefaults.standard", "preferenceDefaults") + "\n}\n"
 )
-cache = motion.block(source, "enum HomeCache")
+availability = motion.block(source, "enum HomeMixAvailability").replace("UserDefaults.standard", "preferenceDefaults")
+cache = availability + "\n" + motion.block(source, "enum HomeCache")
+cache = cache.replace("UserDefaults.standard.removeObject", "preferenceDefaults.removeObject")
 for marker in ("@MainActor static func load()", "static func save(_ list:"):
     cache = cache.replace(motion.block(cache, marker), "")
 cache = cache.replace(
@@ -61,16 +63,25 @@ struct MusicItemID: Codable, Hashable {
     init(_ value: String) { rawValue = value }
 }
 struct Album: Codable { let id: MusicItemID }
-struct Playlist: Codable {}
+struct Playlist: Codable {
+    enum Kind: String, Codable { case personalMix, editorial }
+    var id = MusicItemID("ordinary")
+    var kind: Kind?
+}
 struct Song: Codable {}
+struct Station: Codable { let id: MusicItemID }
 enum MusicCollection {
     case album(Album, catalog: Bool)
     case playlist(Playlist)
+    case station(Station)
     case librarySongs([Song])
+""" + motion.block(source, "var isPersonalMix: Bool") + r"""
     var id: String {
         if case .album(let a, _) = self { return "album-" + a.id.rawValue }
+        if case .station(let station) = self { return "station-" + station.id.rawValue }
         return "other"
     }
+    var mixLastModified: Date? { nil }
     var identityKeys: [String] { [id] }
 }
 enum DemoLibrary {
@@ -173,12 +184,24 @@ checks = r"""
     let restored = HomeCache.loadTopPins()
     guard restored.count == 3, case .playlist = restored[1], case .librarySongs(let tracks) = restored[2],
           tracks.count == 200, HomeCache.loadLoved().count == 1 else {
-        fatalError("Only home pins keep playlists and at most 200 library tracks")
+        fatalError("Only home pins keep ordinary playlists and at most 200 library tracks")
     }
+    let rotation = MusicCollection.playlist(Playlist(id: MusicItemID("rotation"), kind: .personalMix))
+    HomeCache.saveLoved(mixed + [rotation])
+    let favorites = HomeCache.loadLoved()
+    check(favorites.count == 2 && favorites.last?.isPersonalMix == true,
+          "A starred personalized mix survives relaunch, ordinary playlists are still excluded")
+    let station = MusicCollection.station(Station(id: MusicItemID("radio")))
+    HomeCache.saveLoved(favorites + [station])
+    check(HomeCache.loadLoved().map(\.id) == favorites.map(\.id) + [station.id],
+          "A starred station retains its identity alongside albums and mixes")
     check((try? Data(contentsOf: legacyPinsURL)) == legacyPins, "normal use must preserve legacy favorites pin data")
     MusicAuthorization.currentStatus = .denied
     check(HomeCache.loadLoved().isEmpty && HomeCache.loadTopPins().isEmpty, "revoked launch cannot display any personal cache")
+    preferenceDefaults.set(["mix": 0], forKey: HomeMixAvailability.defaultsKey)
     HomeCache.clear()
+    check(preferenceDefaults.object(forKey: HomeMixAvailability.defaultsKey) == nil,
+          "Revocation clears the previous listener's verified mixes")
     check(preferenceDefaults.data(forKey: HomeFollowOwnership.defaultsKey) == nil,
           "revocation must erase cached catalog ownership")
     for file in ["home-feed.json", "loved-albums.json", "home-pins.json", "favorite-pins.json"] {
@@ -202,11 +225,17 @@ checks = r"""
     check(HomeCache.loadLoved().map(\.id) == [real.id], "resolved real favorites are staged until live connection")
     DemoLibrary.shouldShow = false
     store.lovedItems = []
+    preferenceDefaults.set(["mix": 0], forKey: HomeMixAvailability.defaultsKey)
     HomeCache.clear()
+    check(preferenceDefaults.object(forKey: HomeMixAvailability.defaultsKey) == nil,
+          "Revocation clears the previous listener's verified mixes")
     await store.resolveLovedItems()
     check(store.lovedItems.map(\.id) == [real.id], "normal favorite resolution still publishes real albums")
     store.lovedItems = []
+    preferenceDefaults.set(["mix": 0], forKey: HomeMixAvailability.defaultsKey)
     HomeCache.clear()
+    check(preferenceDefaults.object(forKey: HomeMixAvailability.defaultsKey) == nil,
+          "Revocation clears the previous listener's verified mixes")
     Network.pause = true
     let pending = Task { await store.resolveLovedItems() }
     for _ in 0..<1000 {
@@ -220,7 +249,10 @@ checks = r"""
     store.lovedCollections = []
     DemoLibrary.shouldShow = true
     store.lovedItems = [demo]
+    preferenceDefaults.set(["mix": 0], forKey: HomeMixAvailability.defaultsKey)
     HomeCache.clear()
+    check(preferenceDefaults.object(forKey: HomeMixAvailability.defaultsKey) == nil,
+          "Revocation clears the previous listener's verified mixes")
     Network.release()
     await pending.value
     check(store.lovedItems.map(\.id) == [demo.id] && !HomeCache.hasPersonalData,

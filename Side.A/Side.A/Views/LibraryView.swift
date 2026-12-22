@@ -5,6 +5,27 @@ import os
 import MusicKit
 import StoreKit
 
+extension MusicCollection {
+    /// Identify a recommendation by its own queue, even when the current song also appears on an album.
+    func matchesMixQueue(_ owner: MusicCollection?) -> Bool? {
+        guard isPersonalRecommendation || owner?.isPersonalMix == true else { return nil }
+        return owner?.id == id
+    }
+
+    var showsOwnCD: Bool {
+        if case .album = self { return true }
+        return isPersonalMix
+    }
+
+    /// Keep navigation and focus on the stable ID, while refreshing a mix's
+    /// printed cover and first track when Apple publishes a new edition.
+    var cdContentID: String {
+        guard isPersonalRecommendation else { return id }
+        if let date = mixLastModified { return "\(id)|\(date.timeIntervalSinceReferenceDate)" }
+        return HomeDisplayIdentity.key(self)
+    }
+}
+
 /// Native presentation can evaluate detail content before inherited scene objects arrive.
 /// Bind the existing player's dependencies at the content root for every detail entry.
 @MainActor
@@ -474,7 +495,7 @@ private enum HomeLayout: String, CaseIterable {
 
     var systemImage: String {
         switch self {
-        case .shelf: "square.stack.3d.down.right"
+        case .shelf: "square.3.layers.3d.down.left"
         case .vertical: "square.stack"
         case .wall: "square.grid.2x2"
         }
@@ -729,13 +750,14 @@ struct LibraryView: View {
             let revision: Int
             let language: String
             let followedArtistNames: [String: String]
-            let onlyFollowed: Bool
+            let scope: HomeAlbumScope
             let pinnedIDs: Set<String>
         }
 
         private typealias Entry = (item: MusicCollection, title: HomeAlphabeticalKey, artist: HomeAlphabeticalKey,
                                    added: Date?, released: Date?)
         private var key: Key?
+        private var mixes: [MusicCollection] = []
         private var entries: [Entry] = []
         private var cachedSort: HomeAlbumSort?
         private var cachedItems = [MusicCollection]()
@@ -745,26 +767,30 @@ struct LibraryView: View {
                    revision: Int, language: String = AppLanguage.resolved,
                    followedArtistNames: [String: String] = [:],
                    artistOwnership: [String: Set<String>] = [:],
-                   onlyFollowed: Bool = false, pinnedIDs: Set<String> = [],
+                   scope: HomeAlbumScope = .all, pinnedIDs: Set<String> = [],
                    groupSingles: (([MusicCollection]) -> [MusicCollection])? = nil) -> [MusicCollection] {
             let nextKey = Key(revision: revision, language: language,
-                              followedArtistNames: followedArtistNames, onlyFollowed: onlyFollowed, pinnedIDs: pinnedIDs)
+                              followedArtistNames: followedArtistNames, scope: scope, pinnedIDs: pinnedIDs)
             if key != nextKey {
                 // Sort changes reuse the same release grouping and transliterated names.
                 let aliases = SearchSoloAlbums.artistAliases(in: source, query: "",
                     preferredChinese: language.hasPrefix("zh"), followedArtistNames: followedArtistNames,
                     artistIDsByCollection: artistOwnership)
-                let scoped = HomeFollowFilter.scoped(source, onlyFollowed: onlyFollowed,
+                let scoped = HomeFollowFilter.scoped(source, onlyFollowed: scope == .followed,
                     followedArtistNames: followedArtistNames, artistOwnership: artistOwnership)
                 let unique = distinctReleases(scoped, pinnedIDs: pinnedIDs, aliases: aliases,
                                                 artistOwnership: artistOwnership)
-                let releases = groupSingles?(unique) ?? unique
+                // Preserve Apple's order at the head of every home layout.
+                // Only actual releases participate in grouping and sorting.
+                mixes = scope == .all ? unique.filter(\.isPersonalRecommendation) : []
+                let albums = unique.filter { !$0.isPersonalRecommendation }
+                let releases = groupSingles?(albums) ?? albums
                 entries = prepare(releases, aliases: aliases)
                 key = nextKey
             } else if cachedSort == sort {
                 return cachedItems
             }
-            cachedItems = ordered(by: sort)
+            cachedItems = mixes + ordered(by: sort)
             cachedSort = sort
             return cachedItems
         }
@@ -959,6 +985,8 @@ struct LibraryView: View {
         }
 
         func label(for collection: MusicCollection, sort: HomeAlbumSort, artistName: String? = nil) -> String? {
+            // A distinct stop keeps artist initials and dates linked to their first real album.
+            if collection.isPersonalRecommendation { return "♪" }
             let value: Value
             switch sort {
             case .title:
@@ -1317,10 +1345,10 @@ struct LibraryView: View {
                 .task(id: miniSuggestionRequestID) {
                     guard !GridScrollProfile.enabled else { return }
                     guard let requestID = miniSuggestionRequestID,
-                          let c = suggestedCollection, c.id == requestID, !DemoLibrary.isDemo(c) else { return }
+                          let c = suggestedCollection, !c.isStation, c.cdContentID == requestID, !DemoLibrary.isDemo(c) else { return }
                     let songs = (try? await TrackPrefetch.shared.firstSongs(c)) ?? []
                     guard !Task.isCancelled, miniSuggestionRequestID == requestID else { return }
-                    suggestID = c.id; suggestSongs = songs
+                    suggestID = requestID; suggestSongs = songs
                 }
                 // t729u: `--stress-open` (simulator diagnostics): open / close many demo tiles, some rapid, and log per open
                 // how many frames the zoom actually drew (FlightCounter)
@@ -1463,7 +1491,7 @@ struct LibraryView: View {
                         try? await Task.sleep(for: .seconds(2.5))
                         toggleArtwork()
                         // t287u: --debug-lyrics-bench — 8s later, time lookups for tracks 2–4 one by one (what a track switch waits for)
-                        if ProcessInfo.processInfo.arguments.contains("--debug-lyrics-bench"),
+                        if !music.usesSpotify, ProcessInfo.processInfo.arguments.contains("--debug-lyrics-bench"),
                            let songs = try? await music.collections[i].songs() {
                             try? await Task.sleep(for: .seconds(8))
                             for s in songs.dropFirst().prefix(3) {
@@ -1483,7 +1511,7 @@ struct LibraryView: View {
                 // Third-party official art is deliberately lower priority than
                 // the Apple Music artwork used by the interactive crate.
                 .task(id: "\(homeCrateCoverSessionID.uuidString)|\(homeCrateSnapshotReady)|\(homeCrateContentReady)|\(homeBackgroundWorkActive)") {
-                    guard homeCrateSnapshotReady, homeCrateContentReady,
+                    guard !music.usesSpotify, homeCrateSnapshotReady, homeCrateContentReady,
                           homeBackgroundWorkActive,
                           homeOfficialPrefetchSessionID != homeCrateCoverSessionID else { return }
                     let sessionID = homeCrateCoverSessionID
@@ -1500,7 +1528,7 @@ struct LibraryView: View {
                 // t295u: --debug-lyrics-hitrate — cold lookups (temp cache dir) for ~20 songs across home albums / playlists,
                 // one line per song with the outcome; miss reasons come from the [t295] lines in the repository
                 .task(id: music.homePageRevision) {
-                    guard ProcessInfo.processInfo.arguments.contains("--debug-lyrics-hitrate"),
+                    guard !music.usesSpotify, ProcessInfo.processInfo.arguments.contains("--debug-lyrics-hitrate"),
                           !music.collections.isEmpty, !DebugOnce.hitrate else { return }
                     DebugOnce.hitrate = true
                     // unstructured: a homePageRevision bump must not cancel the run halfway
@@ -1541,7 +1569,7 @@ struct LibraryView: View {
                 }
                 // 调试参数 --log-themes：打印前 8 个首页专辑的主题色选取 + 预取第一张专辑歌词（不改界面）
                 .task(id: music.homePageRevision) {
-                    guard ProcessInfo.processInfo.arguments.contains("--log-themes"), !music.collections.isEmpty else { return }
+                    guard !music.usesSpotify, ProcessInfo.processInfo.arguments.contains("--log-themes"), !music.collections.isEmpty else { return }
                     for c in music.collections.prefix(8) {
                         let r = c.artwork.map(ThemeColor.fromArtwork) ?? (nil, "no-artwork")
                         print("[t172u] \(c.title) — \(c.artist): \(r.1) \(r.0?.hex ?? "default black")")
@@ -1555,7 +1583,7 @@ struct LibraryView: View {
                     }
                 }
                 .task(id: music.currentSongID) {
-                    guard music.currentSongID != nil else { return }
+                    guard !music.usesSpotify, music.currentSongID != nil else { return }
                     let entries = Array(ApplicationMusicPlayer.shared.queue.entries)
                     let cur = ApplicationMusicPlayer.shared.queue.currentEntry
                     let i = entries.firstIndex(where: { $0.id == cur?.id }) ?? 0
@@ -1655,7 +1683,7 @@ struct LibraryView: View {
             .onChange(of: music.homeListRevision) { _, _ in
                 let hidden = music.hiddenHome
                 if !hidden.isEmpty { pruneHomeCrateSnapshots { !hidden.contains($0.id) } }
-                if homeAlbumScope == .followed {
+                if homeAlbumScope != .all {
                     let retained = Set(homeIncomingItems.map(\.id))
                     pruneHomeCrateSnapshots { retained.contains($0.id) }
                 }
@@ -1909,15 +1937,17 @@ struct LibraryView: View {
                 .menuOrder(.fixed)
             }
             Menu {
-                Picker(selection: Binding(
-                    get: { homeAlbumScope },
-                    set: { selectHomeAlbumScope($0) }
-                )) {
-                    Text(L("全部专辑")).tag(HomeAlbumScope.all)
-                    Text(L("已关注")).tag(HomeAlbumScope.followed)
-                } label: { EmptyView() }
-                .pickerStyle(.inline)
-                Divider()
+                if !music.usesSpotify {
+                    Picker(selection: Binding(
+                        get: { homeAlbumScope },
+                        set: { selectHomeAlbumScope($0) }
+                    )) {
+                        Text(L("全部专辑")).tag(HomeAlbumScope.all)
+                        Text(L("已关注")).tag(HomeAlbumScope.followed)
+                    } label: { EmptyView() }
+                    .pickerStyle(.inline)
+                    Divider()
+                }
                 Picker(selection: Binding(
                     get: { homeAlbumSort },
                     set: { selectHomeAlbumSort($0) }
@@ -1935,6 +1965,7 @@ struct LibraryView: View {
             } label: {
                 Label(L("筛选"), systemImage: "line.3.horizontal.decrease")
             }
+            .menuOrder(.fixed)
         }
         .menuOrder(.fixed)
         .accessibilityValue(homeLayout.title)
@@ -2189,11 +2220,13 @@ struct LibraryView: View {
     private var accessCardAboveMiniPlayer: some View {
         // t1844u: the no-subscription bar waits for the live home, then appears
         // with that reveal (opacity), not as a later slide-up from the bottom.
-        AppleMusicCard(revealsNoSubscription: !homeHoldsDemoWhileLoading)
-            .padding(.horizontal, DS.tabBarSideInset)
-            .padding(.bottom, 8)
-            .opacity(zm.inlineSearch ? 0 : 1)
-            .allowsHitTesting(!zm.inlineSearch)
+        if !music.usesSpotify {
+            AppleMusicCard(revealsNoSubscription: !homeHoldsDemoWhileLoading)
+                .padding(.horizontal, DS.tabBarSideInset)
+                .padding(.bottom, 8)
+                .opacity(zm.inlineSearch ? 0 : 1)
+                .allowsHitTesting(!zm.inlineSearch)
+        }
     }
 
     /// Demo connect bar is laid out inside the bottom safeAreaBar (8 pt above the mini player).
@@ -2296,6 +2329,7 @@ struct LibraryView: View {
                                                       density: wallDensity, maximum: wallLimit,
                                                       menuSelection: wallMenuSelection.flatMap { $0.session == crateCoverSessionID ? $0.index : nil },
                                                       pinchOrigin: wallPinchOrigin.flatMap { $0.session == crateCoverSessionID ? ($0.index, $0.crop) : nil },
+                                                      focusID: focusCrateID,
                                                       onPinch: resize,
                                                       revealPending: $wallRevealPending,
                                                       isActive: active && (!wallOpening || launchScreenCleared),
@@ -2484,22 +2518,32 @@ struct LibraryView: View {
         guard let scope, homeCrateSnapshotReady, homeCrateContentReady, launchScreenCleared,
               !homeCrateShowsLoading, !homeCrateFadingOut, !homeHoldsDemoWhileLoading,
               zm.tab == .library, !zm.inlineSearch, !zm.presented, !zm.showSettings else { return nil }
+        let station = suggestedCollection?.isStation == true
         if homeLayout == .wall {
             guard !wallRevealPending, !sleeveLyrics.dragging else { return nil }
-            return DetailHintHistory.wallStep(wallDensity, scope: scope, maximum: wallLimit, showingLyrics: showingSleeveLyrics)
+            let step = DetailHintHistory.wallStep(wallDensity, scope: scope, maximum: wallLimit, showingLyrics: showingSleeveLyrics)
+            if station && (step == .wall || step == .sleeveLyrics && music.currentQueueAlbumID != suggestedCollection?.id) {
+                return nil
+            }
+            return step
         }
         guard !shelfRevealPending, !homeTimelineReturn.hidden, !homeCrateFilterTransition else { return nil }
         if homeLayout == .vertical {
-            return DetailHintHistory.verticalStep(showingBack: showingVerticalBack, scope: scope)
+            return station ? nil : DetailHintHistory.verticalStep(showingBack: showingVerticalBack, scope: scope)
         }
         if homeSortTimelineVisible, !DetailHintHistory.completed(.timeline, scope: scope),
            homeTimelineNodes.count > 1 { return .timeline }
-        return .shelf
+        return station ? nil : .shelf
     }
 
     private func openFromCrate(_ c: MusicCollection) {
         guard !presented else { return }
         if homeLayout == .wall { focusPreviewAlbum(c) }
+        if c.isStation {
+            PlaybackHaptic.fire()
+            playStationFromHome(c)
+            return
+        }
         // 481: the new crate-dig preview opens detail as a native cover-vertical
         // sheet (same class as the mini bar / search results). Close slides down.
         // Do not zoom via the crate takeoff, shrink back, or promoteToSheetThenClose.
@@ -2522,6 +2566,15 @@ struct LibraryView: View {
         openAsSheet(c, startPlayback: !restoredCurrent, homeCoverTap: true)
     }
 
+    // The shelf and wall never mount the old grid's pagination sentinel.
+    // Trigger once when focus enters the last few covers, not on every swipe.
+    private var needsSpotifyPage: Bool {
+        guard music.usesSpotify, music.hasMoreHome, homeBackgroundWorkActive,
+              !homeCrateFadingOut, let focusCrateID else { return false }
+        let remaining = homeLayout == .wall ? max(8, wallDensity.columns * 2) : 8
+        return homeItems.suffix(remaining).contains { $0.id == focusCrateID }
+    }
+
     /// 322: what the home tab keeps of the grid without the grid — the full-area frame (zoom anchors use gridFrame) and
     /// the empty-state notice
     private var homeHost: some View {
@@ -2530,6 +2583,9 @@ struct LibraryView: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                 guard !zm.inlineSearch else { return }
                 gridFrame = frame
+            }
+            .task(id: needsSpotifyPage) {
+                if needsSpotifyPage { await music.loadMoreHome() }
             }
             .overlay {
                 if zm.tab == .library, homeItems.isEmpty, !homeCrateShowsLoading,
@@ -2674,7 +2730,9 @@ struct LibraryView: View {
         HomeAlbumSort(rawValue: homeAlbumSortRaw) ?? .addedDate
     }
     private var homeAlbumScope: HomeAlbumScope {
-        HomeAlbumScope(rawValue: homeAlbumScopeRaw) ?? .all
+        // Apple's saved filter must not hide the Spotify shelf.
+        if music.usesSpotify { return .all }
+        return HomeAlbumScope(rawValue: homeAlbumScopeRaw) ?? .all
     }
     private var preparedHomeItems: [MusicCollection] {
         homeCrateDisplayedSnapshot?.items ?? homeIncomingItems
@@ -2691,13 +2749,16 @@ struct LibraryView: View {
     }
 
     private var homeIncomingItems: [MusicCollection] {
+        // Spotify supplies newest-first history and ranked recommendations.
+        // Resorting missing library dates by release year would discard that order.
+        if music.usesSpotify, homeAlbumSort == .addedDate { return music.collections }
         return homeAlbumItemsCache.items(
             source: music.collections,
             sort: homeAlbumSort,
             revision: music.homeListRevision,
             followedArtistNames: music.followedArtistNames,
             artistOwnership: music.homeArtistOwnership,
-            onlyFollowed: homeAlbumScope == .followed, pinnedIDs: Set(music.topPins.map(\.id)),
+            scope: homeAlbumScope, pinnedIDs: Set(music.topPins.map(\.id)),
             groupSingles: music.groupHomeSingles
         )
     }
@@ -3007,8 +3068,9 @@ struct LibraryView: View {
             return true
         }
         let skipsConnection = ProcessInfo.processInfo.arguments.contains("--no-connect")
-        return (music.authorized && !music.homeLoadedOnce)
-            || (!skipsConnection && music.authorization == .notDetermined)
+        // An authorized Spotify session is independent of MusicKit consent.
+        if music.authorized { return !music.homeLoadedOnce }
+        return !skipsConnection && music.authorization == .notDetermined
     }
 
     /// t1819u: after connect, keep the demo wash and bottom chrome on screen
@@ -3016,6 +3078,9 @@ struct LibraryView: View {
     /// t1822u: the held demo crate stays off so the live albums and the date/letter
     /// rail can appear together when the live snapshot is ready.
     private var homeHoldsDemoWhileLoading: Bool {
+        // A filter can finish its fade before the next shelf snapshot is ready.
+        // Keep the selected CD in the mini player while the library refreshes.
+        if homeCrateFilterTransition, !homeItems.isEmpty { return false }
         guard !DemoMode.enabled, !homeCrateHasVisibleSnapshot, !homeCrateFadingOut else { return false }
         return music.isConnecting || music.isLoading || (music.authorized && !music.homeLoadedOnce)
     }
@@ -3042,10 +3107,14 @@ struct LibraryView: View {
         }
         guard !music.isLoading else { return false }
         if skipsConnection || music.showingDemo { return true }
-        return !homeCrateShowsLoading && music.authorization != .notDetermined && (!music.authorized || music.homeLoadedOnce)
+        return !homeCrateShowsLoading && (music.authorized ? music.homeLoadedOnce : music.authorization != .notDetermined)
     }
     private var cratePlaybackSelection: CratePlaybackSelection? {
         guard music.hasCurrentTrack, let trackID = music.currentSongID?.rawValue else { return nil }
+        if let mix = music.currentQueueCollection, mix.isPersonalRecommendation {
+            return CratePlaybackSelection(trackID: trackID, collectionID: mix.id,
+                                          albumTitle: mix.title, artist: mix.artist)
+        }
         let albumTitle = music.currentAlbumTitle
         // The clock can publish the new song before auto-next updates the queue owner.
         let owner = nowPlayingCollection.flatMap { collection in
@@ -3114,7 +3183,7 @@ struct LibraryView: View {
     /// Cancelling this task at press-begin also rejects an in-flight old album response.
     private var miniSuggestionRequestID: String? {
         guard homeTimelineMiniSnapshot == nil, !miniUsesCurrentTrack, resumablePlayback == nil else { return nil }
-        return suggestedCollection?.id
+        return suggestedCollection?.cdContentID
     }
     private func captureHomeTimelineMiniSnapshot() {
         // A new hold during the previous release's inertia must keep the same visible content.
@@ -3153,9 +3222,14 @@ struct LibraryView: View {
                 }, canPlayNext: bookmark.hasNextSong)
         }
         guard let c = suggestedCollection else { return nil }
+        if c.isStation {
+            // Radio has no first song or fixed duration until MusicKit starts playback.
+            return MiniSuggestion(key: c.id, title: c.title, artist: c.artist, duration: 0,
+                                  artwork: c.artwork, play: { _ in playStationFromHome(c) }, canPlayNext: false)
+        }
         // The bundled song list is already local. Publish the correct title,
         // duration and playable action in the same update as the selected case.
-        let songs = DemoLibrary.songs(for: c) ?? (suggestID == c.id ? suggestSongs : nil)
+        let songs = DemoLibrary.songs(for: c) ?? (suggestID == c.cdContentID ? suggestSongs : nil)
         let first = songs?.first(where: { $0.playParameters != nil })
         return MiniSuggestion(key: c.id + (first?.id.rawValue ?? ""),
                               title: first?.title ?? c.title,
@@ -3165,29 +3239,7 @@ struct LibraryView: View {
                               play: { i in
                                   let request = music.reservePlaybackRequest()
                                   Task { @MainActor in
-                                      var accepted = false
-                                      defer {
-                                          music.releasePlaybackRequest(request)
-                                          if music.isCurrentPlaybackRequest(request) { music.finishPlaybackFeedback(accepted: accepted) }
-                                      }
-                                      var list = songs ?? []
-                                      if let group = music.homeSingleGroups[c.id] {
-                                          list = (try? await group.load()) ?? list
-                                      } else if list.isEmpty {
-                                          do { list = try await TrackPrefetch.shared.firstSongs(c) }
-                                          catch {
-                                              guard music.isCurrentPlaybackRequest(request), !MusicRequestFailure.isCancellation(error) else { return }
-                                              music.errorMessage = MusicRequestFailure.message(error)
-                                              return
-                                          }
-                                      }
-                                      guard music.isCurrentPlaybackRequest(request) else { return }
-                                      let playable = list.filter { $0.playParameters != nil }
-                                      guard !playable.isEmpty else {
-                                          music.errorMessage = L("暂无可播放的歌曲")
-                                          return
-                                      }
-                                      accepted = await music.play(playable[min(i, playable.count - 1)], in: list, fromCatalog: c.isCatalog, collection: c, request: request)
+                                      let accepted = await music.playHomeTrack(in: c, offset: i, loaded: songs, request: request)
                                       if accepted, music.isCurrentPlaybackRequest(request) {
                                           nowPlayingCollection = c
                                           browseAutoplayID = nil
@@ -3313,6 +3365,10 @@ struct LibraryView: View {
 
     /// t158u：首页无内容时的简短中文提示（nil = 仍在加载，显示占位格）
     private var homeNotice: String? {
+        if music.usesSpotify {
+            guard music.homeLoadedOnce, !music.isLoading else { return nil }
+            return music.spotifyHomeMessage ?? String(localized: "No recommendations yet. Search for an album or song.", table: "Spotify")
+        }
         switch music.authorization {
         case .denied: return L("尚未连接 Apple Music\n点击下方授权按钮，连接你的音乐资料库。")   // 307: the 授权 button is on the bottom card
         case .restricted: return L("Apple Music 访问受限\n当前设备限制了 Apple Music 的访问权限。")
@@ -3392,8 +3448,9 @@ struct LibraryView: View {
         // t573u: menu items live in their own view (built when the menu is asked for, not inline in every tile pass)
         .contextMenu {
             AlbumMenuContent(c: collection,
-                             isPlayingAlbum: music.hasCurrentTrack && (zm.nowPlayingCollection?.id == collection.id ||
-                                 music.currentAlbumTitle.caseInsensitiveCompare(collection.title) == .orderedSame),   // 294 #12: id match too
+                             isPlayingAlbum: music.hasCurrentTrack && (collection.matchesMixQueue(music.currentQueueCollection)
+                                 ?? (zm.nowPlayingCollection?.id == collection.id ||
+                                     music.currentAlbumTitle.caseInsensitiveCompare(collection.title) == .orderedSame)),
                              play: { playFromHomeMenu(collection) },
                              hide: { withAnimation(.spring(duration: 0.4, bounce: 0)) { music.hideFromHome(collection) } })
                 .menuItemDefaults()
@@ -3434,8 +3491,22 @@ struct LibraryView: View {
         }
     }
 
+    private func playStationFromHome(_ station: MusicCollection, request: Int? = nil) {
+        let request = request ?? music.reservePlaybackRequest()
+        Task { @MainActor in
+            await music.playStation(station, request: request)
+            guard music.isCurrentPlaybackRequest(request), music.playbackRequestAccepted else { return }
+            nowPlayingCollection = station
+            browseAutoplayID = nil
+        }
+    }
+
     /// 点开真实集合：沿用同一套放大转场 + 唱片自动滑出，同时读取曲目并从第一首可播放的歌开始播。
     private func openCollection(_ collection: MusicCollection, startPlayback: Bool = true, request: Int? = nil) {
+        if collection.isStation {
+            playStationFromHome(collection, request: request)
+            return
+        }
         detailPageLoadGeneration &+= 1
         AlbumColorBackdrop.prefetch(collection, seed: zm.miniArtwork?.image)   // t652u / t662u
         selectedCollection = collection
@@ -3536,6 +3607,10 @@ struct LibraryView: View {
     private func openNowPlaying() {
         guard !presented else { return }
         let collection = miniAlbum
+        if let collection, collection.isStation {
+            playStationFromHome(collection)
+            return
+        }
         guard collection != nil || !music.hasCurrentTrack else { return }
         // Mini-player details always use the native sheet.
         withoutAnimation {
@@ -3563,13 +3638,15 @@ struct LibraryView: View {
     private var resolvedPlayingCollection: MusicCollection? {
         guard music.hasCurrentTrack else { return nil }
         let owner = music.currentQueueCollection
-        if let owner, case .album = owner { return owner }
+        if let owner, owner.showsOwnCD { return owner }
+        let saved = owner == nil ? music.rememberedPlayback.flatMap { bookmark in
+            bookmark.song?.id == music.currentSongID && music.currentSongID != nil ? bookmark.context.collection : nil
+        } : nil
+        if let saved, saved.isPersonalMix { return saved }
         if let album = music.currentSong?.albums?.first {
             return .album(album, catalog: !album.id.rawValue.hasPrefix("l."))
         }
-        if owner == nil, let id = music.currentSongID,
-           let saved = music.rememberedPlayback, saved.song?.id == id,
-           case .album = saved.context.collection { return saved.context.collection }
+        if let saved, case .album = saved { return saved }
         if let song = music.currentSong, DemoLibrary.isDemo(song),
            let c = music.collections.first(where: { DemoLibrary.songs(for: $0)?.contains { $0.id == song.id } == true }) {
             return c
@@ -3590,7 +3667,9 @@ struct LibraryView: View {
     // A search result can start playing before its album enters the home
     // snapshot. Publish the target only once it has a page to land on.
     private var singlePlaybackFocusID: String? {
-        guard music.isPlaying, let id = resolvedPlayingCollection?.id,
+        guard music.isPlaying else { return nil }
+        let station = music.currentQueueCollection.flatMap { $0.isStation ? $0 : nil }
+        guard let id = (station ?? resolvedPlayingCollection)?.id,
               homeIndex(of: id, in: homeItems) != nil else { return nil }
         return id
     }
@@ -3601,7 +3680,7 @@ struct LibraryView: View {
     }
     private func preloadMiniAlbum() {
         guard homeTimelineMiniSnapshot == nil else { return }
-        guard let c = miniAlbum else { return }
+        guard let c = miniAlbum, !c.isStation else { return }
         TrackPrefetch.shared.warm(c)
         AlbumColorBackdrop.prefetch(c, seed: zm.miniArtwork?.image)
         ZoomLog.log("PRELOAD mini album \(c.title) cached=\(TrackPrefetch.shared.cached(c) != nil)")
@@ -3626,6 +3705,9 @@ struct LibraryView: View {
             if let group = music.homeSingleGroups[target.id],
                !music.browsingFavorites || music.currentSongID.map({ group.sources[$0] != nil }) == true {
                 if homeItems.contains(where: { $0.id == target.id }) { zm.extPageList = homeItems }
+                zm.homeSingleGroups = music.homeSingleGroups
+            } else if target.isPersonalMix, !music.browsingFavorites, homeItems.contains(where: { $0.id == target.id }) {
+                zm.extPageList = homeItems
                 zm.homeSingleGroups = music.homeSingleGroups
             }
             return target
@@ -3987,7 +4069,11 @@ struct LibraryView: View {
                 zm.homeKeep = true
             }
         }
-        OpenHaptic.fire()   // 308: every entry (grid / grouped / 收藏 / search / mini) funnels through here; no timing change
+        if let selectedCollection, zm.coverPlaybackPending?.albumID == selectedCollection.id {
+            PlaybackHaptic.fire()
+        } else {
+            OpenHaptic.fire()
+        }
         LandingProbe.tapped()   // t291: `--log-landing` only
         // t652u: GridBackdrop.capture() removed — the detail page no longer shows the grid snapshot (286 uses the album's
         // own colours), but the window drawHierarchy + CIAreaAverage still ran on the main thread at every tap
@@ -4446,6 +4532,7 @@ struct LibraryView: View {
     /// Do not stop an unrelated album the user is listening to while browsing.
     private func hidesCurrentPlayback(_ c: MusicCollection) -> Bool {
         guard music.hasCurrentTrack else { return false }
+        if let matches = c.matchesMixQueue(music.currentQueueCollection ?? nowPlayingCollection) { return matches }
         if nowPlayingCollection?.id == c.id { return true }
         guard music.currentAlbumTitle.caseInsensitiveCompare(c.title) == .orderedSame else { return false }
         return music.currentArtist.isEmpty
@@ -4561,8 +4648,13 @@ struct LibraryView: View {
     private func pageNeighbor(_ dir: Int) -> Int? {
         let keys = pageKeys
         let key = currentPageKey
-        let neighbor = key + dir
-        return keys.contains(key) && keys.contains(neighbor) ? neighbor : nil
+        guard keys.contains(key), dir != 0 else { return nil }
+        var neighbor = key + dir
+        while keys.contains(neighbor) {
+            if neighbor < 1000 || !music.collections[neighbor - 1000].isStation { return neighbor }
+            neighbor += dir
+        }
+        return nil
     }
     /// t341u: the playing album (home's now-playing collection) and its page offset from the page on screen
     private func playingPage() -> (collection: MusicCollection, offset: Int?)? {
@@ -4589,7 +4681,13 @@ struct LibraryView: View {
     /// t517u: neighbour in the 收藏 list (only when the detail was opened from 收藏)
     private func extNeighbor(_ dir: Int) -> MusicCollection? {
         guard let list = zm.extPageList, let i = list.firstIndex(where: { $0.id == selectedCollection?.id }) else { return nil }
-        return list.indices.contains(i + dir) ? list[i + dir] : nil
+        guard dir != 0 else { return nil }
+        var index = i + dir
+        while list.indices.contains(index) {
+            if !list[index].isStation { return list[index] }
+            index += dir
+        }
+        return nil
     }
     private func pageAlbum(_ dir: Int) {
         let extC: MusicCollection? = zm.extPageList != nil ? extNeighbor(dir) : nil
@@ -4722,7 +4820,7 @@ struct LibraryView: View {
     /// t283u: library tracks show immediately; the full catalog tracklist replaces them when it arrives
     /// (only if it is longer and the same album is still open). Failures keep the library tracks.
     private func upgradeToCatalogTracks(_ c: MusicCollection, shown: [Song]) {
-        guard case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) else { return }
+        guard !c.isSpotify, case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) else { return }
         Task {
             guard let full = await TrackPrefetch.shared.completedCatalog(c, shown: shown),
                   full.map(\.id) != shown.map(\.id),
@@ -4878,7 +4976,7 @@ struct LibraryView: View {
                 tries += 1
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 songs = (try? await c.songs()) ?? []
-                if songs.isEmpty, let fuller = await c.catalogSongs(librarySongs: []) { songs = fuller }
+                if songs.isEmpty, !c.isSpotify, let fuller = await c.catalogSongs(librarySongs: []) { songs = fuller }
             }
             ZoomLog.log("ROWS jumpToAlbum loaded \(c.title): \(songs.count) songs cached=\(cached != nil) retries=\(tries) current=\(selectedCollection?.id == c.id)")
             guard generation == detailPageLoadGeneration, selectedCollection?.id == c.id else { return }
@@ -4909,11 +5007,11 @@ struct LibraryView: View {
     private func miniHomeCoverURL(for query: OfficialCoverQuery?) -> URL? {
         guard homeCrateSnapshotReady, let query, !music.isPlaying else { return nil }
         let selected = homeTimelineMiniContent == nil ? idleHomeAlbum : homeTimelineMiniSnapshot?.collection
-        guard let selected, case .album = selected, selected.id == query.id else { return nil }
+        guard let selected, selected.showsOwnCD, selected.id == query.id else { return nil }
         return HomeCrateCoverSession.shared.appleURL(for: selected, sessionID: homeCrateCoverSessionID)
     }
 
-    /// t226u：mini player 封面 = 正在播放专辑在格子 / 详情里用的同一张图；歌单里的歌 → 该歌自己的专辑
+    /// Keep a mix's own artwork as songs change within the CD.
     private var miniCover: (Artwork?, OfficialCoverQuery?) {
         if let content = homeTimelineMiniContent {
             return (content.artwork, content.official)
@@ -4923,13 +5021,13 @@ struct LibraryView: View {
         }
         // The saved song owns the resume position, but its artwork can be
         // absent or belong to a different release. Show the selected CD.
-        if let album = idleHomeAlbum, case .album = album {
+        if let album = idleHomeAlbum, album.showsOwnCD {
             return (album.artwork, album.officialQuery)
         }
         guard miniUsesCurrentTrack else {
             if let bookmark = resumablePlayback {
                 let collection = bookmark.context.collection
-                if case .album = collection {
+                if collection.showsOwnCD {
                     return (collection.artwork ?? bookmark.song?.artwork, collection.officialQuery)
                 }
                 return (bookmark.song?.artwork, nil)
@@ -4939,10 +5037,10 @@ struct LibraryView: View {
             return (c.artwork, c.officialQuery)
         }
         let album = music.currentAlbumTitle
-        if let c = resolvedPlayingCollection, case .album = c {
+        if let c = resolvedPlayingCollection, c.showsOwnCD {
             return (c.artwork ?? music.currentArtwork, c.officialQuery)
         }
-        guard !album.isEmpty else { return (music.currentArtwork, nil) }
+        guard !music.usesSpotify, !album.isEmpty else { return (music.currentArtwork, nil) }
         return (music.currentArtwork, OfficialCoverQuery(id: "track-album:\(album)|\(music.currentArtist)",
                                                          title: album, artist: music.currentArtist))
     }
@@ -6174,7 +6272,7 @@ struct AlbumMenuContent: View {
         // (1) native horizontal row: 关注 / 取消关注 (no name), 收藏, 分享 — filled icons; (2) 置顶; (3) the rest.
         // 播放 / 随机播放 are gone from both (tapping a tile plays it; the detail bar has its own controls).
         ControlGroup {
-            if case .album = c, music.authorized {
+            if case .album = c, music.authorized, !music.usesSpotify {
                 if music.isFollowing(c) {
                     Button {
                         Task {
@@ -6198,7 +6296,7 @@ struct AlbumMenuContent: View {
             Button { AlbumShareCard.share(c) } label: { Label(L("分享"), systemImage: "square.and.arrow.up.fill") }
         }
         // t600u / t605u: 置顶 / 取消置顶 (max AppleMusicStore.maxTopPins; full → disabled with a note)
-        if showPin { Section {
+        if showPin && !c.isPersonalRecommendation { Section {
             if music.isTopPinned(c) {
                 Button(L("取消置顶"), systemImage: "pin.slash") {
                     withAnimation(.spring(duration: 0.4, bounce: 0)) { music.toggleTopPin(c) }
@@ -6227,14 +6325,14 @@ struct AlbumMenuContent: View {
                 }
             }
         }
-        if let url = c.artistURL {
+        if !music.usesSpotify, let url = c.artistURL {
             Section {
                 Button { openURL(url) } label: {
                     Label { Text(L("前往艺人")); Text(c.artist) } icon: { Image(systemName: "music.microphone") }
                 }
             }
         }
-        Section { SleepTimerMenu(sleep: music.sleep) }
+        if !music.usesSpotify { Section { SleepTimerMenu(sleep: music.sleep) } }
         if showHide {
             Section {
                 Button(hideTitle, systemImage: "eye.slash", role: .destructive) { hide() }
@@ -6579,11 +6677,13 @@ private struct SearchArtistGroup: View {
                         .font(.system(size: SearchArtistTypography.size, weight: SearchArtistTypography.weight))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    // Shared interpunct so switching follow state does not shift the name.
-                    Text(" · ")
-                        .font(.system(size: SearchArtistTypography.size, weight: .regular))
-                        .foregroundStyle(.secondary)
-                    followStatusCaption
+                    if !music.usesSpotify {
+                        // Shared interpunct so switching follow state does not shift the name.
+                        Text(" · ")
+                            .font(.system(size: SearchArtistTypography.size, weight: .regular))
+                            .foregroundStyle(.secondary)
+                        followStatusCaption
+                    }
                 }
                 Text(ArtistGrouping.countText(count))
                     .font(.system(size: 12, weight: .regular))
@@ -6656,6 +6756,7 @@ private struct SearchArtistGroup: View {
     }
 
     private var followAccessLabel: String {
+        if music.usesSpotify { return artist + "，" + ArtistGrouping.countText(count) }
         if music.isFollowing(artist, catalogArtistID: catalogArtistID) {
             return artist + "，" + L("已关注") + "，" + ArtistGrouping.countText(count)
         }
@@ -6988,6 +7089,7 @@ struct LibrarySearchSheet: View {
     private var shownAlbums: [MusicCollection] {
         let _ = music.emptyAlbumRevision
         let list = scope == .albums ? albums : []
+        if music.usesSpotify { return list }
         let kept = ConfirmedEmptyAlbums.displayed(list)
         return SearchSoloAlbums.matching(kept, query: submitted)
     }
@@ -7192,7 +7294,9 @@ struct LibrarySearchSheet: View {
             // t585u: no keyboard hint, just empty space until a search is submitted
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if submitted.isEmpty {
-            if music.demoLibraryEnabled || recents.isEmpty {
+            if music.usesSpotify {
+                EmptyNotice(text: String(localized: "Albums and songs", table: "Spotify"))
+            } else if music.demoLibraryEnabled || recents.isEmpty {
                 EmptyNotice(text: L("搜索音乐") + "\n" + L("搜索专辑、歌单或歌曲。"))   // 310: was ContentUnavailableView
             } else {
                 List {
@@ -7246,7 +7350,7 @@ struct LibrarySearchSheet: View {
                     let (song, catalog) = item
                     HStack(spacing: 12) {
                         Button {
-                            OpenHaptic.fire()
+                            PlaybackHaptic.fire()
                             remember(song, catalog: catalog)
                             onPlay(song, shownSongs.map(\.0), catalog)
                         } label: {
@@ -7265,7 +7369,7 @@ struct LibrarySearchSheet: View {
                         .buttonStyle(.plain)
                         Menu {
                             Button {
-                                OpenHaptic.fire()
+                                PlaybackHaptic.fire()
                                 remember(song, catalog: catalog)
                                 onPlay(song, [song], catalog)
                             } label: {
@@ -7314,7 +7418,7 @@ struct LibrarySearchSheet: View {
     // MARK: recents
 
     private func push(_ hit: RecentHit) {
-        guard !music.demoLibraryEnabled else { return }
+        guard !music.usesSpotify, !music.demoLibraryEnabled else { return }
         var r = recents.filter { $0.id != hit.id }
         r.insert(hit, at: 0)
         recents = Array(r.prefix(12))
@@ -7329,7 +7433,7 @@ struct LibrarySearchSheet: View {
         case .playlist(let p):
             push(.init(kind: .playlist, rawID: p.id.rawValue, title: p.name, artist: p.curatorName ?? "Apple Music",
                        art: RecentHit.artURL(p.artwork), catalog: false))
-        case .librarySongs: break
+        case .station, .librarySongs: break
         }
     }
 
@@ -7339,7 +7443,8 @@ struct LibrarySearchSheet: View {
     }
 
     private func openRecent(_ hit: RecentHit) {
-        if hit.kind == .song { OpenHaptic.fire() }
+        guard !music.usesSpotify else { return }
+        if hit.kind == .song { PlaybackHaptic.fire() }
         push(hit)
         let mid = MusicItemID(hit.rawID)
         Task { @MainActor in
@@ -7375,6 +7480,10 @@ struct LibrarySearchSheet: View {
     }
 
     private func openAlbum(of song: Song, catalog: Bool) {
+        if music.usesSpotify {
+            if let album = music.spotifyCatalog?.collection(for: song) { go(album, album.id) }
+            return
+        }
         Task { @MainActor in
             guard let full = try? await song.with([.albums]), let a = full.albums?.first else { return }
             let c = MusicCollection.album(a, catalog: catalog)
@@ -7421,6 +7530,30 @@ struct LibrarySearchSheet: View {
         var topArtistID: String?
         var preferredSongIDs = Set<String>()
         var releaseRanks: [String: Int] = [:]
+        if music.usesSpotify {
+            // Spotify tracks already include their release. Keep the normal album-only
+            // shelf for inline searches without resolving these IDs through MusicKit.
+            do {
+                guard let catalog = music.spotifyCatalog else { searchFailed = true; return }
+                let result = try await catalog.search(term)
+                guard isCurrent() else { return }
+                local += result.albums.map { .album($0, catalog: false) }
+                songs = result.songs.map { ($0, false) }
+                let matcher = SearchSongAlbums.Matcher(normalizedQuery: q, aliases: [:])
+                for song in result.songs where matcher.matches(song) || result.albums.isEmpty {
+                    guard let album = catalog.collection(for: song) else { continue }
+                    local.append(album)
+                    releaseRanks[album.id] = 2
+                }
+            } catch {
+                guard isCurrent() else { return }
+                searchFailed = true
+            }
+            var seen = Set<String>()
+            albums = local.filter { seen.insert($0.id).inserted }
+            searchReleaseRanks = releaseRanks
+            return
+        }
         // Demo mode: only the bundled albums already in `collections`. Do not query or append the real library / catalog.
         if !demoMode {
             let libraryRequest = {
@@ -7637,7 +7770,8 @@ struct LibrarySearchSheet: View {
 
 /// 首页右上角齿轮打开的设置页。
 struct SettingsSheet: View {
-    @EnvironmentObject private var music: AppleMusicStore
+    // Hold the presenting service stable during dismissal.
+    let spotifyMode: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
@@ -7660,63 +7794,38 @@ struct SettingsSheet: View {
                 // chevron / arrow.up.right; small gray section headers. Colours stay system black / white.
                 LazyVStack(alignment: .leading, spacing: 0) {
                     SettingsHeader(L("音乐"))
-                    SettingsRow(icon: "MusicAppIcon", isAppIcon: true, title: "Apple Music", divider: false) {
-                        HStack(spacing: 6) {
-                            Text(authText).foregroundStyle(.secondary)
-                            SettingsChevron()   // t732u: every state is tappable now
+                    if spotifyMode {
+                        SpotifyMusicRows()
+                    } else {
+                        AppleMusicRows()
+                        SettingsHeader(L("单张专辑外观"))
+                        SettingsRow(icon: "text.alignleft", title: L("曲目样式"), divider: false) {
+                            Picker(L("曲目样式"), selection: $sleeveTrackStyle) {
+                                Text(L("黑体")).tag(SleeveTrackStyle.black)
+                                Text(L("黑体 · 色条")).tag(SleeveTrackStyle.strips)
+                                Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)
+                                Text(L("点阵体 · 熔融")).tag(SleeveTrackStyle.dots)
+                            }
+                            .pickerStyle(.menu)
+                            .menuOrder(.fixed)
+                            .labelsHidden()
+                            .tint(.secondary)
+                            .padding(.trailing, -10)
+                            .accessibilityIdentifier("settings.sleeveTrackStyle")
                         }
-                    } action: { authAction }
-                    .accessibilityIdentifier("settings.appleMusic")
-                    SettingsRow(icon: "SpotifyAppIcon", isAppIcon: true, title: "Spotify") {
-                        HStack(spacing: 6) {
-                            Text(L("请连接")).foregroundStyle(.secondary)
-                            SettingsChevron()
+                        SettingsRow(icon: Self.backgroundStyleIcon, title: L("专辑背景样式")) {
+                            Picker(L("专辑背景样式"), selection: $sleeveBackgroundStyle) {
+                                Text(L("网点")).tag(SleeveBackgroundStyle.halftone)
+                                Text(verbatim: "ASCII").tag(SleeveBackgroundStyle.ascii)
+                            }
+                            .pickerStyle(.menu)
+                            .menuOrder(.fixed)
+                            .labelsHidden()
+                            .tint(.secondary)
+                            .padding(.trailing, -10)
+                            .accessibilityIdentifier("settings.sleeveBackgroundStyle")
                         }
-                    } action: { openSpotify }
-                    .accessibilityIdentifier("settings.spotify")
-                    SettingsHeader(L("偏好"))
-                    SettingsRow(icon: "square.stack", title: L("专辑播完后接着播放下一张"), divider: false) {
-                        Toggle("", isOn: Binding(
-                            get: { music.autoNextAlbum },
-                            set: { music.setAutoNextAlbum($0) }
-                        )).labelsHidden().tint(Self.switchTint)
                     }
-                    SettingsRow(icon: "arrow.left.arrow.right.square", title: L("横滑专辑时播放第一首")) {
-                        Toggle("", isOn: Binding(
-                            get: { music.playFirstTrackOnAlbumSwipe },
-                            set: { music.setPlayFirstTrackOnAlbumSwipe($0) }
-                        )).labelsHidden().tint(Self.switchTint)
-                    }
-                    SettingsHeader(L("个性化设置"))
-                    SettingsRow(icon: "text.alignleft", title: L("字体样式"), divider: false) {
-                        Picker(L("字体样式"), selection: $sleeveTrackStyle) {
-                            Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)
-                            Text(L("黑色底点阵体")).tag(SleeveTrackStyle.dots)
-                            Text(L("黑体")).tag(SleeveTrackStyle.black)
-                            Text(L("彩色底黑体")).tag(SleeveTrackStyle.strips)
-                        }
-                        .pickerStyle(.menu)
-                        .menuOrder(.fixed)
-                        .labelsHidden()
-                        .tint(.secondary)
-                        .padding(.trailing, -10)
-                        .accessibilityIdentifier("settings.sleeveTrackStyle")
-                    }
-                    SettingsRow(icon: Self.backgroundStyleIcon, title: L("背景样式")) {
-                        Picker(L("背景样式"), selection: $sleeveBackgroundStyle) {
-                            Text(L("网点")).tag(SleeveBackgroundStyle.halftone)
-                            Text(verbatim: "ASCII").tag(SleeveBackgroundStyle.ascii)
-                        }
-                        .pickerStyle(.menu)
-                        .menuOrder(.fixed)
-                        .labelsHidden()
-                        .tint(.secondary)
-                        .padding(.trailing, -10)
-                        .accessibilityIdentifier("settings.sleeveBackgroundStyle")
-                    }
-
-                    // t741u: the app language uses iOS's per-app Language picker (Settings ▸ Side.A ▸ 语言), shown there
-                    // because the bundle has 2+ localizations (en, zh-Hans, zh-Hant).
                     SettingsHeader(L("通用"))
                     // 297: in-app language picker (跟随系统 + 8 languages, live switch, UserDefaults "vinyl.appLanguage")
                     SettingsRow(icon: "globe", title: L("语言"), divider: false) {
@@ -7733,10 +7842,7 @@ struct SettingsSheet: View {
                         .tint(.secondary)
                         .padding(.trailing, -10)
                     }
-                    SettingsRow(icon: "moon.zzz", title: L("睡眠定时")) {
-                        SleepTimerMenu(sleep: music.sleep, inSettings: true)
-                            .accessibilityIdentifier("settings.sleepTimer")
-                    }
+                    if !spotifyMode { AppleSleepRow() }
 
                     SettingsHeader(L("支持"))
                     SettingsRow(icon: "hand.thumbsup", title: L("写评价"), divider: false) { SettingsOutArrow() } action: { { requestReview() } }
@@ -7820,32 +7926,145 @@ struct SettingsSheet: View {
 
     static let switchTint = Color(uiColor: .systemGreen)
 
-    private func openSpotify() {
-        let app = URL(string: "spotify:")!
-        let login = URL(string: "https://accounts.spotify.com/login")!
-        openURL(UIApplication.shared.canOpenURL(app) ? app : login)
-    }
+    /// Both libraries share the same connection options.
+    private struct MusicRows: View {
+        @EnvironmentObject private var spotify: SpotifySession
+        @State private var confirmDisconnect = false
+        let appleConnected: Bool
+        let appleAction: (() -> Void)?
 
-    private var needsMusicConnection: Bool {
-        !music.authorized || (music.subscriptionKnown && !music.canPlayCatalog && music.albums.isEmpty)
-    }
+        var body: some View {
+            VStack(spacing: 0) {
+                SettingsRow(icon: "MusicAppIcon", isAppIcon: true, title: "Apple Music", divider: false) {
+                    status(appleConnected && !spotify.isConnected)
+                } action: { appleAction }
+                .accessibilityIdentifier("settings.appleMusic")
+                if MusicServiceOptions.showsSpotify {
+                    SpotifyLink { open in
+                        SettingsRow(icon: "SpotifyAppIcon", isAppIcon: true, title: "Spotify") {
+                            status(spotify.isConnected)
+                        } action: {
+                            { if spotify.isConnected { confirmDisconnect = true } else { open() } }
+                        }
+                        .accessibilityIdentifier("settings.spotify")
+                        .confirmationDialog(String(localized: "Disconnect Spotify?", table: "Spotify"),
+                                            isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                            Button(String(localized: "Disconnect", table: "Spotify"), role: .destructive) {
+                                spotify.disconnect()
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
-    private var authAction: (() -> Void)? {
-        switch music.authorization {
-        case .authorized where needsMusicConnection:
-            return { openURL(URL(string: "https://music.apple.com/")!) }
-        case .denied, .restricted, .authorized:   // t732u: 已连接 → iOS Settings, where access can be turned off
-            return { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
-        case .notDetermined:
-            return { Task { await music.connect() } }
-        default:
-            return nil
+        private func status(_ connected: Bool) -> some View {
+            HStack(spacing: 6) {
+                Text(connected ? L("已连接") : L("请连接")).foregroundStyle(.secondary)
+                SettingsChevron()
+            }
         }
     }
 
-    private var authText: String {
-        needsMusicConnection ? L("请连接") : L("已连接")
+    private struct AppleMusicRows: View {
+        @EnvironmentObject private var music: AppleMusicStore
+        @Environment(\.openURL) private var openURL
+
+        var body: some View {
+            MusicRows(appleConnected: !needsMusicConnection, appleAction: authAction)
+                .disabled(music.isConnecting)
+            SettingsHeader(L("偏好"))
+            SettingsRow(icon: "square.stack", title: L("专辑播完后接着播放下一张"), divider: false) {
+                Toggle("", isOn: Binding(
+                    get: { music.autoNextAlbum },
+                    set: { music.setAutoNextAlbum($0) }
+                )).labelsHidden().tint(SettingsSheet.switchTint)
+            }
+            SettingsRow(icon: "arrow.left.arrow.right.square", title: L("横滑专辑时播放第一首")) {
+                Toggle("", isOn: Binding(
+                    get: { music.playFirstTrackOnAlbumSwipe },
+                    set: { music.setPlayFirstTrackOnAlbumSwipe($0) }
+                )).labelsHidden().tint(SettingsSheet.switchTint)
+            }
+        }
+
+        private var needsMusicConnection: Bool {
+            !music.authorized || (music.subscriptionKnown && !music.canPlayCatalog && music.albums.isEmpty)
+        }
+
+        private var authAction: (() -> Void)? {
+            switch music.authorization {
+            case .authorized where needsMusicConnection:
+                return { openURL(URL(string: "https://music.apple.com/")!) }
+            case .denied, .restricted, .authorized:   // t732u: 已连接 → iOS Settings, where access can be turned off
+                return { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+            case .notDetermined:
+                return { Task { await music.connect() } }
+            default:
+                return nil
+            }
+        }
     }
+
+    private struct AppleSleepRow: View {
+        @EnvironmentObject private var music: AppleMusicStore
+
+        var body: some View {
+            SettingsRow(icon: "moon.zzz", title: L("睡眠定时")) {
+                SleepTimerMenu(sleep: music.sleep, inSettings: true)
+                    .accessibilityIdentifier("settings.sleepTimer")
+            }
+        }
+    }
+
+    /// Request Apple access on an explicit tap. A denied or cancelled request keeps Spotify active.
+    private struct SpotifyMusicRows: View {
+        @EnvironmentObject private var spotify: SpotifySession
+        @Environment(\.openURL) private var openURL
+        @Environment(\.scenePhase) private var phase
+        @State private var waitingForSettings = false
+        @State private var checking = false
+        @State private var failed = false
+
+        var body: some View {
+            MusicRows(appleConnected: false, appleAction: connectApple)
+                .disabled(checking)
+                .overlay { if checking { ProgressView() } }
+                .onChange(of: phase) { _, phase in
+                    guard waitingForSettings, phase == .active else { return }
+                    waitingForSettings = false
+                    checking = MusicAuthorization.currentStatus == .authorized
+                }
+                .task(id: checking) {
+                    guard checking else { return }
+                    defer { checking = false }
+                    do {
+                        guard try await AppleMusicStore.prepareConnection(), !Task.isCancelled else { return }
+                        spotify.disconnect()
+                    } catch is CancellationError { }
+                    catch { failed = true }
+                }
+                .alert("Apple Music", isPresented: $failed) {
+                    Button(L("重试"), action: connectApple)
+                    Button(L("取消"), role: .cancel) {}
+                } message: {
+                    Text(L("请检查 Apple Music 订阅或音乐资料库后重试。"))
+                }
+        }
+
+        private func connectApple() {
+            switch MusicAuthorization.currentStatus {
+            case .denied, .restricted:
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    waitingForSettings = true
+                    openURL(url) { opened in if !opened { waitingForSettings = false } }
+                }
+            default:
+                checking = true
+            }
+        }
+    }
+
     static var shortVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
     static var buildNumber: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     static var version: String {
@@ -7904,8 +8123,8 @@ private struct SettingsRow<Trailing: View>: View {
                         .accessibilityHidden(true)
                 } else {
                     Image(systemName: icon)
-                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(.primary)
+                        .font(.system(size: 15, weight: .regular))
                         .opacity(0.8)
                         .frame(width: 24)
                 }
@@ -8060,7 +8279,7 @@ final class TrackPrefetch {
     // A library warm has two stages. Detail and mini-player can use the saved
     // songs as soon as stage one finishes, while paging awaits the full list.
     private var libraryReads: [String: (fingerprint: String, task: Task<[Song], Error>)] = [:]
-    private var taskTokens: [String: UUID] = [:]
+    private var taskTokens: [String: (id: UUID, fingerprint: String)] = [:]
     private var boundedTasks = Set<String>()
     private var generation = 0
     private var activeReaders: [String: Int] = [:]
@@ -8088,14 +8307,28 @@ final class TrackPrefetch {
         playbackNextContext = key
         if let previous, previous != c?.id || key == nil { cancelUnusedPlaybackTask(previous) }
         guard let c, let key, key != pressureBlockedContext,
-              cached(c) == nil, tasks[c.id] == nil, activeReaders[c.id] == nil else { return }
+              cached(c) == nil, matchingTask(c) == nil, activeReaders[c.id] == nil else { return }
         _ = start(c, priority: .utility, maximumSongs: 100)
     }
 
     private func cancelUnusedPlaybackTask(_ id: String) {
         guard !windowIDs.contains(id), id != pinned, activeReaders[id] == nil else { return }
+        cancelTask(id)
+    }
+
+    private func cancelTask(_ id: String) {
         libraryReads.removeValue(forKey: id)?.task.cancel()
         tasks[id]?.cancel(); tasks[id] = nil; taskTokens[id] = nil; boundedTasks.remove(id)
+    }
+
+    // A refreshed mix keeps its ID. Never join last week's pending request.
+    private func matchingTask(_ c: MusicCollection) -> Task<[Song], Never>? {
+        guard let task = tasks[c.id] else { return nil }
+        guard taskTokens[c.id]?.fingerprint == fingerprint(c) else {
+            cancelTask(c.id)
+            return nil
+        }
+        return task
     }
 
     private func releasePlaybackNextForMemoryPressure() {
@@ -8112,7 +8345,7 @@ final class TrackPrefetch {
 
     /// Playback callers join prewarming instead of launching a duplicate songs request.
     func inFlight(_ c: MusicCollection) async -> [Song]? {
-        guard tasks[c.id] != nil else { return nil }
+        guard matchingTask(c) != nil else { return nil }
         let songs = await quick(c)
         return songs.isEmpty ? nil : songs
     }
@@ -8120,6 +8353,11 @@ final class TrackPrefetch {
     private var pendingPrefetched: Bool?
 
     private func fingerprint(_ c: MusicCollection) -> String {
+        if c.isPersonalMix {
+            // Some recommendation payloads omit the modification date.
+            let revision = c.mixLastModified?.timeIntervalSince1970 ?? floor(Date().timeIntervalSince1970 / 86_400)
+            return "mix|\(revision)|\(languageKey)"
+        }
         let count: Int
         if case .album(let album, _) = c { count = album.trackCount } else { count = 0 }
         return "\(c.isCatalog)|\(c.title)|\(c.artist)|\(c.releaseDate?.timeIntervalSince1970 ?? 0)|\(count)|\(languageKey)"
@@ -8128,14 +8366,14 @@ final class TrackPrefetch {
         "metadata-v2|\(AppLanguage.catalogLanguage)"
     }
     private func diskDescriptor(_ c: MusicCollection) -> TracklistCacheDescriptor? {
-        guard case .album(let album, catalog: true) = c, album.trackCount > 0,
+        guard !c.isSpotify, case .album(let album, catalog: true) = c, album.trackCount > 0,
               !DemoLibrary.isDemo(c) else { return nil }
         return TracklistCacheDescriptor(albumID: album.id.rawValue, title: album.title,
             artist: album.artistName, releaseDate: album.releaseDate, trackCount: album.trackCount,
             language: languageKey)
     }
     func cached(_ c: MusicCollection) -> [Song]? {
-        guard DemoLibrary.isDemo(c) || MusicAuthorization.currentStatus == .authorized,
+        guard c.isSpotify || DemoLibrary.isDemo(c) || MusicAuthorization.currentStatus == .authorized,
               fingerprints[c.id] == fingerprint(c), let songs = cache[c.id] else { return nil }
         order.removeAll { $0 == c.id }
         order.append(c.id)
@@ -8146,7 +8384,7 @@ final class TrackPrefetch {
             if let maximumSongs, hit.count > maximumSongs { return nil }
             return hit
         }
-        guard MusicAuthorization.currentStatus == .authorized, let descriptor = diskDescriptor(c) else { return nil }
+        guard let descriptor = diskDescriptor(c), MusicAuthorization.currentStatus == .authorized else { return nil }
         let generation = self.generation
         let songs = await TracklistDiskCache.shared.load(for: descriptor, generation: generation)
         guard generation == self.generation, !Task.isCancelled,
@@ -8157,7 +8395,7 @@ final class TrackPrefetch {
         return songs
     }
     func store(_ c: MusicCollection, _ songs: [Song]) {
-        guard !songs.isEmpty, DemoLibrary.isDemo(c) || MusicAuthorization.currentStatus == .authorized else { return }
+        guard !songs.isEmpty, c.isSpotify || DemoLibrary.isDemo(c) || MusicAuthorization.currentStatus == .authorized else { return }
         storeMemory(c, songs)
         if let descriptor = diskDescriptor(c), songs.count >= descriptor.trackCount {
             let generation = self.generation
@@ -8224,15 +8462,15 @@ final class TrackPrefetch {
                 activeReaders[id] = remaining > 0 ? remaining : nil
             }
         }
-        if case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) {
-            if tasks[id] == nil { _ = start(c) }
+        if !c.isSpotify, case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) {
+            if matchingTask(c) == nil { _ = start(c) }
             if let read = libraryReads[id], read.fingerprint == signature {
                 let songs = try await read.task.value
                 guard generation == self.generation, signature == fingerprint(c),
                       !Task.isCancelled else { throw CancellationError() }
                 return songs
             }
-        } else if let task = tasks[id] {
+        } else if let task = matchingTask(c) {
             let songs = await task.value
             guard generation == self.generation, signature == fingerprint(c),
                   !Task.isCancelled else { throw CancellationError() }
@@ -8245,14 +8483,15 @@ final class TrackPrefetch {
         let songs = try await c.songs()
         guard generation == self.generation, signature == fingerprint(c),
               !Task.isCancelled else { throw CancellationError() }
-        if c.isCatalog || DemoLibrary.isDemo(c) { store(c, songs) }
+        if c.isSpotify || c.isCatalog || DemoLibrary.isDemo(c) { store(c, songs) }
         return songs
     }
 
     func completedCatalog(_ c: MusicCollection, shown: [Song]) async -> [Song]? {
         if let full = cached(c), full.count >= shown.count { return full }
+        guard !c.isSpotify else { return nil }
         let generation = self.generation, signature = fingerprint(c)
-        if let task = tasks[c.id] {
+        if let task = matchingTask(c) {
             _ = await task.value
             guard generation == self.generation, signature == fingerprint(c), !Task.isCancelled else { return nil }
             if let full = cached(c), full.count >= shown.count { return full }
@@ -8277,7 +8516,7 @@ final class TrackPrefetch {
         }
         if let hit = await restored(c), fingerprint == self.fingerprint(c) { return hit }
         guard generation == self.generation, fingerprint == self.fingerprint(c), !Task.isCancelled else { return [] }
-        if let task = tasks[c.id] {
+        if let task = matchingTask(c) {
             let bounded = boundedTasks.contains(c.id)
             let songs = await task.value
             guard generation == self.generation, fingerprint == self.fingerprint(c), !Task.isCancelled else { return [] }
@@ -8292,15 +8531,16 @@ final class TrackPrefetch {
         }
         catch { return [] }
         guard generation == self.generation, fingerprint == self.fingerprint(c), !Task.isCancelled else { return [] }
-        if case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) { return songs }
+        if !c.isSpotify, case .album(_, catalog: false) = c, !DemoLibrary.isDemo(c) { return songs }
         store(c, songs)
         return songs
     }
 
     /// 342 (user t1159u): warm one album (the mini bar's now-playing) without touching the swipe window's tasks
     func warm(_ c: MusicCollection) {
+        guard !c.isStation else { return }
         pinned = c.id   // the swipe window's prefetch must not cancel this one
-        if cached(c) == nil && tasks[c.id] == nil { _ = start(c) }
+        if cached(c) == nil && matchingTask(c) == nil { _ = start(c) }
     }
     /// 342: the mini bar's album — never cancelled by `prefetch(_:)` when it falls outside the swipe window
     private var pinned: String?
@@ -8326,11 +8566,10 @@ final class TrackPrefetch {
     func prefetch(_ window: [MusicCollection], focusedID: String? = nil) {
         let keep = Set(window.map(\.id))
         windowIDs = keep
-        for (id, task) in tasks where !keep.contains(id) && id != pinned && id != playbackNextID && activeReaders[id] == nil {
-            libraryReads.removeValue(forKey: id)?.task.cancel()
-            task.cancel(); tasks[id] = nil; taskTokens[id] = nil; boundedTasks.remove(id)
+        for id in tasks.keys where !keep.contains(id) && id != pinned && id != playbackNextID && activeReaders[id] == nil {
+            cancelTask(id)
         }
-        for c in window where c.id != focusedID && cached(c) == nil && tasks[c.id] == nil { _ = start(c) }
+        for c in window where !c.isStation && c.id != focusedID && cached(c) == nil && matchingTask(c) == nil { _ = start(c) }
     }
 
     private func start(_ c: MusicCollection, priority: TaskPriority? = nil,
@@ -8340,11 +8579,11 @@ final class TrackPrefetch {
         let generation = self.generation
         let fingerprint = fingerprint(c)
         let token = UUID()
-        taskTokens[id] = token
+        taskTokens[id] = (token, fingerprint)
         if maximumSongs != nil { boundedTasks.insert(id) }
         let demo = DemoLibrary.isDemo(c)
         let initial: Task<[Song], Error>?
-        if maximumSongs == nil, !demo, case .album(_, catalog: false) = c {
+        if maximumSongs == nil, !demo, !c.isSpotify, case .album(_, catalog: false) = c {
             let read = Task(priority: priority) {
                 try Task.checkCancellation()
                 return try await c.songs()
@@ -8354,7 +8593,7 @@ final class TrackPrefetch {
         } else { initial = nil }
         let task = Task<[Song], Never>(priority: priority) { @MainActor in
             defer {
-                if self.taskTokens[id] == token {
+                if self.taskTokens[id]?.id == token {
                     self.libraryReads[id] = nil
                     self.tasks[id] = nil; self.taskTokens[id] = nil; self.boundedTasks.remove(id)
                 }
@@ -8376,14 +8615,14 @@ final class TrackPrefetch {
             do {
                 if let initial { library = try await initial.value }
                 else { library = try await c.songs() }
-                complete = c.isCatalog || demo
+                complete = c.isSpotify || c.isCatalog || demo
             }
             catch let partial as IncompleteTracklist { library = partial.songs }
             catch { library = [] }
             guard !Task.isCancelled, generation == self.generation,
                   fingerprint == self.fingerprint(c) else { return [] }
             var songs = library
-            if !demo, let fuller = await c.catalogSongs(librarySongs: library), fuller.count >= library.count {
+            if !demo, !c.isSpotify, let fuller = await c.catalogSongs(librarySongs: library), fuller.count >= library.count {
                 songs = fuller
                 complete = true
             }
@@ -8540,6 +8779,16 @@ struct FavoritesView: View {
     /// The close can still shrink to this case when it is the original album.
     private func openTile(_ c: MusicCollection) {
         guard !zm.presented else { return }
+        if c.isStation {
+            let request = music.reservePlaybackRequest()
+            Task {
+                await music.playStation(c, request: request)
+                guard music.isCurrentPlaybackRequest(request), music.playbackRequestAccepted else { return }
+                zm.nowPlayingCollection = c
+                zm.browseAutoplayID = nil
+            }
+            return
+        }
         let list = items
         CascadeOccluders.setPulled(c.id, in: list)
         zm.caseEntry = true
@@ -8552,8 +8801,8 @@ struct FavoritesView: View {
     }
     private func menu(_ c: MusicCollection) -> some View {
         AlbumMenuContent(c: c,
-                         isPlayingAlbum: music.hasCurrentTrack && (nowPlayingID == c.id ||
-                             music.currentAlbumTitle.caseInsensitiveCompare(c.title) == .orderedSame),   // 294 #12: id match too
+                         isPlayingAlbum: music.hasCurrentTrack && (c.matchesMixQueue(music.currentQueueCollection)
+                             ?? (nowPlayingID == c.id || music.currentAlbumTitle.caseInsensitiveCompare(c.title) == .orderedSame)),
                          showHide: false,      // 333 (user): no 从首页隐藏 in the 收藏 menu
                          showPin: false,
                          play: {
@@ -8801,7 +9050,16 @@ final class CaseMotionHaptics: @unchecked Sendable {
     }
 }
 
-/// 308: one medium impact the moment an album open starts; generator kept prepared so it lands on the tap.
+@MainActor enum PlaybackHaptic {
+    private static let impact = UIImpactFeedbackGenerator(style: .light)
+
+    static func fire() {
+        impact.impactOccurred(intensity: 0.45)
+        impact.prepare()
+    }
+}
+
+/// Medium impact for navigation and moving the case.
 @MainActor enum OpenHaptic {
     private static let gen: UIImpactFeedbackGenerator = { let g = UIImpactFeedbackGenerator(style: .medium); g.prepare(); return g }()
     static func prepare() { gen.prepare() }
@@ -9060,8 +9318,6 @@ final class TapSnapshotContainer: UIView {
 }
 
 
-/// t747u: frame-driven fallback for the open zoom — the analytic damped spring (response / dampingFraction, same as
-/// SwiftUI's spring) sampled once per display frame
 /// 342: a frame-driven linear 0 → 1 ramp (CADisplayLink 80–120 Hz, real elapsed time) for animations that must not be
 /// dropped (the jewel-case lid). One per channel; starting a channel stops the previous ramp on it (its `done` runs
 /// with finished = false), so it never fights the zoom's ZoomDriver.
@@ -9148,65 +9404,47 @@ final class NextFrameTicker: NSObject {
 @MainActor final class ZoomDriver: NSObject {
     private static var current: ZoomDriver?
     private var link: CADisplayLink?
-    private var t0: CFTimeInterval = 0
-    private var w0 = 0.0, zeta = 0.0, settle = 0.0
-    /// 342: an eased (bezier) timeline over `settle` instead of the spring
-    private var curve: UnitCurve?
+    private let t0 = CACurrentMediaTime()
+    private let curve: UnitCurve
+    private let settle: Double
     private var step: ((CGFloat) -> Bool)?
     private var done: (() -> Void)?
-    static func run(response: Double, damping: Double, settle: Double, step: @escaping (CGFloat) -> Bool, done: @escaping () -> Void) {
-        current?.stop()
-        let d = ZoomDriver()
-        d.w0 = 2 * .pi / response; d.zeta = damping; d.settle = settle
-        d.step = step; d.done = done; d.t0 = CACurrentMediaTime()
-        d.begin()
+
+    private init(curve: UnitCurve, duration: Double) {
+        self.curve = curve
+        settle = duration
     }
-    /// 342 (user: open / close felt 太直太愣): the zoom open on an ease curve (`Motion.zoomEase`) over the same
-    /// settle time — a soft start instead of the spring's 10 % in the first 25 ms, then the same long deceleration
+
     static func run(curve: UnitCurve, duration: Double, step: @escaping (CGFloat) -> Bool, done: @escaping () -> Void) {
         current?.stop()
-        let d = ZoomDriver()
-        d.curve = curve; d.settle = duration
-        d.step = step; d.done = done; d.t0 = CACurrentMediaTime()
-        d.begin()
-    }
-    private func begin() {
-        let d = self
+        let d = ZoomDriver(curve: curve, duration: duration)
+        d.step = step
+        d.done = done
         let l = CADisplayLink(target: d, selector: #selector(tick(_:)))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)   // 294: ProMotion
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         l.add(to: .main, forMode: .common)
         d.link = l
-        ZoomDriver.current = d
+        current = d
         OpenLog.log("ZoomDriver start: preferred 80/120/120, screen max \(UIScreen.main.maximumFramesPerSecond)fps")
     }
     private var stamps: [Int] = []
     private var lastTS: CFTimeInterval = 0
-    private func value(_ t: Double) -> Double {
-        if let curve { return curve.value(at: min(1, max(0, t / settle))) }
-        // 333 (crash): the mini-bar sheet (326) runs this with damping 1.0 → wd = 0 and (ζω₀ / wd)·sin(0) = ∞·0 = NaN,
-        // so `zoom` became NaN, the sheet's offset NaN, and SwiftUI aborted ("view origin is invalid: (0.0, nan)").
-        // Critically damped / overdamped springs get their own closed forms; the underdamped 0.97 zoom is unchanged.
-        if abs(1 - zeta) < 1e-6 {
-            return 1 - exp(-w0 * t) * (1 + w0 * t)
-        }
-        if zeta > 1 {
-            let s = w0 * (zeta * zeta - 1).squareRoot()
-            return 1 - exp(-zeta * w0 * t) * (cosh(s * t) + (zeta * w0 / s) * sinh(s * t))
-        }
-        let wd = w0 * (1 - zeta * zeta).squareRoot()
-        return 1 - exp(-zeta * w0 * t) * (cos(wd * t) + (zeta * w0 / wd) * sin(wd * t))
-    }
     @objc private func tick(_ l: CADisplayLink) {
-        if lastTS > 0, stamps.count < 120 { stamps.append(Int(((l.timestamp - lastTS) * 1000).rounded())) }
-        lastTS = l.timestamp
+        if OpenLog.on || ZoomLog.enabled {
+            if lastTS > 0, stamps.count < 120 { stamps.append(Int(((l.timestamp - lastTS) * 1000).rounded())) }
+            lastTS = l.timestamp
+        }
         let t = l.targetTimestamp - t0   // real elapsed time → same curve at 60 / 120 Hz and through dropped frames
         if t >= settle { summary("landed"); let d = done; stop(); d?(); return }
-        if step?(CGFloat(value(t))) == false { summary("stopped (closed / retargeted)"); stop() }
+        let progress = curve.value(at: min(1, max(0, t / settle)))
+        if step?(CGFloat(progress)) == false { summary("stopped (closed / retargeted)"); stop() }
     }
     private func summary(_ how: String) {
+        guard OpenLog.on || ZoomLog.enabled else { return }
         let total = Int((CACurrentMediaTime() - t0) * 1000)
         let worst = stamps.max() ?? 0
-        let fps = stamps.isEmpty ? 0 : Int(1000.0 / (Double(stamps.reduce(0, +)) / Double(stamps.count)))
+        let elapsed = stamps.reduce(0, +)
+        let fps = elapsed > 0 ? Int(1000.0 * Double(stamps.count) / Double(elapsed)) : 0
         OpenLog.log("ZoomDriver \(how): \(stamps.count + 1) frames, \(total)ms, worst \(worst)ms, ~\(fps)fps, link range \(link.map { "\($0.preferredFrameRateRange.minimum)/\($0.preferredFrameRateRange.maximum)/\($0.preferredFrameRateRange.preferred ?? 0)" } ?? "-") deltas=\(stamps)")
     }
     private func stop() {
@@ -10625,15 +10863,11 @@ struct JewelCaseCell<Cover: View>: View {
 
 // MARK: - detail jewel-case environment (all entries since 315; was the 313 crate-entry flag)
 
-private struct CrateCaseKey: EnvironmentKey { static let defaultValue = false }
-private struct DetailLiveKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
     /// 343 perf: the detail page is on screen (false while the always-mounted page is closed) → pause its clocks
-    var detailLive: Bool { get { self[DetailLiveKey.self] } set { self[DetailLiveKey.self] = newValue } }
-}
-extension EnvironmentValues {
+    @Entry var detailLive = true
     /// the detail sleeve is drawn as a CD jewel case whose lid opens with `pull` (JewelCaseOpen)
-    var crateCase: Bool { get { self[CrateCaseKey.self] } set { self[CrateCaseKey.self] = newValue } }
+    @Entry var crateCase = false
 }
 
 

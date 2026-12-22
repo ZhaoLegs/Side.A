@@ -304,7 +304,7 @@ actor OfficialCoverLookup {
     nonisolated func cachedURL(for id: String) -> URL? { map.cachedURL(for: id) }
 
     func resolve(_ query: OfficialCoverQuery) async throws -> OfficialCoverResult? {
-        guard !query.id.hasPrefix("playlist-"), !query.id.hasPrefix("library-songs"), !DemoLibrary.isDemoID(query.id),   // 343
+        guard !query.id.hasPrefix("station-"), !query.id.hasPrefix("album-spotify-"), !query.id.hasPrefix("playlist-"), !query.id.hasPrefix("library-songs"), !DemoLibrary.isDemoID(query.id),   // 343
               !OfficialCoverText.canonical(query.title).isEmpty,
               !OfficialCoverText.canonical(query.artist).isEmpty else { return nil }
         if let entry = map.entry(for: query) {

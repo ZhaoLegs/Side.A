@@ -39,7 +39,10 @@ assert ".id(presentationID)" in capsule and "value: presentationID" in capsule
 assert "reduceMotion ? .opacity" in capsule and "Motion.pull" in capsule
 assert "insertion: .scale(scale:" in capsule and "removal: .opacity" in capsule
 favorite = block(store, "func toggleLove(_ c:")
-assert favorite.count("actionFeedback.favoriteChanged(on)") == 2
+assert favorite.count("actionFeedback.favoriteChanged(on)") == 3
+spotify_favorite = block(favorite, "if usesSpotify {")
+assert "actionFeedback.favoriteChanged(on)" in spotify_favorite
+assert "HomeCache" not in spotify_favorite and "MusicDataRequest" not in spotify_favorite
 assert favorite.index("HomeCache.saveLoved(") < favorite.rindex("actionFeedback.favoriteChanged(on)") < favorite.index("MusicDataRequest(")
 swift = r"""
 import Foundation

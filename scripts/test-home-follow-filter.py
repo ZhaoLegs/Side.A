@@ -23,7 +23,8 @@ assert "let recents = catalog ? HomeOrder.dailyRecents(recentlyPlayed.filter(isA
 assert "groups: [topPins.filter(isAlbum), pin.filter(isAlbum), releases, libraryAlbums, recents, recs]" in rebuild
 assert "HomeFollowFilter.filter(recommended" not in rebuild
 assert "HomeFollowFilter.filter(recentlyPlayed" not in rebuild
-assert "groups: [decoded.filter { !hidden.contains($0.id) }]" in cache
+assert "let recommendations = HomeMixAvailability.displayed(decoded, hidden: hidden)" in cache
+assert "return !hidden.contains(item.id)" in cache and "groups: [recommendations, front, ordered]" in cache
 
 swift = r"""
 import Foundation

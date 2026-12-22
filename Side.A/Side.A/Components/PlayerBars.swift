@@ -135,7 +135,7 @@ struct NextTrackButton: View {
     let action: () -> Void
     var body: some View {
         Button {
-            OpenHaptic.fire()
+            PlaybackHaptic.fire()
             action()
         } label: {
             Image(systemName: "forward.fill")
@@ -512,13 +512,7 @@ enum MiniBar {
 }
 
 /// Global frame of the detail-page waveform capsule, so the page-wide album swipe can ignore drags that start inside it.
-enum WaveformScrubFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero { value = next }
-    }
-}
+enum WaveformScrubFrameKey: NonzeroFramePreference {}
 
 /// Use points for the fractional stroke. Drawing and feedback share the same fixed centres.
 private struct WaveformAxis {

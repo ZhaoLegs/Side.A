@@ -46,6 +46,7 @@ enum DemoLibrary { static func isDemo(_ c: MusicCollection) -> Bool { c.title ==
     static var catalogWaiting: CheckedContinuation<Void, Never>?
 }
 enum MusicCollection: Sendable {
+    var isSpotify: Bool { id.hasPrefix("spotify-") }
     case album(Album, catalog: Bool)
     case playlist
     case librarySongs([Song])
@@ -59,6 +60,9 @@ enum MusicCollection: Sendable {
     }
     var artist: String { "Artist" }
     var releaseDate: Date? { nil }
+    var isStation: Bool { false }
+    var isPersonalMix: Bool { false }
+    var mixLastModified: Date? { nil }
     var isCatalog: Bool {
         if case .album(_, let catalog) = self { return catalog }
         return false
@@ -81,6 +85,9 @@ enum MusicCollection: Sendable {
     }
 }
 """ + cache + prefetch + r"""
+extension TrackPrefetch {
+    func allowsDiskCache(_ collection: MusicCollection) -> Bool { diskDescriptor(collection) != nil }
+}
 @MainActor func run() async {
     let album = Album(id: MusicItemID(rawValue: "catalog"), title: "Title", trackCount: 2)
     let c = MusicCollection.album(album, catalog: true)
@@ -147,7 +154,17 @@ enum MusicCollection: Sendable {
     let coldDemo = TrackPrefetch()
     _ = await coldDemo.quick(demo)
     precondition(coldDemo.cached(demo) == songs, "A first direct demo page read must seed its cache")
+    let spotifyAlbum = Album(id: MusicItemID(rawValue: "spotify-album-123"), title: "Release", trackCount: 2)
+    let spotify = MusicCollection.album(spotifyAlbum, catalog: false)
+    let spotifyCache = TrackPrefetch()
+    Reads.count = 0; Reads.catalogCount = 0
+    spotifyCache.warm(spotify)
+    let remote = await spotifyCache.quick(spotify)
+    precondition(spotifyCache.cached(spotify) == remote && remote == songs && Reads.count == 1 && Reads.catalogCount == 0,
+                 "Spotify tracks must share one memory read and never request Apple catalog completion")
     MusicAuthorization.currentStatus = .authorized
+    precondition(!spotifyCache.allowsDiskCache(.album(spotifyAlbum, catalog: true)),
+                 "Apple Music authorization must not let Spotify metadata enter the disk cache")
     let lru = TrackPrefetch()
     let albums = (0...61).map {
         MusicCollection.album(Album(id: MusicItemID(rawValue: "lru-\($0)"), title: "LRU \($0)",

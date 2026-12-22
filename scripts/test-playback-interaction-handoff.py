@@ -28,7 +28,8 @@ assert "recentlyPlayed = []" not in recent, "Transient recent-play errors must r
 assert "MusicRequestFailure.isCancellation" in recent, "URL cancellation must not produce a recent-play alert"
 assert "item.preferredForwardBufferDuration = 2" in store, "Demo startup must not request a 30-second buffer"
 assert "self?.failed(item: item)" in store, "A replaced demo item must not fail the new stream"
-assert "if music.isCurrentPlaybackRequest(request) { music.finishPlaybackFeedback(accepted: accepted) }" in blocks.block(library, "private var miniSuggestion:"), \
+assert "music.playHomeTrack(in: c" in blocks.block(library, "private var miniSuggestion:") and \
+    "if isCurrentPlaybackRequest(request) { finishPlaybackFeedback(accepted: false) }" in blocks.block(store, "func playHomeTrack("), \
     "A cold-launch tracklist failure must restore the Play button"
 assert blocks.block(bars, "struct MiniPlayer: View").count("SystemPlaybackButton(") == 1, \
     "Track arrival must retain the tapped home button and its feedback state"

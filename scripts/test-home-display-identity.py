@@ -7,7 +7,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 source = (root / "Side.A/Side.A/AppleMusicStore.swift").read_text()
 required = [
-    "publishHomeDisplay(Self.uniqueItems(topPinsFirst(fresh)))",
+    "publishHomeDisplay(Self.uniqueItems(mixes + topPinsFirst(fresh)))",
     "let displayChanged = rebuildHome()",
     "if firstHomeLoad || displayChanged",
     "if demoPlaying && !hasCurrentTrack",

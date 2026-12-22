@@ -15,9 +15,11 @@ sheet_start = source.index("private func openAsSheet")
 sheet_end = source.index("\n    }", sheet_start)
 sheet = source[sheet_start:sheet_end]
 
+store = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/AppleMusicStore.swift").read_text()
+home_play = store.split("func playHomeTrack(", 1)[1].split("private static func homeRecording", 1)[0]
 reader = source.split("func firstSongs(", 1)[1].split("func completedCatalog(", 1)[0]
 checks = {
-    "mini_and_detail_share_initial_read": "TrackPrefetch.shared.firstSongs(c)" in mini
+    "mini_and_detail_share_initial_read": "music.playHomeTrack(in: c" in mini and "TrackPrefetch.shared.firstSongs(album)" in home_play
     and "TrackPrefetch.shared.firstSongs(collection)" in open
     and "if let hit = cached(c)" in reader,
     "direct_detail_load_caches_before_publishing_rows": "store(c, songs)" in reader
@@ -29,7 +31,7 @@ checks = {
     and "collectionSongs = TrackPrefetch.shared.cached(collection)" in open,
     "crate_open_publishes_rows_before_waiting_to_play": open.index("collectionSongs = songs")
     < open.index("await waitForLanding()"),
-    "library_partial_rows_not_promoted": "if c.isCatalog || DemoLibrary.isDemo(c) { store(c, songs) }" in reader,
+    "library_partial_rows_not_promoted": "if c.isSpotify || c.isCatalog || DemoLibrary.isDemo(c) { store(c, songs) }" in reader,
 }
 
 failed = [name for name, passed in checks.items() if not passed]

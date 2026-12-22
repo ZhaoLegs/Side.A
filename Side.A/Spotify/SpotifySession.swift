@@ -45,11 +45,26 @@ final class SpotifySession: ObservableObject {
     private var generation = UUID()
     private var retryAt = Date.distantPast
     private static let callback = "sidea-spotify://oauth/callback"
+    private static let requestedScope = "user-library-read user-read-playback-state user-modify-playback-state user-read-recently-played app-remote-control"
 
     private struct Tokens: Codable {
         let access: String
         let refresh: String
         let expires: Date
+        // Older releases stored only the three original permissions.
+        let scope: String?
+    }
+
+    func hasPermission(_ scope: String) -> Bool {
+        tokens?.scope?.split(separator: " ").contains(Substring(scope)) == true
+    }
+
+    func appRemoteCredentials() async throws -> (clientID: String, redirect: URL, accessToken: String) {
+        let account = generation
+        let access = try await accessToken(replacing: nil)
+        try Task.checkCancellation()
+        guard account == generation else { throw CancellationError() }
+        return (clientID, URL(string: Self.callback)!, access)
     }
 
     init(clientID: String, credentials: SpotifyCredentialStore, authorize: @escaping Authorization,
@@ -65,15 +80,16 @@ final class SpotifySession: ObservableObject {
         }
     }
 
-    func connect() async throws {
+    func connect(renewingAccess: Bool = false) async throws {
         try Task.checkCancellation()
         guard isConfigured else { throw Failure.notConfigured }
-        if isConnected { return }
+        if isConnected && !renewingAccess { return }
         if let login { return try await login.value }
         guard Date() >= retryAt else { throw Failure.http(429) }
         let account = generation
         let task = Task {
             defer { if account == generation { login = nil } }
+            try Task.checkCancellation()
             let verifier = Self.base64URL(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
             let state = UUID().uuidString
             let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
@@ -82,7 +98,7 @@ final class SpotifySession: ObservableObject {
                 URLQueryItem(name: "client_id", value: clientID),
                 URLQueryItem(name: "response_type", value: "code"),
                 URLQueryItem(name: "redirect_uri", value: Self.callback),
-                URLQueryItem(name: "scope", value: "user-library-read user-read-playback-state user-modify-playback-state"),
+                URLQueryItem(name: "scope", value: Self.requestedScope),
                 URLQueryItem(name: "state", value: state),
                 URLQueryItem(name: "code_challenge_method", value: "S256"),
                 URLQueryItem(name: "code_challenge", value: challenge)
@@ -90,8 +106,17 @@ final class SpotifySession: ObservableObject {
             let result = try await authorize(url.url!)
             try Task.checkCancellation()
             let code = try Self.code(from: result, state: state)
-            _ = try await exchange(["grant_type": "authorization_code", "code": code,
-                                    "redirect_uri": Self.callback, "code_verifier": verifier])
+            let candidate = try await exchange(["grant_type": "authorization_code", "code": code,
+                                                "redirect_uri": Self.callback, "code_verifier": verifier])
+            try await verifyLibraryAccess(candidate.access)
+            try store(candidate, for: account)
+            if renewingAccess {
+                // In-flight requests from the previous grant must not overwrite the new one.
+                generation = UUID()
+                refresh?.cancel()
+                refresh = nil
+                login = nil
+            }
         }
         login = task
         try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -106,6 +131,19 @@ final class SpotifySession: ObservableObject {
         tokens = nil
         try? credentials.save(nil)
         isConnected = false
+    }
+
+    // Spotify checks the app's user allowlist on Web API requests, after OAuth.
+    // Keep the new tokens local until a real library response arrives, even for an empty library.
+    private func verifyLibraryAccess(_ access: String) async throws {
+        let url = URL(string: "https://api.spotify.com/v1/me/albums?limit=1")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        if response.statusCode == 401 { throw Failure.signedOut }
+        guard response.statusCode == 200 else { throw Failure.http(response.statusCode) }
+        guard let page = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              page["items"] is [Any] else { throw Failure.invalidResponse }
     }
 
     func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
@@ -163,7 +201,10 @@ final class SpotifySession: ObservableObject {
         let task = Task {
             defer { if account == generation { refresh = nil } }
             do {
-                return try await exchange(["grant_type": "refresh_token", "refresh_token": tokens.refresh])
+                let updated = try await exchange(["grant_type": "refresh_token", "refresh_token": tokens.refresh],
+                                                 previousRefresh: tokens.refresh)
+                try store(updated, for: account)
+                return updated.access
             } catch Failure.signedOut {
                 if account == generation { disconnect() }
                 throw Failure.signedOut
@@ -173,11 +214,12 @@ final class SpotifySession: ObservableObject {
         return try await task.value
     }
 
-    private func exchange(_ fields: [String: String]) async throws -> String {
+    private func exchange(_ fields: [String: String], previousRefresh: String? = nil) async throws -> Tokens {
         struct Response: Decodable {
             let accessToken: String
             let refreshToken: String?
             let expiresIn: TimeInterval
+            let scope: String?
         }
         var request = URLRequest(url: URL(string: "https://accounts.spotify.com/api/token")!, timeoutInterval: 20)
         request.httpMethod = "POST"
@@ -196,14 +238,19 @@ final class SpotifySession: ObservableObject {
             throw Failure.http(response.statusCode)
         }
         let result = try decoder.decode(Response.self, from: data)
-        guard let refresh = result.refreshToken ?? tokens?.refresh, !refresh.isEmpty,
+        guard let refresh = result.refreshToken ?? previousRefresh, !refresh.isEmpty,
               !result.accessToken.isEmpty, result.expiresIn > 0 else { throw Failure.invalidResponse }
-        let saved = Tokens(access: result.accessToken, refresh: refresh,
-                           expires: Date().addingTimeInterval(result.expiresIn))
+        let scope = result.scope ?? (previousRefresh == nil ? Self.requestedScope : tokens?.scope)
+        return Tokens(access: result.accessToken, refresh: refresh,
+                      expires: Date().addingTimeInterval(result.expiresIn), scope: scope)
+    }
+
+    private func store(_ saved: Tokens, for account: UUID) throws {
+        try Task.checkCancellation()
+        guard account == generation else { throw CancellationError() }
         try credentials.save(JSONEncoder().encode(saved))
         tokens = saved
         if !isConnected { isConnected = true }
-        return saved.access
     }
 
     private static func base64URL(_ data: Data) -> String {

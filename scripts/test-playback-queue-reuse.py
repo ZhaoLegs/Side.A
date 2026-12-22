@@ -15,6 +15,7 @@ markers = [
     "private struct PlaybackQueueContext", "private struct PreparedPlaybackQueue",
     "private func invalidatePlaybackQueue", "private func rememberPreparedQueue",
     "private func reusePlaybackQueue", "private func startPlaybackQueue",
+    "private var isStationQueue:", "func playStation(",
     "private func playSubmittedSong", "private func retryQueuePreparation",
     "private func prepareTimedOutQueue", "private func matchesPlaybackEntry",
     "private static func alternateSongID", "private func playbackAlreadyStarted",
@@ -28,8 +29,17 @@ swift = r"""
 import Foundation
 typealias MusicItemID = String
 struct Song: Equatable { let id: String; var playParameters: [String:String]? = [:] }
+struct Station { let id: String; var playParameters: Int? = 1 }
+enum MusicCollection {
+    case album(String), station(Station)
+    var id: String {
+        switch self { case .album(let id): return id; case .station(let station): return station.id }
+    }
+    var title: String { id }
+}
 func L(_ s: String) -> String { s }
-enum PlaybackAudioSession { static func activate() throws {} }
+enum PlaybackAudioSession { static func activate(alreadyPlaying: Bool = false) throws {} }
+enum PlaybackFailureLog { static func record(_ error: Error, stage: String) {} }
 enum MusicPlayer {
     enum RepeatMode { case none, one, all }
     final class Queue {
@@ -54,6 +64,10 @@ extension MusicPlayer.Queue.Entry {
         }
         var currentEntry: MusicPlayer.Queue.Entry?
         var hasExplicitStart = false
+        init(for stations: [Station]) {
+            entries = stations.map { .init(id: "entry-" + $0.id, item: nil, transientItem: $0) }
+            currentEntry = entries.first
+        }
         init(for songs: [Song], startingAt song: Song?) {
             hasExplicitStart = song != nil
             entries = songs.map { .init(id: "entry-\($0.id)", item: .song($0), transientItem: nil) }
@@ -95,6 +109,7 @@ extension MusicPlayer.Queue.Entry {
     var prepareFailure: Error?
     var onPrepare: (() -> Void)?
     func stop() { state.playbackStatus = .stopped }
+    func pause() { state.playbackStatus = .stopped }
     func prepareToPlay() async throws {
         preparations += 1
         preparedIDs.append(queue.entries.compactMap(\.songID))
@@ -124,13 +139,15 @@ extension MusicPlayer.Queue.Entry {
     func restartCurrentEntry() { restarts += 1 }
 }
 @MainActor final class Store {
+    let usesSpotify = false
+    var stationQueueGeneration: Int?
     var player = ApplicationMusicPlayer()
     var preparedQueue: PreparedPlaybackQueue?
     var playbackQueueContext = PlaybackQueueContext(fromCatalog: true, collectionID: "album", favorites: false)
     var queueGeneration = 0
     var queueOwnerEntryIDs = Set<String>()
-    var queueOwner: String?
-    var queueOwnerCollection: String?
+    var queueOwner: (id: String, title: String, favorites: Bool)?
+    var queueOwnerCollection: MusicCollection?
     var queueOwnerSongIDs = Set<String>()
     var appendedNext: Int?
     var endArmed = false
@@ -144,11 +161,76 @@ extension MusicPlayer.Queue.Entry {
     var authorized = true
     var playMode = 0
     enum SleepMode { case off, album }
-    struct Sleep { var mode = SleepMode.off }
+    struct Sleep { var mode = SleepMode.off; mutating func cancel() { mode = .off } }
     var sleep = Sleep()
     var autoNextAlbum = true
     func applyCrossfade() {}
+    struct Demo { var active = false; mutating func stop() { active = false } }
+    var demoAudio = Demo(), demoUnavailable = false
+    var currentQueueCollection: MusicCollection? { queueOwnerCollection }
+    var isPreparing = false, hasCurrentTrack = true, hasNextTrack = false, hasNextKey = ""
+    var canPlayCatalog = true, subscriptionKnown = true, playbackDisplayDismissed = false
+    var playbackPauseRequested = false, memoryCleared = false, toggled = false
+    var pendingSkips = [Bool]()
+    var errorMessage: String?, accepted: Bool?
+    func syncPlayback() {}
+    func finishPlaybackFeedback(accepted: Bool) { self.accepted = accepted }
+    func reservePlaybackRequest() -> Int { playbackErrorRequest += 1; return playbackErrorRequest }
+    func releasePlaybackRequest(_ request: Int) {}
+    func waitForPlaybackRequest(_ request: Int) async -> Bool { isCurrentPlaybackRequest(request) }
+    func togglePlayback(request: Int?) async { toggled = true }
+    func refreshSubscription() async throws {}
+    func clearPlaybackMemory() { memoryCleared = true }
+    func reportPlaybackFailure(_ error: Error, action: String, songID: String?, request: Int,
+                               activatingAudio: Bool) { errorMessage = action }
 """ + methods + r"""
+}
+@MainActor func checkStation(_ songs: [Song]) async throws {
+    let store = Store()
+    try await store.startPlaybackQueue(songs, startingAt: songs[0])
+    precondition(store.preparedQueue != nil)
+    store.playMode = 2
+    store.applyPlayMode()
+    store.sleep.mode = .album
+    store.appendedNext = 1
+    let station = MusicCollection.station(.init(id: "radio"))
+    await store.playStation(station)
+    let queue = store.player.queue
+    precondition((queue.currentEntry?.transientItem as? Station)?.id == "radio")
+    precondition(store.accepted == true && store.queueOwner?.id == "radio" && store.isStationQueue)
+    precondition(store.preparedQueue == nil && store.appendedNext == nil && store.memoryCleared)
+    precondition(store.hasNextTrack && store.sleep.mode == .off && store.player.shuffleAtAssignment == .off)
+    store.applyPlayMode()
+    precondition(store.player.state.shuffleMode == .off && store.player.state.repeatMode == MusicPlayer.RepeatMode.none)
+    await store.playStation(station)
+    precondition(store.toggled && store.player.queue === queue)
+    try await store.startPlaybackQueue(songs, startingAt: songs[0])
+    precondition(!store.isStationQueue && store.player.state.shuffleMode == .songs && store.preparedQueue != nil)
+
+    let denied = Store()
+    denied.canPlayCatalog = false
+    await denied.playStation(station)
+    precondition(denied.player.plays == 0 && !denied.isStationQueue && denied.errorMessage != nil)
+    let failed = Store()
+    failed.player.failNext = true
+    await failed.playStation(station)
+    precondition(failed.errorMessage != nil && failed.queueOwner == nil && !failed.memoryCleared)
+    let invalidated = Store()
+    invalidated.player.duringPlay = { invalidated.invalidatePlaybackQueue() }
+    await invalidated.playStation(station)
+    precondition(invalidated.queueOwner == nil && !invalidated.isStationQueue && !invalidated.memoryCleared)
+    let superseded = Store()
+    superseded.player.duringPlay = { superseded.playbackErrorRequest += 1 }
+    await superseded.playStation(station)
+    precondition(superseded.queueOwner == nil && !superseded.memoryCleared && superseded.accepted == nil)
+    let paused = Store()
+    paused.player.duringPlay = {
+        paused.player.state.playbackStatus = .playing
+        paused.playbackErrorRequest += 1
+        paused.playbackPauseRequested = true
+    }
+    await paused.playStation(station)
+    precondition(paused.queueOwner?.id == "radio" && paused.player.state.playbackStatus == .stopped)
 }
 @MainActor func checkTimedOutPreparation(_ songs: [Song]) async {
     let domain = "MPMusicPlayerControllerErrorDomain"
@@ -232,6 +314,7 @@ extension MusicPlayer.Queue.Entry {
 @MainActor func run() async throws {
     let store = Store()
     let songs = [Song(id: "one"), Song(id: "two"), Song(id: "three")]
+    try await checkStation(songs)
     await checkTimedOutPreparation(songs)
     for (list, i) in [(songs, 0), (songs, 1), (songs, 2), ([songs[0]], 0), (songs + [songs[0]], 1)] {
         let recover = Store()
@@ -330,8 +413,8 @@ extension MusicPlayer.Queue.Entry {
     } catch is CancellationError {}
     precondition(superseded.player.preparations == 1 && superseded.player.plays == 0)
     let rejected = Store()
-    rejected.queueOwner = "old"
-    rejected.queueOwnerCollection = "old"
+    rejected.queueOwner = ("old", "old", false)
+    rejected.queueOwnerCollection = .album("old")
     rejected.queueOwnerSongIDs = ["old-track"]
     rejected.queueOwnerEntryIDs = ["old-entry"]
     rejected.player.failNext = true

@@ -17,7 +17,7 @@ def block(source, marker):
     return motion.block(source, marker).replace("private ", "")
 
 production = "\n".join(block(library, marker) for marker in [
-    "private enum HomeAlbumSort", "private final class HomeAlbumItemsCache",
+    "private enum HomeAlbumScope", "private enum HomeAlbumSort", "private final class HomeAlbumItemsCache",
     "private final class HomeSortTimelineCache", "struct HomeTimelineNode",
 ])
 if "private struct HomeAlphabeticalKey" in library:
@@ -38,6 +38,9 @@ enum AppLanguage { static var resolved = "zh-Hans" }
 var groupingReads = 0
 struct MusicCollection {
     let id: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
     var title: String
     var artist: String
     var releaseDate: Date?
@@ -93,6 +96,26 @@ for sort in [HomeAlbumSort.artist, .year, .addedDate, .title, .title] {
 }
 let numeric = [MusicCollection(id: "10", title: "Album 10", artist: "Artist", releaseDate: nil, libraryAddedDate: nil),
                MusicCollection(id: "2", title: "Album 2", artist: "Artist", releaseDate: nil, libraryAddedDate: nil)]
+check(HomeAlbumScope(rawValue: "recommended") == nil, "Removed scopes fall back to All")
+let radio = MusicCollection(id: "station", isStation: true, title: "Discovery Station", artist: "Apple Music",
+                            releaseDate: nil, libraryAddedDate: nil)
+let mixes = [radio] + ["Z", "A"].map {
+    MusicCollection(id: "mix-" + $0, isPersonalMix: true, title: $0, artist: "Apple Music",
+                    releaseDate: nil, libraryAddedDate: nil)
+}
+for sort in [HomeAlbumSort.addedDate, .artist, .title, .year] {
+    let albums = HomeAlbumItemsCache().items(source: items, sort: sort, revision: 2)
+    let shelf = cache.items(source: mixes + items, sort: sort, revision: 3, pinnedIDs: [items[0].id]) { releases in
+        check(!releases.contains(where: \.isPersonalRecommendation), "Stations and mixes must not merge into ordinary singles")
+        return releases
+    }
+    check(shelf.map(\.id) == (mixes + albums).map(\.id), "Mixes keep Apple order ahead of the sorted releases")
+    let nodes = labels.nodes(for: shelf, sort: sort, revision: 3, artistName: { $0.artist })
+    check(nodes.first?.collectionID == mixes.first?.id && nodes.dropFirst().first?.firstIndex == mixes.count,
+          "The timeline must reach the first mix and the first album separately")
+}
+check(cache.items(source: mixes + items, sort: .title, revision: 3, followedArtistNames: ["a": "Apple Music"],
+                  scope: .followed).isEmpty, "Artist-only scope excludes mixes even if a name matches")
 check(cache.items(source: numeric, sort: .title, revision: 20).map(\.id) == ["2", "10"],
       "natural numeric title order must remain intact")
 var newer = items[1]

@@ -6,7 +6,9 @@ import sys
 source = (Path(__file__).resolve().parents[1] / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 checks = {
-    "track_list_frame_key_exists": "enum TrackListSwipeFrameKey: PreferenceKey" in source,
+    "track_list_frame_key_exists": "enum TrackListSwipeFrameKey: NonzeroFramePreference" in source
+    and "protocol NonzeroFramePreference: PreferenceKey where Value == CGRect" in source
+    and "if next != .zero { value = next }" in source,
     "track_list_frame_is_stored": "@State private var trackListHitFrame: CGRect = .zero" in source,
     "scroll_view_reports_global_frame": "TrackListSwipeFrameKey.self" in source
     and "value: geo.frame(in: .global)" in source,

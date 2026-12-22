@@ -28,6 +28,7 @@ methods = "\n".join(blocks.block(detail, marker).replace("private ", "") for mar
 ])
 swift = r"""
 import Foundation
+@MainActor enum PlaybackHaptic { static func fire() {} }
 typealias MusicItemID = String
 struct Song: Equatable { let id: String }
 struct MusicCollection { let id: String; var isCatalog = true }

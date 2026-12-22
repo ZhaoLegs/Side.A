@@ -7,23 +7,21 @@ import CoreImage
 import LinkPresentation
 import AVFoundation
 
-/// 上报封套在 "library" 坐标空间中的位置，供 zoom 转场计算终点。
-struct SleeveFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
+/// Keep the last measured frame when a sibling has no measurement yet.
+protocol NonzeroFramePreference: PreferenceKey where Value == CGRect {}
+extension NonzeroFramePreference {
+    static var defaultValue: CGRect { .zero }
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if next != .zero { value = next }
     }
 }
 
+/// 上报封套在 "library" 坐标空间中的位置，供 zoom 转场计算终点。
+struct SleeveFrameKey: NonzeroFramePreference {}
+
 /// Global song-list frame. The detail album pager ignores drags that start here.
-private enum TrackListSwipeFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero { value = next }
-    }
-}
+private enum TrackListSwipeFrameKey: NonzeroFramePreference {}
 
 struct AlbumDetailView: View {
     /// Reuse the shared song buffer on redraw. A metadata refresh with the
@@ -325,7 +323,6 @@ struct AlbumDetailView: View {
     @State private var dragPeek = false
     /// t379u: invisible value whose spring completion releases the rows after a paging swap (see commitSwipe)
     @State private var rowGate: Double = 0
-    @State private var coverPlayTick = 0   // 301
     @State private var coverPlaybackFeedback = PlaybackButtonFeedback()
     @State private var followTick = 0      // t598u: haptic trigger
     /// t660u: just followed from the cover button → keep it (checkmark) briefly, then fade it out
@@ -359,6 +356,7 @@ struct AlbumDetailView: View {
     private var backTracks: CaseTrackPage? {
         // Real collections can share the fallback cover name with the demo.
         // Resolve the track against this album on every queue or catalog update.
+        guard canMatchCurrentSong else { return CaseTrackPage(songs, playingIndex: nil) }
         let version = currentVersionID
         let playing = collection == nil && music.demoCoverName == coverName
             ? music.demoTrack : songs?.firstIndex(where: { song in version.map { $0 == song.id } ?? music.isCurrent(song) })
@@ -438,7 +436,7 @@ struct AlbumDetailView: View {
     /// Several remixes can share the exact MusicKit title and artist. Prefer the
     /// player identifiers before using the normal library/catalog name fallback.
     private var currentVersionID: MusicItemID? {
-        guard !singleVersionAlbums.isEmpty, music.hasCurrentTrack else { return nil }
+        guard !singleVersionAlbums.isEmpty, music.hasCurrentTrack, canMatchCurrentSong else { return nil }
         if let id = music.currentSongID, singleVersionAlbums[id] != nil { return id }
         if let id = music.currentCatalogID, singleVersionAlbums[id] != nil { return id }
         if let id = music.currentSongCatalogID, singleVersionAlbums[id] != nil { return id }
@@ -456,7 +454,8 @@ struct AlbumDetailView: View {
     private var lyricsSong: Song? {
         guard let songs, !songs.isEmpty else { return nil }
         if let id = currentVersionID, let version = songs.first(where: { $0.id == id }) { return version }
-        return LyricsTarget.index(count: songs.count, isCurrent: { music.isCurrent(songs[$0]) },
+        let matchesQueue = canMatchCurrentSong
+        return LyricsTarget.index(count: songs.count, isCurrent: { matchesQueue && music.isCurrent(songs[$0]) },
                                   playable: { songs[$0].playParameters != nil }).map { songs[$0] }
     }
 
@@ -1096,7 +1095,8 @@ struct AlbumDetailView: View {
     static let edgeZone: CGFloat = 28
     /// t598u: album whose artist the follow button toggles (albums only, authorised)
     private var followTarget: MusicCollection? {
-        guard music.authorized, let c = actionCollection, case .album = c else { return nil }
+        guard music.authorized, !music.usesSpotify, let c = actionCollection, !c.isSpotify,
+              case .album = c else { return nil }
         return c
     }
 
@@ -1368,7 +1368,6 @@ struct AlbumDetailView: View {
                                           autoplayPending: autoplayPending) {
                     requestCoverPlayback()
                 }
-                .sensoryFeedback(.impact(weight: .light), trigger: coverPlayTick)
                 .opacity(lyricsMode || closing ? 0 : (sheetShow ? 1 : min(chromeIn, followAlpha)) * (canPlay || autoplayPending ? 1 : 0.4))
                 .animation(.easeOut(duration: 0.15), value: closing)   // 321
                 .allowsHitTesting((canPlay || autoplayPending) && !closing && !swipeBusy && !lyricsMode && coverControlsReady)
@@ -1763,9 +1762,13 @@ struct AlbumDetailView: View {
         }
     }
 
-    /// t223u：正在播放的是不是这张专辑（只看本专辑曲目里有没有当前曲目）
+    /// The same recording may be in multiple mixes as well as on its own album.
+    private var canMatchCurrentSong: Bool {
+        collection?.matchesMixQueue(music.currentQueueCollection) != false
+    }
+
     private var albumIsPlaying: Bool {
-        guard collection != nil, music.hasCurrentTrack, let songs else { return false }
+        guard collection != nil, music.hasCurrentTrack, canMatchCurrentSong, let songs else { return false }
         return songs.contains { music.isCurrent($0) }
     }
 
@@ -1825,7 +1828,7 @@ struct AlbumDetailView: View {
     }
 
     private var miniEntryRow: MusicItemID? {
-        guard locatePlayingTrack, !locatedPlayingTrack, isPresented, !closing,
+        guard locatePlayingTrack, !locatedPlayingTrack, isPresented, !closing, canMatchCurrentSong,
               !swipeBusy, trackRows.isReady(for: songs, pageID: collection?.id ?? "none") else { return nil }
         let rows = trackRows.rows
         let exact = rows.first { $0.id == music.currentSongID || $0.id == music.currentSongCatalogID }
@@ -1964,13 +1967,12 @@ struct AlbumDetailView: View {
         // The pending tap owns the row state during that interval, so two rows never look active.
         let pending = pendingID == song.id
         let current = (pendingID == nil || pending) && music.isCurrent(song)
-            && (singleVersionAlbums.isEmpty || currentVersionID == song.id)
+            && canMatchCurrentSong && (singleVersionAlbums.isEmpty || currentVersionID == song.id)
         let displayActive = pending ? coverPlaybackFeedback.target != false : current && music.isPlaying
         return Button {
             // Synchronous local feedback precedes Task creation and every await.
             // Never optimistically change the store's actual playback state.
             guard pendingRowRequest?.song.id != song.id else { return }
-            OpenHaptic.fire()
             requestRowPlayback(song, in: songs, current: current)
         } label: {
             TrackRowLabel(side: row.side, time: row.time, title: row.title,
@@ -1994,12 +1996,12 @@ struct AlbumDetailView: View {
         let target = current ? songs.first(where: { music.isCurrent($0) })
                              : songs.first(where: { $0.playParameters != nil })
         guard let target else { return }
-        coverPlayTick += 1
         requestRowPlayback(target, in: songs, current: current, expandAfterAcceptance: true)
     }
 
     private func requestRowPlayback(_ song: Song, in songs: [Song], current: Bool,
                                     expandAfterAcceptance: Bool = false) {
+        PlaybackHaptic.fire()
         let toggleCurrent = current && !music.isPreparing && pendingRowRequest == nil
         // Selecting another song always requests playback; only the current playing row requests pause.
         coverPlaybackFeedback.begin(isPlaying: toggleCurrent && music.isPlaying)
@@ -2140,7 +2142,7 @@ struct AlbumDetailView: View {
                 // t131u：灰色「正在播放」行只出现在真正在播放的那张专辑里
                 let playing = music.demoPlaying && music.demoTrack == index && music.demoCoverName == coverName
                 Button {
-                    OpenHaptic.fire()
+                    PlaybackHaptic.fire()
                     music.selectDemo(index, cover: coverName)
                 } label: {
                     HStack(spacing: 0) {
@@ -2565,6 +2567,10 @@ enum AlbumShareCard {
     static let stageWidth: CGFloat = 470    // SleeveArtwork pageWidth: pulled sleeve + disc span stageWidth − 2·contentInset
 
     @MainActor static func share(_ c: MusicCollection) {
+        if c.isSpotify {
+            if let url = c.spotifyURL { ShareSheet.present(url) }
+            return
+        }
         let url = c.shareURL
         Task { @MainActor in
             let started = Date()
@@ -2594,7 +2600,7 @@ enum AlbumShareCard {
 
     /// catalog search by title + artist → the matching album's https artwork URL
     static func catalogArtworkURL(_ c: MusicCollection) async -> URL? {
-        guard case .album = c else { return nil }
+        guard !c.isSpotify, case .album = c else { return nil }
         var req = MusicCatalogSearchRequest(term: "\(c.title) \(c.artist)", types: [Album.self])
         req.limit = 5
         guard let albums = try? await req.response().albums else { return nil }
@@ -3106,18 +3112,11 @@ struct DetailTheme: Equatable {
     }
 }
 
-private struct DetailThemeKey: EnvironmentKey { static let defaultValue = DetailTheme.standard }
-/// t2006u: optional lyric size override (single-album sleeve lyrics use 34pt); nil = the user's LyricsFontSize setting.
-private struct LyricsFontSizeOverrideKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
 extension EnvironmentValues {
-    var lyricsFontSizeOverride: CGFloat? {
-        get { self[LyricsFontSizeOverrideKey.self] }
-        set { self[LyricsFontSizeOverrideKey.self] = newValue }
-    }
-    var detailTheme: DetailTheme {
-        get { self[DetailThemeKey.self] }
-        set { self[DetailThemeKey.self] = newValue }
-    }
+    /// Single-album sleeve lyrics use 34pt. Default to the user's LyricsFontSize setting.
+    @Entry var lyricsFontSizeOverride: CGFloat? = nil
+    @Entry var detailTheme: DetailTheme = .standard
+    @Entry var rowSlideX: CGFloat = 0
 }
 
 /// Shared album tint for the dark-glass playhead and the CD inlay.
@@ -3400,15 +3399,17 @@ enum Lyrics {
     static let scaleSpring = Animation.spring(duration: 0.55, bounce: 0.3)
     /// t244u / t253u：已唱字上浮；带轻微过冲曲线（bounce≈0.2），不要阴影（阴影会让浮动和字形对不齐）
     static let lift: CGFloat = 2.5
-    /// 上浮进度曲线：easeOut + 轻微过冲，再落回 1（灵动，不橡皮筋）
-    static func liftProgress(_ k: Double) -> CGFloat {
-        let t = max(0, min(1, k))
-        if t == 0 { return 0 }
-        if t == 1 { return 1 }
-        let e = 1 - pow(1 - t, 3)                    // easeOut
-        let bounce = 0.20
-        let over = e + bounce * sin(.pi * e) * (1 - e) // 中后段略过冲再回落
-        return CGFloat(over)
+    static let liftDuration = 0.34
+    static let letterStagger = 0.012
+    static let maxLetterStagger = 0.060
+
+    static func liftProgress(elapsed: Double, letter: Int) -> CGFloat {
+        let delay = min(Double(letter) * letterStagger, maxLetterStagger)
+        let t = (elapsed - delay) / liftDuration
+        if t <= 0 { return 0 }
+        if t >= 1 { return 1 }
+        let remaining = 1 - t * t * (3 - 2 * t)
+        return CGFloat(1 + remaining * remaining * (1.6 - 2.6 * remaining))
     }
     static let topInset: CGFloat = LyricsTopFade.height * 0.55   // t231u：首行落在顶部模糊带之下，可读；上方溶开
     static let topViewportFade: CGFloat = 72
@@ -3434,10 +3435,8 @@ final class LyricsStore {
     static let shared = LyricsStore()
     static let maxConcurrent = 3
     private var memory: [String: LyricsCacheEntry] = [:]
-    private var memoryGeneration: UInt64 = 0
     private var upgradeObserver: NSObjectProtocol?
     let wordTimingUpdated = PassthroughSubject<String, Never>()
-    func clearMemory() { memoryGeneration &+= 1; memory = [:] }
     /// t309u: a NetEase YRC answer that arrived after line-level lyrics replaces the in-memory entry
     private init() {
         upgradeObserver = NotificationCenter.default.addObserver(forName: LyricsRepository.upgraded, object: nil,
@@ -3505,10 +3504,8 @@ final class LyricsStore {
         let query = LyricsQuery(title: title, artist: artist, album: album, duration: duration)
         stats.requested += 1
         if let hit = peekFetch(title, artist, album: album, duration: duration) { stats.cached += 1; return hit }
-        let generation = memoryGeneration
         do {
             let entry = try await LyricsRepository.shared.loadEntry(query, foreground: foreground)
-            guard generation == memoryGeneration else { throw CancellationError() }
             memory[keys(title, artist, album: album, duration: duration)[0]] = entry
             stats.fetched += 1
             if entry.value.isFound { stats.found += 1 } else { stats.notFound += 1 }
@@ -3522,7 +3519,7 @@ final class LyricsStore {
     /// t169u：后台预取（已缓存的跳过，最多 3 个并发）；列表顺序 = 优先级
     func prefetch(_ songs: [Song], reason: String) {
         let todo = songs.filter {
-            peek($0.title, $0.artistName, album: $0.albumTitle, duration: DemoLibrary.lyricsDuration(for: $0)) == nil
+            !$0.isSpotify && peek($0.title, $0.artistName, album: $0.albumTitle, duration: DemoLibrary.lyricsDuration(for: $0)) == nil
         }
         guard !todo.isEmpty else { return }
         let skipped = songs.count - todo.count
@@ -3869,7 +3866,12 @@ struct LyricsPanel: View {
         }
     }
 
+    // Lyrics are keyed by recording metadata. Keep Spotify out of both the
+    // third-party lookup and matching cached results from another service.
+    private var supportsLyrics: Bool { !song.isSpotify && !collection.isSpotify }
+
     private var lyricFetch: LyricsFetch? {
+        guard supportsLyrics else { return nil }
         if loadedID == song.id { return loadedFetch }
         return LyricsStore.shared.peekFetch(song.title, song.artistName, album: song.albumTitle ?? albumTitle,
                                             duration: DemoLibrary.lyricsDuration(for: song))
@@ -3878,7 +3880,7 @@ struct LyricsPanel: View {
 
     var body: some View {
         Group {
-            switch Self.display(lyricFetch?.result) {
+            switch supportsLyrics ? Self.display(lyricFetch?.result) : LyricsResult.none {
             case .synced(let lines)?:
                 synced(lines)
                     .opacity(contentReadiness.isVisible ? 1 : 0)
@@ -3977,7 +3979,8 @@ struct LyricsPanel: View {
             readPlaybackAnchor()
         }
         .onReceive(LyricsStore.shared.wordTimingUpdated) { key in
-            guard let full = LyricsStore.shared.upgradedFetch(key: key, title: song.title, artist: song.artistName,
+            guard supportsLyrics,
+                  let full = LyricsStore.shared.upgradedFetch(key: key, title: song.title, artist: song.artistName,
                         album: song.albumTitle ?? albumTitle, duration: DemoLibrary.lyricsDuration(for: song)) else { return }
             let improved = DemoLibrary.playbackLyrics(full, for: song)
             offerTiming(improved)
@@ -4007,6 +4010,7 @@ struct LyricsPanel: View {
             beginFollowRecovery()
         }
         .task(id: "\(song.id.rawValue):\(retryID)") {
+            guard supportsLyrics else { revealStaticContent(); return }
             let requestID = song.id
             loadFailed = false
             LyricsTrace.log("panel task \(song.title)")
@@ -4055,7 +4059,7 @@ struct LyricsPanel: View {
     }
 
     private var timingRequestID: MusicItemID? {
-        guard !FlipProbe.fakeLyrics, scenePhase == .active, exitState.snapshot == nil, music.isCurrent(song),
+        guard supportsLyrics, !FlipProbe.fakeLyrics, scenePhase == .active, exitState.snapshot == nil, music.isCurrent(song),
               loadedID != song.id || loadedFetch?.source != AMLLTiming.source else { return nil }
         return song.id
     }
@@ -4126,10 +4130,16 @@ struct LyricsPanel: View {
         music.isPlaying && timeline.isAdvancing && scenePhase == .active
     }
 
+    /// A lyric tap on a different mix must start its own queue, even when
+    /// the source album is playing the same recording.
+    private var ownsPlayingTrack: Bool {
+        music.isCurrent(song) && collection.matchesMixQueue(music.currentQueueCollection) != false
+    }
+
     /// t297u: the line switch uses the extrapolated clock (not the raw 4 Hz sample) + `switchLead`;
     /// `boundaryTick` re-renders exactly at the next line's boundary between samples.
     private func currentIndex(_ lines: [LyricLine]) -> Int {
-        guard music.isCurrent(song) else { return -1 }
+        guard ownsPlayingTrack else { return -1 }
         _ = boundaryTick
         let base = LyricsTiming.legacy ? timeline.position
             : LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: Date(), playing: lyricClockRunning)
@@ -4145,7 +4155,7 @@ struct LyricsPanel: View {
     private func focusIndex(_ lines: [LyricLine], current: Int? = nil) -> Int {
         guard !previewSeekPending else { return -1 }
         let current = current ?? currentIndex(lines)
-        return current < 0 && music.isCurrent(song) && !lines.isEmpty ? 0 : current
+        return current < 0 && ownsPlayingTrack && !lines.isEmpty ? 0 : current
     }
 
     private func synced(_ lines: [LyricLine]) -> some View {
@@ -4257,7 +4267,7 @@ struct LyricsPanel: View {
             .task(id: "\(anchorDate.timeIntervalSince1970)-\(current)") {
                 // t297u: wake exactly when the extrapolated clock crosses the next line's start
                 guard frozen == nil, !previewSeekPending, lyricClockRunning, !LyricsTiming.legacy,
-                      music.isCurrent(song), current + 1 < lines.count else { return }
+                      ownsPlayingTrack, current + 1 < lines.count else { return }
                 guard let wait = LyricsTiming.boundaryDelay(next: lines[current + 1].time,
                     anchorPos: anchorPos, anchorDate: anchorDate, at: Date()) else { return }
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
@@ -4461,7 +4471,7 @@ struct LyricsPanel: View {
                                line.id, line.time, LyricsTiming.userOffset, target, source, recordID))
         seekGeneration &+= 1
         let generation = seekGeneration
-        let request = music.isCurrent(song) ? nil : music.reservePlaybackRequest()
+        let request = ownsPlayingTrack ? nil : music.reservePlaybackRequest()
         if request != nil && presentation == .sleevePreview { previewSeekPending = true }
         Task { @MainActor in
             defer {
@@ -4474,11 +4484,16 @@ struct LyricsPanel: View {
             if let request {
                 // Detail starts its disc animation on tap. A sleeve updates the mini player only on acceptance.
                 if presentation == .detail { onPlayedAlbum(collection) }
-                let accepted = await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)
+                let accepted: Bool
+                if presentation == .sleevePreview {
+                    accepted = await music.playHomeTrack(in: collection, startingAt: song, request: request)
+                } else {
+                    accepted = await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)
+                }
                 guard accepted, music.isCurrentPlaybackRequest(request) else { return }
                 if presentation != .detail { onPlayedAlbum(collection) }
             }
-            guard generation == seekGeneration, music.isCurrent(song) else { return }
+            guard generation == seekGeneration, ownsPlayingTrack else { return }
             await requestSeek(to: target, tappedLine: tappedLine, line: line, source: source,
                               recordID: recordID, generation: generation)
         }
@@ -4489,7 +4504,7 @@ struct LyricsPanel: View {
         self.tappedLine = nil
         lineHold.reset()
         let actual = await music.seekAndConfirm(to: target)
-        guard generation == seekGeneration, music.isCurrent(song) else { return }
+        guard generation == seekGeneration, ownsPlayingTrack else { return }
         // A word-timed upgrade may have changed the line indices during
         // the seek. Retain the player's time without pinning a stale row.
         guard case .synced(let displayed)? = lyricFetch?.result,
@@ -4688,13 +4703,13 @@ enum LyricsTiming {
 /// 多行时自然一行一行填；边界那个字按小数进度在灰 → 黑之间插值，过渡顺滑。
 struct KaraokeLine: View {
     @Environment(\.detailTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let line: LyricLine
     let end: Double
     let anchorPos: Double
     let anchorDate: Date
     let playing: Bool
 
-    private var chars: [Character] { Array(line.text) }
     /// t268u: the 4 Hz player clock re-anchors the extrapolated time; when the real clock lands slightly
     /// behind the extrapolation, n stepped backwards, so lifted/brightened glyphs dropped and re-rose
     /// (jitter at the wipe edge). Small backward steps are held; a real seek (> 1 char back) still applies.
@@ -4708,43 +4723,58 @@ struct KaraokeLine: View {
         return u * u * (3 - 2 * u)
     }
 
+    /// Combining marks and joined scripts need per-glyph alpha at overlapping strokes.
+    static func canBatch(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy {
+            $0.isASCII || (0x4E00...0x9FFF).contains($0.value) || (0x3000...0x303F).contains($0.value)
+                || (0xFF01...0xFF60).contains($0.value) || (0x2010...0x2026).contains($0.value)
+        }
+    }
+
+    private func lyricText(_ words: [String]) -> Text {
+        guard #available(iOS 18.0, *), !words.isEmpty else { return Text(verbatim: line.text) }
+        return words.enumerated().reduce(Text(verbatim: "")) { result, item in
+            let part = Text(verbatim: item.element).customAttribute(LyricWordIndex(index: item.offset))
+            return Text("\(result)\(part)")
+        }
+    }
+
     var body: some View {
-        let highlight = LyricHighlight(line: line, end: end)
+        let (highlight, words) = LyricHighlight.karaoke(line: line, end: end)
+        let text = lyricText(words)
+        let onsets = reduceMotion ? [] : highlight.liftOnsets
         let lead = LyricsTiming.wipeLead
         let count = line.text.count
+        let batch = Self.canBatch(line.text)
         // 343 perf: 60 Hz cap (the wipe band moves a few px per frame; 120 Hz doubled the work while lyrics play)
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !playing || !live)) { tl in
             let t = LyricsTiming.playbackTime(anchorPos: anchorPos, anchorDate: anchorDate, at: tl.date, playing: playing)
             let filled = highlight.progress(at: t + lead)
-            let n = clock.monotonic(filled, line: line.id,
+            let n = clock.monotonic(filled, time: t, line: line.id,
                                     sample: anchorPos, playing: playing)
             if #available(iOS 18.0, *) {
-                Text(verbatim: line.text)
+                text
                     .foregroundStyle(theme.ink)
-                    .textRenderer(KaraokeRenderer(n: n, count: count))
+                    .textRenderer(KaraokeRenderer(n: n, count: count, batch: batch,
+                                                  time: clock.time + lead, onsets: onsets))
             } else {
-                legacy(n)
+                legacy(n, words: words)
             }
         }
     }
 
-    private func legacy(_ n: Double) -> Text {
-        do {
-            let cs = chars
-            let lit = max(0, min(cs.count, Int(floor(n))))
-            let dimStart = max(lit, min(cs.count, Int(ceil(n))))
-            let hi = theme.ink, lo = theme.ink.opacity(Lyrics.unsungOpacity)
-            var text = Text(verbatim: String(cs[0..<lit])).foregroundColor(hi)
-            for i in lit..<dimStart {
-                let k = Self.highlight(progress: n, start: Double(i))
-                let o = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * k
-                text = Text("\(text)\(Text(verbatim: String(cs[i])).foregroundColor(theme.ink.opacity(o)))")
-            }
-            if dimStart < cs.count {
-                text = Text("\(text)\(Text(verbatim: String(cs[dimStart...])).foregroundColor(lo))")
-            }
-            return text
+    private func legacy(_ n: Double, words: [String]) -> Text {
+        let units = words.isEmpty ? line.text.map(String.init) : words
+        let lit = max(0, min(units.count, Int(floor(n))))
+        let dim = max(lit, min(units.count, Int(ceil(n))))
+        var text = Text(verbatim: units[..<lit].joined()).foregroundColor(theme.ink)
+        if lit < dim {
+            let k = Self.highlight(progress: n, start: Double(lit))
+            let o = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * k
+            text = Text("\(text)\(Text(verbatim: units[lit]).foregroundColor(theme.ink.opacity(o)))")
         }
+        let rest = Text(verbatim: units[dim...].joined()).foregroundColor(theme.ink.opacity(Lyrics.unsungOpacity))
+        return Text("\(text)\(rest)")
     }
 }
 
@@ -4770,38 +4800,76 @@ final class KaraokeClock {
     private var last: Double = -1
     private var lineID: Int = -1
     private var lastSample: Double = 0
-    func monotonic(_ n: Double, line: Int, sample: Double, playing: Bool) -> Double {
+    private(set) var time = 0.0
+
+    func monotonic(_ n: Double, time incomingTime: Double, line: Int, sample: Double, playing: Bool) -> Double {
         defer { lastSample = sample }
         if line != lineID || !playing || sample < lastSample {
+            time = incomingTime
             lineID = line
             last = n
             return n
         }
+        time = max(time, incomingTime)
         if n < last && last - n < 1 { return last }
         last = n
         return n
     }
 }
 
-/// t244u：逐字（glyph）绘制。字序按 glyph 顺序映射到字符进度（CJK 一字一 glyph；拉丁连字时按比例近似）。
+/// A wrapped or ligated English word retains a single onset across all of its glyphs.
+@available(iOS 18.0, *)
+private struct LyricWordIndex: TextAttribute {
+    let index: Int
+}
+
 @available(iOS 18.0, *)
 struct KaraokeRenderer: TextRenderer {
     var n: Double
     var count: Int
+    let batch: Bool
+    let time: Double
+    let onsets: [Double]
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         let runs = layout.joined()
         let glyphs = runs.reduce(0) { $0 + $1.count }
         let scale = Double(max(1, count)) / Double(max(1, glyphs))
-        for (g, slice) in runs.joined().enumerated() {
-            let i = Double(g) * scale
-            let k = KaraokeLine.highlight(progress: n, start: i, glyphWidth: scale)
-            var c = ctx
-            // t253u：上浮用曲线进度；不做 shadow（避免字形视觉中心与浮动错位）
-            let rise = Lyrics.liftProgress(k)
-            c.opacity = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * k
-            c.translateBy(x: 0, y: -Lyrics.lift * rise)
-            c.draw(slice)
+        var base = 0
+        var previousWord: Int?
+        var wordOffset = 0
+        for run in runs {
+            let word = run[LyricWordIndex.self]?.index
+            if word != previousWord { wordOffset = 0 }
+
+            func appearance(_ i: Int) -> (ink: Double, rise: CGFloat) {
+                let start = word.map(Double.init) ?? Double(base + i) * scale
+                let ink = KaraokeLine.highlight(progress: n, start: start, glyphWidth: word == nil ? scale : 1)
+                let unit = Int(start)
+                guard onsets.indices.contains(unit) else { return (ink, 0) }
+                let letter = word != nil && batch ? wordOffset + i : 0
+                return (ink, Lyrics.liftProgress(elapsed: time - onsets[unit], letter: letter))
+            }
+
+            var first = 0
+            while first < run.count {
+                let state = appearance(first)
+                var end = first + 1
+                if batch {
+                    if state == (0, 0) { end = run.count }
+                    else {
+                        while end < run.count && appearance(end) == state { end += 1 }
+                    }
+                }
+                var c = ctx
+                c.opacity = Lyrics.unsungOpacity + (1 - Lyrics.unsungOpacity) * state.ink
+                c.translateBy(x: 0, y: -Lyrics.lift * state.rise)
+                c.draw(run[first..<end])
+                first = end
+            }
+            previousWord = word
+            wordOffset += run.count
+            base += run.count
         }
     }
 }
@@ -4819,14 +4887,6 @@ struct PagerPeek {
 enum CoverButtons {
     static let spacing: CGFloat = 8
     static let inset: CGFloat = 32
-}
-
-private struct RowSlideXKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-extension EnvironmentValues {
-    var rowSlideX: CGFloat {
-        get { self[RowSlideXKey.self] }
-        set { self[RowSlideXKey.self] = newValue }
-    }
 }
 
 private struct CancelRowSlide: ViewModifier {
@@ -4946,7 +5006,7 @@ struct AlbumColorBackdrop: View {
                 source = OfficialCoverStore.shared.cachedImage(for: c.officialQuery.id)
                 if source == nil, let art = c.artwork, let url = art.url(width: 160, height: 160) {
                     source = ArtworkCache.shared.preview(for: art)
-                    if source == nil, url.scheme?.hasPrefix("http") == true || url.scheme == "vinyl-demo" {
+                    if source == nil, ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url.scheme ?? "") {
                         source = await ArtworkCache.shared.image(for: url, pixelSize: 160)
                     }
                 }
@@ -5019,7 +5079,7 @@ struct AlbumColorBackdrop: View {
     }
 
     static func variants(for c: MusicCollection) async -> [String: URL] {
-        guard case .album(let album, let catalog) = c else { return [:] }
+        guard !c.isSpotify, case .album(let album, let catalog) = c else { return [:] }
         let k = c.id
         if let hit = cache[k] { return hit }
         if let t = inflight[k] { return await t.value }

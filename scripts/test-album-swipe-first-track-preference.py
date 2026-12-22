@@ -9,7 +9,7 @@ library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 
 settings_start = library.index("SettingsRow(icon: \"square.stack\", title: L(\"专辑播完后接着播放下一张\")")
-settings_end = library.index("\n\n                    // t741u", settings_start)
+settings_end = library.index("private var needsMusicConnection:", settings_start)
 settings = library[settings_start:settings_end]
 page_start = library.index("private func pageAlbum(_ dir: Int)")
 page_end = library.index("\n    /// t283u:", page_start)

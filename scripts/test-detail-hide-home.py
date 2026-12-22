@@ -46,6 +46,10 @@ struct MusicCollection: Equatable {
     let id: String
     let title: String
     let artist: String
+    var isStation = false
+    var isPersonalMix = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
+""" + motion.block(library, "func matchesMixQueue(") + r"""
     init(id: String, title: String = "Album", artist: String = "Artist") {
         self.id = id
         self.title = title
@@ -75,6 +79,7 @@ final class Music {
     var pauses = 0
     var discards = 0
     var hasCurrentTrack = true
+    var currentQueueCollection: MusicCollection?
     var currentAlbumTitle = "Album"
     var currentArtist = "Artist"
     var collections = [MusicCollection(id: "album"), MusicCollection(id: "other")]
@@ -118,6 +123,12 @@ final class Home {
     }
 """ + methods + "\n}\n"
 checks = r"""
+let radioHome = Home()
+var radio = MusicCollection(id: "station-heavy")
+radio.isStation = true
+check(!radioHome.hidesCurrentPlayback(radio), "A station with the same title cannot own an album's queue")
+radioHome.music.currentQueueCollection = radio
+check(radioHome.hidesCurrentPlayback(radio), "The station must recognize its own queue across track changes")
 let album = MusicCollection(id: "album")
 for sheet in [true, false] {
     for reduced in [true, false] {

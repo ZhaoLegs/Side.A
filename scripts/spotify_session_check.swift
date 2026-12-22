@@ -1,12 +1,24 @@
 // Run with python3 scripts/test-spotify.py. Requests never leave this process.
 import CryptoKit
 import Foundation
+import MusicKit
+
+// Mirror the app's collection cases without importing its iOS player. Album and Song are real MusicKit records.
+enum MusicCollection {
+    case album(Album, catalog: Bool)
+    case playlist(Playlist)
+    case librarySongs([Song])
+}
 
 @MainActor
 private final class MemoryCredentials: SpotifyCredentialStore {
     var data: Data?
+    var rejectWrites = false
     func read() -> Data? { data }
-    func save(_ data: Data?) throws { self.data = data }
+    func save(_ data: Data?) throws {
+        if rejectWrites, data != nil { throw SpotifySession.Failure.keychain }
+        self.data = data
+    }
 }
 
 @MainActor
@@ -15,16 +27,23 @@ private final class Fixture {
     var state = ""
     var challenge = ""
     var callback: ((String) -> String)?
+    var authorizationResponse = #"{"access_token":"old","refresh_token":"r+&","expires_in":3600}"#
+    var previousGrant: Data?
     var tokenCalls = 0
     var apiCalls = 0
+    var verificationCalls = 0
+    var verification = (200, #"{"items":[]}"#)
+    var pauseVerification = false
+    var resumeVerification: CheckedContinuation<Void, Never>?
     var status = 204
     var rejectRefresh = false
     var rateLimitToken = false
     var pauseRefresh = false
     var resumeRefresh: CheckedContinuation<Void, Never>?
-    var planned: ((URLRequest) throws -> (Int, String))?
+    var planned: [(URLRequest) throws -> (Int, String)] = []
 
     func authorize(_ url: URL) async throws -> URL {
+        previousGrant = credentials.read()
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
         func field(_ name: String) -> String { query.first { $0.name == name }!.value! }
         precondition(url.host == "accounts.spotify.com" && url.path == "/authorize")
@@ -32,7 +51,8 @@ private final class Fixture {
         precondition(field("code_challenge_method") == "S256")
         precondition(field("response_type") == "code")
         precondition(Set(field("scope").split(separator: " ")) ==
-            ["user-library-read", "user-read-playback-state", "user-modify-playback-state"])
+            ["user-library-read", "user-read-playback-state", "user-modify-playback-state",
+             "user-read-recently-played", "app-remote-control"])
         precondition(field("state") != state)
         state = field("state")
         challenge = field("code_challenge")
@@ -60,20 +80,26 @@ private final class Fixture {
                 let hash = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
                 precondition(hash.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
                     .replacingOccurrences(of: "=", with: "") == challenge)
-                return response(200, #"{"access_token":"old","refresh_token":"r+&","expires_in":3600}"#)
+                return response(200, authorizationResponse)
             }
             if pauseRefresh { await withCheckedContinuation { resumeRefresh = $0 } }
             if rejectRefresh { return response(400, #"{"error":"invalid_grant"}"#) }
             precondition(body.contains("refresh_token=r%2B%26"))
             return response(200, #"{"access_token":"fresh","expires_in":3600}"#)
         }
-        apiCalls += 1
         precondition(url.host == "api.spotify.com")
         let auth = request.value(forHTTPHeaderField: "Authorization")
-        if let planned {
-            self.planned = nil
+        if url.path == "/v1/me/albums", url.query == "limit=1" {
+            verificationCalls += 1
+            precondition(request.httpMethod == "GET" && auth == "Bearer old" && request.httpBody == nil)
+            precondition(credentials.data == previousGrant, "unverified credentials were persisted")
+            if pauseVerification { await withCheckedContinuation { resumeVerification = $0 } }
+            return response(verification.0, verification.1)
+        }
+        apiCalls += 1
+        if !planned.isEmpty {
             precondition(auth == "Bearer old")
-            let (code, json) = try planned(request)
+            let (code, json) = try planned.removeFirst()(request)
             return response(code, json)
         }
         precondition(url.path == "/v1/me/albums")
@@ -83,6 +109,49 @@ private final class Fixture {
     }
     func session(clientID: String = "0123456789abcdef0123456789abcdef") -> SpotifySession {
         SpotifySession(clientID: clientID, credentials: credentials, authorize: authorize, send: send)
+    }
+
+    func checkAccess() async throws {
+        let spotify = session()
+        let failures: [(Int, String, SpotifySession.Failure)] = [
+            (403, "User not registered", .http(403)),
+            (401, "", .signedOut),
+            (200, #"{"error":"Access denied"}"#, .invalidResponse),
+            (200, "Unexpected response", .invalidResponse)
+        ]
+        for (status, payload, expected) in failures {
+            verification = (status, payload)
+            do { try await spotify.connect(); fatalError("connected without Web API access") }
+            catch let error as SpotifySession.Failure { precondition(error == expected) }
+            precondition(!spotify.isConnected && credentials.data == nil)
+        }
+        verification = (200, #"{"items":[]}"#)
+        credentials.rejectWrites = true
+        do { try await spotify.connect(); fatalError("connected without saving credentials") }
+        catch SpotifySession.Failure.keychain {}
+        precondition(!spotify.isConnected && credentials.data == nil)
+        credentials.rejectWrites = false
+
+        pauseVerification = true
+        for disconnect in [false, true] {
+            let login = Task { try await spotify.connect() }
+            while resumeVerification == nil { await Task.yield() }
+            precondition(!spotify.isConnected && credentials.data == nil)
+            if disconnect { spotify.disconnect() } else { login.cancel() }
+            resumeVerification?.resume()
+            resumeVerification = nil
+            do { try await login.value; fatalError("late response restored a cancelled account") }
+            catch is CancellationError {}
+            precondition(!spotify.isConnected && credentials.data == nil)
+        }
+        pauseVerification = false
+        let before = verificationCalls
+        async let first: Void = spotify.connect()
+        async let second: Void = spotify.connect()
+        _ = try await (first, second)
+        precondition(verificationCalls == before + 1 && tokenCalls == verificationCalls)
+        precondition(spotify.isConnected && session().isConnected, "an empty library still proves access")
+        print("PASS: Spotify access verification, denial, cancellation, disconnect and retry")
     }
 
     func run() async throws {
@@ -161,8 +230,7 @@ private final class Fixture {
 private extension Fixture {
     func expect(_ path: String, method: String = "GET", query: [String: String] = [:],
                 body: [String: Any]? = nil, code: Int = 200, json: String = "") {
-        precondition(planned == nil, "previous request never sent")
-        planned = { request in
+        planned.append { request in
             let url = request.url!
             precondition(url.path == "/v1" + path && request.httpMethod == method, "wrong route for \(path)")
             let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
@@ -177,6 +245,275 @@ private extension Fixture {
             }
             return (code, json)
         }
+    }
+
+    func expectSaved(_ json: String = #"{"items":[]}"#, offset: Int = 0, code: Int = 200) {
+        expect("/me/albums", query: ["limit": "50", "offset": String(offset)], code: code, json: json)
+    }
+
+    func expectHistory(_ json: String = #"{"items":[]}"#, code: Int = 200) {
+        expect("/me/player/recently-played", query: ["limit": "50"], code: code, json: json)
+    }
+
+    func home(_ api: SpotifyAPI, recommendations: () async throws -> [SpotifyPlaylist] = {
+        fatalError("App Remote called before exhausting saved albums and history")
+    }) async throws -> SpotifyHome {
+        let expectedCalls = apiCalls + planned.count
+        defer { precondition(planned.isEmpty && apiCalls == expectedCalls, "unexpected home requests") }
+        return try await SpotifyHome.load(api: api) {
+            precondition(self.planned.isEmpty, "App Remote called before Web API requests finished")
+            return try await recommendations()
+        }
+    }
+
+    func checkHome() async throws {
+        let spotify = session()
+        try await spotify.connect()
+        let api = SpotifyAPI(session: spotify)
+        expectSaved(#"{"items":[null],"offset":0,"limit":50,"next":"more"}"#)
+        expectSaved("""
+        {"items":[{"album":{"id":"a","name":"Saved","artists":[]}}],"offset":50,"limit":50,"next":"more"}
+        """, offset: 50)
+        guard case .saved(let page) = try await home(api) else { fatalError("lost saved albums") }
+        precondition(page.items.map(\.id) == ["a"] && page.nextOffset == 100)
+
+        expectSaved()
+        expectHistory(#"{"items":[{"track":{"id":"t","name":"Song","artists":[],"album":{"id":"b","name":"B","artists":[]}}}]}"#)
+        guard case .recent(let recent) = try await home(api) else { fatalError("lost recent albums") }
+        precondition(recent.map(\.id) == ["b"])
+
+        let mix = SpotifyPlaylist(uri: "spotify:playlist:mix", name: "Mix", imageID: nil)!
+        expectSaved()
+        expectHistory()
+        let recommended = try await home(api) { [mix] }
+        guard case .recommended(let lists) = recommended else { fatalError("lost playlists") }
+        precondition(lists.map(\.id) == ["mix"])
+        expectSaved()
+        expectHistory()
+        let empty = try await home(api) { [] }
+        guard case .recommended(let none) = empty, none.isEmpty else { fatalError("lost empty result") }
+        expectSaved()
+        expectHistory()
+        let inactive = try await home(api) { throw SpotifyHome.RemoteError.inactive }
+        guard case .needsSpotify = inactive else { fatalError("inactive Spotify treated as empty") }
+
+        expectSaved()
+        expectHistory()
+        let cancelled = Task {
+            _ = try await home(api) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return [mix]
+            }
+        }
+        do { try await cancelled.value; fatalError("cancelled playlists were published") }
+        catch is CancellationError {}
+        expectSaved(code: 403)
+        do { _ = try await home(api); fatalError("denied saved albums treated as empty") }
+        catch SpotifySession.Failure.http(403) {}
+        expectSaved()
+        expectHistory(code: 429)
+        do { _ = try await home(api); fatalError("rate-limited history treated as empty") }
+        catch SpotifySession.Failure.http(429) {}
+        print("PASS: Spotify home priority, pagination, App Remote availability, cancellation and errors")
+    }
+
+    func checkPermissionUpgrade() async throws {
+        // Older builds persisted no scope field. Their existing libraries should open without another login.
+        let legacy = Data(#"{"access":"old","refresh":"r+&","expires":4000000000}"#.utf8)
+        credentials.data = legacy
+        let spotify = session()
+        let api = SpotifyAPI(session: spotify)
+        try await spotify.connect()
+        expectSaved(#"{"items":[{"album":{"id":"a","name":"Saved","artists":[]}}]}"#)
+        guard case .saved = try await home(api) else { fatalError("legacy library forced reauthorization") }
+        expectSaved()
+        guard case .needsPermission = try await home(api) else { fatalError("missing history permission") }
+        precondition(state.isEmpty && tokenCalls == 0)
+
+        callback = { "sidea-spotify://oauth/callback?state=\($0)&error=access_denied" }
+        do { try await spotify.connect(renewingAccess: true); fatalError("ignored cancelled grant") }
+        catch is CancellationError {}
+        precondition(credentials.data == legacy && spotify.isConnected && tokenCalls == 0)
+        callback = nil
+        verification = (403, "")
+        do { try await spotify.connect(renewingAccess: true); fatalError("accepted unverified renewal") }
+        catch SpotifySession.Failure.http(403) {}
+        precondition(credentials.data == legacy && spotify.isConnected && !spotify.hasPermission("user-read-recently-played"))
+
+        verification = (200, #"{"items":[]}"#)
+        let fullGrant = authorizationResponse
+        authorizationResponse = """
+        {"access_token":"old","refresh_token":"r+&","expires_in":3600,"scope":"user-library-read user-read-recently-played"}
+        """
+        try await spotify.connect(renewingAccess: true)
+        expectSaved()
+        expectHistory()
+        guard case .needsPermission = try await home(api) else { fatalError("missing App Remote permission") }
+        precondition(session().hasPermission("user-read-recently-played") && !session().hasPermission("app-remote-control"))
+
+        authorizationResponse = fullGrant
+        try await spotify.connect(renewingAccess: true)
+        let restored = session()
+        precondition(restored.hasPermission("app-remote-control"))
+        _ = try await restored.request("/me/albums") // 401 followed by a refresh without a scope field
+        let refreshed = session()
+        let remote = try await refreshed.appRemoteCredentials()
+        precondition(remote.clientID == "0123456789abcdef0123456789abcdef")
+        precondition(remote.redirect.absoluteString == "sidea-spotify://oauth/callback" && remote.accessToken == "fresh")
+        precondition(refreshed.hasPermission("user-read-recently-played") && refreshed.hasPermission("app-remote-control"))
+        print("PASS: legacy and partial grants, cancelled and failed renewal, scope persistence and refreshed App Remote credentials")
+    }
+
+    func checkPersonalization() async throws {
+        let spotify = session()
+        try await spotify.connect()
+        let api = SpotifyAPI(session: spotify)
+        let path = "/me/player/recently-played"
+        let query = ["limit": "50"]
+        expect(path, query: query, json: """
+        {"items":[
+          {"track":{"id":"t1","name":"One","artists":[],"album":{"id":"z","name":"First","artists":[]}}},
+          null,{"track":null},{"track":{"id":null}},{"track":{"id":"t2","name":"No album","artists":[]}},
+          {"track":{"id":"t3","name":"Local","artists":[],"is_local":true,"album":{"id":"l","name":"L","artists":[]}}},
+          {"track":{"id":"t4","name":"Blocked","artists":[],"is_playable":false,"album":{"id":"b","name":"B","artists":[]}}},
+          {"track":{"id":"t5","name":"Bad album","artists":[],"album":{"id":"../","name":"C","artists":[]}}},
+          {"track":{"id":"?","name":"Bad track","artists":[],"album":{"id":"d","name":"D","artists":[]}}},
+          {"track":{"id":"t6","name":"Two","artists":[],"album":{"id":"a","name":"Next","artists":[]}}},
+          {"track":{"id":"t7","name":"Three","artists":[],"album":{"id":"z","name":"Older","artists":[]}}}
+        ],"next":"https://example.invalid/cursor"}
+        """)
+        let albums = try await api.recentAlbums()
+        precondition(albums.map(\.name) == ["First", "Next"])
+        expect(path, query: query, json: #"{"items":[]}"#)
+        let empty = try await api.recentAlbums()
+        precondition(empty.isEmpty)
+        expect(path, query: query, code: 403)
+        do { _ = try await api.recentAlbums(); fatalError("denied history treated as empty") }
+        catch SpotifySession.Failure.http(403) {}
+        expect(path, query: query, json: #"{"error":"Bad response"}"#)
+        do { _ = try await api.recentAlbums(); fatalError("invalid history treated as empty") }
+        catch is DecodingError {}
+
+        let id = "37i9dQZF1DXcBWIGoYBM5M"
+        let uri = "spotify:playlist:" + id
+        for invalid in ["", "spotify:track:" + id, "spotify:album:" + id, "spotify:playlist:",
+                        "spotify:user::playlist:" + id, uri + ":extra", uri + "?q=1", uri + "/../", uri + "爱"] {
+            precondition(SpotifyPlaylist(uri: invalid, name: "Mix", imageID: nil) == nil)
+        }
+        for name in [nil, "", "  \n"] {
+            precondition(SpotifyPlaylist(uri: uri, name: name, imageID: nil) == nil)
+        }
+        for source in [uri, "spotify:user:spotify:playlist:" + id] {
+            let playlist = SpotifyPlaylist(uri: source, name: " Mix  ", imageID: "spotify:image:abc")!
+            precondition(playlist.id == id && playlist.name == "Mix" && playlist.imageID == "spotify:image:abc")
+            precondition(playlist.link.absoluteString == "https://open.spotify.com/playlist/" + id)
+            expect("/me/player/play", method: "PUT", body: ["context_uri": uri], code: 204)
+            try await api.control(.playlist(playlist))
+        }
+        precondition(planned.isEmpty && spotify.isConnected)
+        print("PASS: recently played albums, empty and denied history, recommended playlist URIs and playback")
+    }
+
+    func checkCatalog() async throws {
+        let spotify = session()
+        try await spotify.connect()
+        let catalog = SpotifyCatalog(session: spotify)
+        let album = """
+        {"id":"a","name":"Discovery","artists":[{"name":"Daft Punk"}],"total_tracks":3,"release_date":"2001",
+         "images":[{"url":"https://i.scdn.co.bad.example/abc","width":960},{"url":"https://i.scdn.co/image/ab"}]}
+        """
+        let track = """
+        {"id":"s1","name":"One","artists":[{"name":"Дмитрий"}],"disc_number":2,"track_number":7,"duration_ms":177300}
+        """
+        let full = #"{"id":"s2","name":"黑胶","artists":[],"album":\#(album)}"#
+        let blocked = #"{"id":"s3","name":"Restricted","artists":[],"is_playable":false}"#
+        expectSaved(#"{"items":[{"album":\#(album)},{"album":{"id":"a4","name":"Minimal","artists":[]}}]}"#)
+        let page = try await catalog.api.saved(offset: 0)
+        let shelf = page.items.compactMap { catalog.collection($0) }
+        precondition(shelf.count == 2 && apiCalls == 1, "CD shelf must not fetch tracks on entry")
+        guard case .album(let cd, _) = shelf[0] else { fatalError("missing album") }
+        precondition(cd.id.rawValue == "spotify-album-a" && cd.trackCount == 3 && cd.releaseDate != nil)
+        precondition(cd.artwork?.url(width: 88, height: 88)?.absoluteString == "https://i.scdn.co/image/ab")
+        precondition(cd.artwork?.maximumWidth == 640 && cd.url?.absoluteString == "https://open.spotify.com/album/a")
+        expect("/albums/a/tracks", query: ["limit":"50", "offset":"0"], json: """
+        {"items":[null,\(track),\(track)],"offset":0,"limit":3,"next":"more"}
+        """)
+        expect("/albums/a/tracks", query: ["limit":"50", "offset":"3"], json: #"{"items":[\#(blocked),\#(full)]}"#)
+        let songs = try await catalog.songs(for: shelf[0])
+        precondition(songs.map(\.id.rawValue) == ["spotify-track-s1", "spotify-track-s3", "spotify-track-s2"])
+        precondition(songs[0].artistName == "Дмитрий" && songs[0].albumTitle == "Discovery" && songs[0].duration == 177.3)
+        precondition(songs[0].discNumber == 2 && songs[0].trackNumber == 7 && songs[0].playParameters != nil)
+        precondition(songs[1].playParameters == nil && catalog.action(for: songs[1], in: shelf[0]) == nil)
+        expect("/me/player/play", method: "PUT", body: ["context_uri":"spotify:album:a","offset":["uri":"spotify:track:s1"]], code: 204)
+        try await catalog.api.control(catalog.action(for: songs[0], in: shelf[0])!)
+
+        let playlist = SpotifyPlaylist(uri: "spotify:playlist:P123", name: "Creative", imageID: "abc")!
+        let mix = catalog.collection(playlist)!
+        guard case .album(let cover, _) = mix else { fatalError("missing playlist CD") }
+        precondition(cover.id.rawValue == "spotify-playlist-P123")
+        precondition(cover.artwork?.url(width: 100, height: 100)?.absoluteString == "sidea-spotify-art://cover/P123")
+        let path = "/playlists/P123/items"
+        expect(path, query: ["limit":"50", "offset":"0"], json: """
+        {"items":[null,{"item":null},{"track":\(track),"is_local":true},{"item":\(full)},{"track":\(full)},
+                  {"item":{"type":"episode","id":"x","name":"Episode","artists":[]}}],
+         "offset":0,"limit":6,"next":"more"}
+        """)
+        expect(path, query: ["limit":"50", "offset":"6"], json: #"{"items":[{"track":\#(track)}]}"#)
+        let mixed = try await catalog.songs(for: mix)
+        precondition(mixed.map(\.id.rawValue) == ["spotify-track-s2", "spotify-track-s1"])
+        precondition(mixed[1].albumTitle == "Discovery")
+        let context = "spotify:playlist:P123"
+        expect("/me/player/play", method: "PUT", body: ["context_uri": context, "offset":["uri":"spotify:track:s1"]], code: 204)
+        try await catalog.api.control(catalog.action(for: mixed[1], in: mix)!)
+        for status in [403, 404] {
+            expect(path, query: ["limit":"50", "offset":"0"], code: status)
+            do { _ = try await catalog.songs(for: mix); fatalError("playlist failure treated as empty") }
+            catch SpotifySession.Failure.http(let code) { precondition(code == status) }
+            expect("/me/player/play", method: "PUT", body: ["context_uri": context], code: 204)
+            try await catalog.api.control(catalog.action(for: mix)!)
+        }
+
+        let search = SpotifyCatalog(session: spotify)
+        expect("/search", query: ["q":"测试", "type":"album,track", "limit":"10"], json: """
+        {"albums":{"items":[\(album)]},"tracks":{"items":[\(full)]}}
+        """)
+        let results = try await search.search(" 测试 ")
+        precondition(results.albums[0].id == cd.id && results.songs[0].title == "黑胶")
+        guard case .album(let found, _) = search.collection(for: results.songs[0]) else { fatalError("lost search album") }
+        let player = SpotifyCatalog(session: spotify)
+        expect("/me/player", json: #"{"item":\#(full),"is_playing":true}"#)
+        let playback = try await player.api.playback()!
+        let current = player.song(playback.item!)!
+        guard case .album(let playing, _) = player.collection(for: current) else { fatalError("lost playback album") }
+        precondition(current.id == results.songs[0].id && playing.id == found.id && found.id == cd.id && planned.isEmpty)
+        print("PASS: Spotify CD shelf, artwork, paged album and playlist tracks, context playback, search and current song")
+    }
+
+    func checkPlayModes() async throws {
+        let spotify = session()
+        try await spotify.connect()
+        let api = SpotifyAPI(session: spotify)
+        for (mode, shuffle, repeatState) in [(0, false, "context"), (1, false, "track"), (2, true, "context")] {
+            expect("/me/player/shuffle", method: "PUT", query: ["state": String(shuffle)], code: 204)
+            expect("/me/player/repeat", method: "PUT", query: ["state": repeatState], code: 204)
+            try await api.setPlayMode(mode)
+            expect("/me/player", json: """
+            {"is_playing":true,"context":{"uri":"spotify:playlist:mix"},"shuffle_state":\(shuffle),"repeat_state":"\(repeatState)"}
+            """)
+            let state = try await api.playback()
+            precondition(state?.mode == mode && state?.contextURI == "spotify:playlist:mix")
+        }
+        expect("/me/player", json: #"{"is_playing":false,"context":null}"#)
+        let unknown = try await api.playback()
+        precondition(unknown?.mode == nil && unknown?.contextURI == nil)
+        let count = apiCalls
+        do { try await api.setPlayMode(3); fatalError("invalid mode accepted") }
+        catch SpotifySession.Failure.invalidResponse {}
+        expect("/me/player/shuffle", method: "PUT", query: ["state":"true"], code: 403)
+        do { try await api.setPlayMode(2); fatalError("ignored shuffle failure") }
+        catch SpotifySession.Failure.http(403) {}
+        precondition(apiCalls == count + 1 && planned.isEmpty)
+        print("PASS: Spotify repeat, shuffle, playback context and command errors")
     }
 
     func checkAPI() async throws {
@@ -312,7 +649,7 @@ private extension Fixture {
             do { try await api.control(.resume); fatalError("player error discarded") }
             catch SpotifySession.Failure.http(let code) { precondition(code == status) }
         }
-        precondition(planned == nil && spotify.isConnected)
+        precondition(planned.isEmpty && spotify.isConnected)
         print("PASS: Spotify library, paging, search, playback, all controls, path validation and errors")
     }
 }
@@ -320,7 +657,13 @@ private extension Fixture {
 @main
 struct SpotifySessionCheck {
     static func main() async throws {
+        try await Fixture().checkAccess()
         try await Fixture().run()
         try await Fixture().checkAPI()
+        try await Fixture().checkPersonalization()
+        try await Fixture().checkHome()
+        try await Fixture().checkPermissionUpgrade()
+        try await Fixture().checkCatalog()
+        try await Fixture().checkPlayModes()
     }
 }

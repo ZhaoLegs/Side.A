@@ -48,7 +48,7 @@ checks = {
     and "HomeFeed.collapseRelatedSingles(" not in cache,
     "cache_deduplicates_before_exploration_order": "let visible = HomeFeed.merged(" in cache
     and "identityKeys: { [$0.id] }" in cache,
-    "publish_uses_ids_without_edition_compaction": "Self.uniqueItems(topPinsFirst(fresh))" in rebuild
+    "publish_uses_ids_without_edition_compaction": "Self.uniqueItems(mixes + topPinsFirst(fresh))" in rebuild
     and "identityKeys: { [$0.id] }" in rebuild,
 }
 

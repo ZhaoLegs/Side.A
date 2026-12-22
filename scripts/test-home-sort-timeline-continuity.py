@@ -50,7 +50,7 @@ production += "\nfunc L(_ s: String) -> String { s }\n" + block("private enum Ho
 )
 production += "\n" + block("private struct HomeAlphabeticalKey")
 production += "\n" + block("private struct HomeSearchFollowRefresh")
-production += "\n" + block("private final class HomeAlbumItemsCache")
+production += "\n" + block("private enum HomeAlbumScope") + "\n" + block("private final class HomeAlbumItemsCache")
 production += "\nenum LibraryView {\n" + block("private static var currentConnectionMonth:") + "\n}\n"
 production += "\n" + motion.block(store, "enum HomeFollowFilter")
 search_helpers = block("enum SearchSoloAlbums")
@@ -142,6 +142,9 @@ struct Music {
 }
 struct MusicCollection {
     var id: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
     var title = "Album"
     var artist = "Artist"
     var libraryAddedDate: Date?
@@ -219,7 +222,7 @@ for isDuo in [false, true] {
     check(HomeLayout.available(onDuo: isDuo) == [.shelf, .wall], "only the shelf and wall are offered")
 }
 check(HomeLayout.allCases.map(\.title) == ["CD 架", "竖排 CD 架", "封面墙"], "each layout needs its own title")
-check(HomeLayout.allCases.map(\.systemImage) == ["square.stack.3d.down.right", "square.stack", "square.grid.2x2"],
+check(HomeLayout.allCases.map(\.systemImage) == ["square.3.layers.3d.down.left", "square.stack", "square.grid.2x2"],
       "each layout needs its own menu icon")
 layoutDefaults.set(true, forKey: "vinyl.homeCoverWall")
 check(HomeLayout.saved == .wall, "existing wall users retain their legacy preference")
@@ -400,6 +403,11 @@ check(startup.thumbOffset == 0, "live playback and initial thumb must agree")
 let partial = Home()
 partial.homeItems = [album("pending", year: nil)]
 partial.music.isLoading = true
+check(partial.homeHoldsDemoWhileLoading, "the first library load must still hold until ready")
+partial.homeCrateFilterTransition = true
+check(!partial.homeHoldsDemoWhileLoading,
+      "switching filters during a refresh must not blank an available mini cover")
+partial.homeCrateFilterTransition = false
 check(!partial.displayed && !partial.reservesHomeTimeline,
       "partial metadata alone must not reveal an early rail")
 partial.caseRowReady = true

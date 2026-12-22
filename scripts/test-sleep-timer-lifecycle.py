@@ -14,7 +14,8 @@ timer = blocks.block(source, "final class SleepTimer:")
 settings = blocks.block(library, "struct SettingsSheet: View")
 menu = blocks.block(library, "struct SleepTimerMenu: View")
 general = settings.split('SettingsHeader(L("通用"))', 1)[1].split('SettingsHeader(L("支持"))', 1)[0]
-assert general.index('title: L("语言")') < general.index("SleepTimerMenu(sleep: music.sleep, inSettings: true)")
+assert general.index('title: L("语言")') < general.index("if !spotifyMode { AppleSleepRow() }")
+assert "SleepTimerMenu(sleep: music.sleep, inSettings: true)" in blocks.block(settings, "private struct AppleSleepRow:")
 assert settings.count("settings.sleepTimer") == 1
 assert "SleepTimerMenu(sleep: music.sleep)" in blocks.block(library, "struct AlbumMenuContent")
 assert "ForEach(Self.presets," in menu and "albumPresets" not in menu
@@ -66,6 +67,8 @@ enum MusicPlayer { enum RepeatMode { case none, all, one } }
 struct Song { let id: String }
 enum ZoomLog { static func log(_ s: String) {} }
 @MainActor final class Store {
+    let usesSpotify = false
+    var isStationQueue = false
     let sleep = SleepTimer()
     let player = Player()
     var existingPlayer: Player? { player }

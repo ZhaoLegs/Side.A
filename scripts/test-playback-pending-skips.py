@@ -13,7 +13,7 @@ spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name
 blocks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(blocks)
 markers = ["func skip(next: Bool)", "private func startPendingSkips", "private func drainPendingSkips",
-           "private func performSkip", "private func cancelPendingSkips"]
+           "private var queueHasNextEntry:", "private func performSkip", "private func cancelPendingSkips"]
 methods = "\n".join(blocks.block(source, marker).replace("private ", "")
                     .replace("MusicKit.MusicPlayer", "MusicPlayer")
                     for marker in markers if marker in source)
@@ -54,7 +54,7 @@ enum DemoLibrary { static func isDemo(_ c: MusicCollection) -> Bool { false } }
         nextCalls += 1
         if blockFirst && nextCalls == 1 { await withCheckedContinuation { waiting = $0 } }
         if failFirst { throw NSError(domain: "test", code: 1) }
-        let index = queue.entries.firstIndex { $0.id == queue.currentEntry?.id }!
+        guard let index = queue.entries.firstIndex(where: { $0.id == queue.currentEntry?.id }) else { return }
         queue.currentEntry = queue.entries[min(queue.entries.count - 1, index + 1)]
     }
     func skipToPreviousEntry() async throws { previousCalls += 1 }
@@ -70,7 +70,15 @@ enum DemoLibrary { static func isDemo(_ c: MusicCollection) -> Bool { false } }
 enum MusicPlayer {
     enum Queue { typealias Entry = Player.Entry }
 }
+enum SpotifyAction { case next, previous }
 @MainActor final class Store {
+    var usesSpotify = false
+    var isStationQueue = false
+    var remoteSkips: [SpotifyAction] = []
+    func runSpotify(_ action: SpotifyAction, request: Int) async {
+        precondition(isCurrentPlaybackRequest(request))
+        remoteSkips.append(action)
+    }
     struct PendingSkip {
         let next: Bool
         let completion: CheckedContinuation<Void, Never>
@@ -101,9 +109,6 @@ enum MusicPlayer {
     var autoAdvanceToken = 0
     var errorMessage: String?
     var nextAlbum: MusicCollection?
-    var queueHasNextEntry: Bool {
-        player.queue.currentEntry?.id != player.queue.entries.last?.id
-    }
     func nextAlbumAfterCurrent() -> MusicCollection? { nextAlbum }
     func previousAlbumAtQueueStart() -> MusicCollection? { nil }
     var atCurrentAlbumStart = false
@@ -122,6 +127,20 @@ enum MusicPlayer {
 }
 @MainActor func settle(_ tasks: [Task<Void, Never>]) async { for task in tasks { await task.value } }
 @MainActor func run() async {
+    let spotify = Store()
+    spotify.usesSpotify = true
+    spotify.player.blockFirst = false
+    await spotify.skip(next: true)
+    await spotify.skip(next: false)
+    precondition(spotify.remoteSkips == [.next, .previous] && spotify.pendingSkips.isEmpty)
+    precondition(spotify.player.nextCalls == 0 && spotify.player.previousCalls == 0 && spotify.player.plays == 0,
+                 "Spotify skips do not touch the Apple Music queue")
+    let radio = Store()
+    radio.isStationQueue = true
+    radio.player.blockFirst = false
+    await radio.skip(next: true)
+    precondition(radio.player.nextCalls == 1 && radio.player.plays == 0,
+                 "Station order stays with MusicKit even when the next song is already visible")
     let store = Store()
     let first = Task { await store.skip(next: true) }
     while store.player.waiting == nil { await Task.yield() }
@@ -211,6 +230,30 @@ enum MusicPlayer {
     await firstAlbum.skip(next: false)
     precondition(firstAlbum.player.previousCalls == 0,
                  "The first filtered album must not navigate into old queue history")
+    for unresolved in [nil, Player.Entry(id: "rebuilding")] {
+        let pending = Store()
+        pending.player.blockFirst = false
+        pending.autoNextAlbum = true
+        pending.nextAlbum = MusicCollection()
+        pending.player.queue.currentEntry = unresolved
+        await pending.skip(next: true)
+        precondition(pending.player.nextCalls == 1 && pending.autoAdvanceToken == 0,
+                     "An unresolved current entry is not the end of a CD")
+    }
+    for count in [1, 3] {
+        let album = Store()
+        album.player.blockFirst = false
+        album.autoNextAlbum = true
+        album.nextAlbum = MusicCollection()
+        album.player.queue.entries = Array(album.player.queue.entries.prefix(count))
+        for index in 1..<count {
+            await album.skip(next: true)
+            precondition(album.player.queue.currentEntry?.id == String(index) && album.autoAdvanceToken == 0)
+        }
+        await album.skip(next: true)
+        precondition(album.autoAdvanceToken == 1 && album.queueGeneration == 1,
+                     "Only the last song, including a true single, hands off to the next album")
+    }
     let sleepy = Store()
     sleepy.player.blockFirst = false
     sleepy.player.queue.currentEntry = sleepy.player.queue.entries.last

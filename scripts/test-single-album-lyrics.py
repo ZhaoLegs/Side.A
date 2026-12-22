@@ -203,7 +203,7 @@ precondition(selected(6, 5, 2) == 5)
 print("PASS: cover swipe progress, direction lock, cancellation, flicks and lyric song selection")
 
 // Run the actual sleeve task with an in-memory spy, without MusicKit or network access.
-struct Song { let title: String, albumTitle: String?, artistName = "Artist" }
+struct Song { let title: String, albumTitle: String?, artistName = "Artist"; var isSpotify = false }
 enum Phase { case active, background }
 enum Motion { static let sleeveHold = Duration.milliseconds(20) }
 enum FlipProbe { static let fakeLyrics = false }
@@ -217,7 +217,7 @@ enum DemoLibrary { static func lyricsDuration(for song: Song) -> Double? { 123 }
     }
 }
 @MainActor func checkPrefetch() async {
-    let item = (title: "Sleeve", id: "A")
+    let item = (title: "Sleeve", id: "A", isStation: false)
     let first = Song(title: "First", albumTitle: nil)
     let current = Song(title: "Current", albumTitle: "Original")
     func target(_ sleeveLyricsSong: Song?, settled: Bool = true, covered: Bool = false,
@@ -234,6 +234,7 @@ enum DemoLibrary { static func lyricsDuration(for song: Song) -> Double? { 123 }
     cancelled.cancel()
     await cancelled.value
     await prefetch(nil)
+    await prefetch(target(Song(title: "First", albumTitle: nil, isSpotify: true)))
     precondition(LyricsStore.shared.calls.isEmpty)
     await prefetch(target(first))
     await prefetch(target(current))
@@ -248,7 +249,7 @@ with TemporaryDirectory(prefix="sleeve-lyrics-") as directory:
     subprocess.run(["xcrun", "swift", str(path)], check=True)
 
 assert "LyricsTarget.index(" in sleeve and "SleeveLyricsReader(" in sleeve and "LyricsPanel(song: song" in reader
-assert "usesDotFont" not in reader and "usesDotFont" not in panel
+assert "trackStyle.typeface" not in reader and "trackStyle.typeface" not in panel
 assert r".environment(\.detailTheme, .onColor)" in block(sleeve, "var pages: some View")
 assert ".system(size: fontSizeOverride ?? Lyrics.fontSize, weight: .bold)" in block(panel, "private var lyricFont:")
 assert "glyphs.sideATextStyle(.sleeveDots)" in sleeve
@@ -280,10 +281,11 @@ print("PASS: layout menu fade, covered lyrics, shared panel, guarded gestures an
 # The mini player opens the album supplied by the successful playback action.
 # Browsing, a failed request or a late response must not change that album.
 action = block(sleeve, "func playTappedAlbum(")
-assert "playTappedAlbum(single: hitTitle && songs.count == 1 ? songs.first : nil)" in sleeve
+assert "playTappedAlbum(startingAt: row.song)" in sleeve
+assert "in: [song]" not in action
 assert action.index("reservePlaybackRequest()") < action.index("Task {")
 assert "await music.togglePlayback(request: request)" in action
-for play in ("await music.play(", "await music.playCollection("):
+for play in ("await music.playHomeTrack(", "await music.playCollection("):
     assert action.index(play) < action.index("isCurrentPlaybackRequest(request)") < action.index("onPlayedAlbum(item)")
 assert "music.playbackRequestAccepted" in action
 assert seek.index("guard accepted, music.isCurrentPlaybackRequest(request)") < seek.rindex("onPlayedAlbum(collection)"), \

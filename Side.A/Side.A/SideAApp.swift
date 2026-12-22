@@ -21,18 +21,8 @@ struct ForegroundAccessCheck {
 
 @main
 struct SideAApp: App {
-    @StateObject private var music = AppleMusicStore()
-    @State private var accessCheck = ForegroundAccessCheck()
-    @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var language = AppLanguageStore.shared   // 295
-    private var recordingDemo: Bool {
-        ProcessInfo.processInfo.arguments.contains("--record-demo")
-            || ProcessInfo.processInfo.arguments.contains("--debug-mini-cycle")
-    }
-    private var usesLiveMusic: Bool {
-        !recordingDemo && !GridScrollProfile.enabled && !TracklistProfile.enabled
-            && !ProcessInfo.processInfo.arguments.contains("--no-connect")
-    }
+    @StateObject private var spotify = SpotifySession.shared
+
     init() {
         if ProcessInfo.processInfo.arguments.contains("--reset-swipe-hint") {
             DetailHintHistory.reset()
@@ -54,63 +44,103 @@ struct SideAApp: App {
     }
 
     var body: some Scene {
-        let accessVisit = accessCheck.visit
         WindowGroup {
-            Group {
-                if TracklistProfile.enabled { TracklistProfileView() }
-                else {
-                    ContentView()
-                        .modifier(MusicServiceOnboarding(eligible: usesLiveMusic && !DemoMode.enabled
-                            && !music.authorized))
-                }
-            }
-                // 295: live language switch — locale for formatters / Text keys, root re-identified so every
-                // L() lookup re-runs (the music store above survives; playback keeps going)
-                .preferredColorScheme(.dark)
-                .environment(\.locale, AppLanguage.locale)
-                .id(language.appliedID)
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    music.setSleepTimerForeground(phase == .active)
-                    music.setForegroundWorkActive(phase == .active)
-                    accessCheck.update(phase)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                    // Reconcile before the scene becomes visible, not in the later active-scene task.
-                    var quiet = Transaction(animation: nil)
-                    quiet.disablesAnimations = true
-                    withTransaction(quiet) { music.refreshPlaybackState() }
-                }
-                .task(id: music.authorized && scenePhase == .active) {
-                    guard usesLiveMusic, music.authorized, scenePhase == .active else { return }
-                    await music.observeSubscription()
-                }
-                .task(id: accessVisit) {
-                    guard usesLiveMusic, accessVisit > 0, !Task.isCancelled,
-                          music.connectionRequested, !music.isConnecting else { return }
-                    await music.refreshAccess()
-                }
-                .task(id: scenePhase) {
-                    if scenePhase == .active, GridScrollProfile.enabled,
-                       ProcessInfo.processInfo.arguments.contains("--verify-perf") {
-                        await GridScrollProfile.verify(music)
-                        return
-                    }
-                    guard scenePhase == .active, usesLiveMusic else { return }
-                    // Progress and lyrics resume independently of any library request.
-                    await music.observePlayback()
-                }
-                .background { MusicErrorAlertHost() }
-                .environmentObject(music)
-                .environmentObject(music.timeline)
-                .environmentObject(music.sleep)
-                // t275u/t278u diagnostic: --debug-sleep=album | --debug-sleep=<minutes>, applied at launch
-                // (was inside the --debug-open handler, so a plain home launch never set it)
-                .task {
-                    guard let a = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--debug-sleep=") }),
-                          !music.sleep.isActive else { return }
-                    let v = String(a.dropFirst("--debug-sleep=".count))
-                    music.sleep.set(v == "album" ? .album : .minutes(Int(v) ?? 15))
-                }
+            MusicHome(spotify: spotify.isConnected ? spotify : nil)
+                .id(spotify.isConnected)
+                .environmentObject(spotify)
         }
+    }
+}
+
+private struct MusicHome: View {
+    @EnvironmentObject private var spotify: SpotifySession
+    @StateObject private var music: AppleMusicStore
+
+    init(spotify: SpotifySession?) {
+        _music = StateObject(wrappedValue: AppleMusicStore(spotify: spotify))
+    }
+    @State private var accessCheck = ForegroundAccessCheck()
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var language = AppLanguageStore.shared   // 295
+    private var recordingDemo: Bool {
+        ProcessInfo.processInfo.arguments.contains("--record-demo")
+            || ProcessInfo.processInfo.arguments.contains("--debug-mini-cycle")
+    }
+    private var usesLiveMusic: Bool {
+        !recordingDemo && !GridScrollProfile.enabled && !TracklistProfile.enabled
+            && !ProcessInfo.processInfo.arguments.contains("--no-connect")
+    }
+
+    var body: some View {
+        let accessVisit = accessCheck.visit
+        Group {
+            if TracklistProfile.enabled { TracklistProfileView() }
+            else {
+                ContentView()
+                    .modifier(MusicServiceOnboarding(eligible: !music.usesSpotify && usesLiveMusic && !DemoMode.enabled
+                        && !music.authorized))
+            }
+        }
+            // 295: live language switch — locale for formatters / Text keys, root re-identified so every
+            // L() lookup re-runs (the music store above survives; playback keeps going)
+            .preferredColorScheme(.dark)
+            .environment(\.locale, AppLanguage.locale)
+            .id(language.appliedID)
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                music.setSleepTimerForeground(phase == .active)
+                music.setForegroundWorkActive(phase == .active)
+                accessCheck.update(phase)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                // Reconcile before the scene becomes visible, not in the later active-scene task.
+                var quiet = Transaction(animation: nil)
+                quiet.disablesAnimations = true
+                withTransaction(quiet) { music.refreshPlaybackState() }
+            }
+            .task(id: music.authorized && scenePhase == .active) {
+                guard !music.usesSpotify, usesLiveMusic, music.authorized, scenePhase == .active else { return }
+                await music.observeSubscription()
+            }
+            .task(id: accessVisit) {
+                guard accessVisit > 0, !Task.isCancelled else { return }
+                if music.usesSpotify {
+                    await music.refreshSpotifyIfNeeded()
+                    return
+                }
+                guard usesLiveMusic, music.connectionRequested, !music.isConnecting else { return }
+                await music.refreshAccess()
+            }
+            .task(id: scenePhase) {
+                if scenePhase == .active, GridScrollProfile.enabled,
+                   ProcessInfo.processInfo.arguments.contains("--verify-perf") {
+                    await GridScrollProfile.verify(music)
+                    return
+                }
+                guard scenePhase == .active, usesLiveMusic || music.usesSpotify else { return }
+                // Progress and lyrics resume independently of any library request.
+                await music.observePlayback()
+            }
+            .background { MusicErrorAlertHost() }
+            .environmentObject(music)
+            .environmentObject(music.timeline)
+            .environmentObject(music.sleep)
+            // t275u/t278u diagnostic: --debug-sleep=album | --debug-sleep=<minutes>, applied at launch
+            // (was inside the --debug-open handler, so a plain home launch never set it)
+            .task {
+                guard let a = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--debug-sleep=") }),
+                      !music.sleep.isActive else { return }
+                let v = String(a.dropFirst("--debug-sleep=".count))
+                music.sleep.set(v == "album" ? .album : .minutes(Int(v) ?? 15))
+            }
+            .onDisappear {
+                if music.usesSpotify {
+                    music.setForegroundWorkActive(false)
+                    return
+                }
+                guard spotify.isConnected else { return }
+                music.pausePlayback()
+                if music.sleep.isActive { music.sleep.cancel() }
+                music.setForegroundWorkActive(false)
+            }
     }
 }

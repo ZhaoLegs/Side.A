@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5A0F17000000000000000031 /* SpotifyiOS in Frameworks */ = {isa = PBXBuildFile; productRef = 5A0F17000000000000000032 /* SpotifyiOS */; };
 		FA0200000000000000000001 /* JewelCaseOptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0200000000000000000002 /* JewelCaseOptics.swift */; };
 		FA0200000000000000000003 /* JewelCaseOptics.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA0200000000000000000004 /* JewelCaseOptics.metal */; };
 		FA0300000000000000000001 /* PlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0300000000000000000002 /* PlaybackControls.swift */; };
@@ -14,6 +15,14 @@
 		FA0500000000000000000001 /* MusicServiceGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0500000000000000000002 /* MusicServiceGuide.swift */; };
 		FA0500000000000000000003 /* CoverWallBlur.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA0500000000000000000004 /* CoverWallBlur.metal */; };
 		FA0600000000000000000001 /* WallCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0600000000000000000002 /* WallCanvas.swift */; };
+		5A0F17000000000000000011 /* SpotifyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000001 /* SpotifyApp.swift */; };
+		5A0F17000000000000000012 /* SpotifyAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000002 /* SpotifyAPI.swift */; };
+		5A0F17000000000000000013 /* SpotifySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000003 /* SpotifySession.swift */; };
+		5A0F17000000000000000017 /* SpotifyRecommendations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000007 /* SpotifyRecommendations.swift */; };
+		5A0F17000000000000000016 /* SpotifyHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000006 /* SpotifyHome.swift */; };
+		5A0F17000000000000000018 /* SpotifyCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000008 /* SpotifyCatalog.swift */; };
+		5A0F17000000000000000014 /* Spotify.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000004 /* Spotify.xcstrings */; };
+		5A0F17000000000000000015 /* Brand.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A0F17000000000000000005 /* Brand.xcassets */; };
 		BA7720000000000000000001 /* PlaybackMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7720000000000000000002 /* PlaybackMemory.swift */; };
 		BA6990000000000000000001 /* TracklistDiskCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6990000000000000000002 /* TracklistDiskCache.swift */; };
 		BA2600000000000000000001 /* TracklistScrollProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA2600000000000000000002 /* TracklistScrollProbe.swift */; };
@@ -63,6 +72,14 @@
 		FA0500000000000000000002 /* MusicServiceGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServiceGuide.swift; sourceTree = "<group>"; };
 		FA0500000000000000000004 /* CoverWallBlur.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = CoverWallBlur.metal; sourceTree = "<group>"; };
 		FA0600000000000000000002 /* WallCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallCanvas.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000001 /* SpotifyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyApp.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000002 /* SpotifyAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyAPI.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000003 /* SpotifySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifySession.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000007 /* SpotifyRecommendations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyRecommendations.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000006 /* SpotifyHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyHome.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000008 /* SpotifyCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyCatalog.swift; sourceTree = "<group>"; };
+		5A0F17000000000000000004 /* Spotify.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Spotify.xcstrings; sourceTree = "<group>"; };
+		5A0F17000000000000000005 /* Brand.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Brand.xcassets; sourceTree = "<group>"; };
 		BA7720000000000000000002 /* PlaybackMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackMemory.swift; sourceTree = "<group>"; };
 		BA6990000000000000000002 /* TracklistDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TracklistDiskCache.swift; sourceTree = "<group>"; };
 		BA2600000000000000000002 /* TracklistScrollProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TracklistScrollProbe.swift; sourceTree = "<group>"; };
@@ -109,6 +126,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A0F17000000000000000031 /* SpotifyiOS in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -199,6 +217,7 @@
 				9A0928000000000000000001 /* Licenses */,
 				9A0928000000000000000011 /* THIRD_PARTY_NOTICES.md */,
 				0157955E267509BCB8BB1075 /* Side.A */,
+				5A0F17000000000000000020 /* Spotify */,
 				FACE20000000000000000001 /* WidgetShared */,
 				FACE20000000000000000002 /* SideAWidget */,
 				B1490745077A062A698933C8 /* Products */,
@@ -206,6 +225,21 @@
 			sourceTree = "<group>";
 		};
 
+		5A0F17000000000000000020 /* Spotify */ = {
+			isa = PBXGroup;
+			children = (
+				5A0F17000000000000000001 /* SpotifyApp.swift */,
+				5A0F17000000000000000002 /* SpotifyAPI.swift */,
+				5A0F17000000000000000003 /* SpotifySession.swift */,
+				5A0F17000000000000000007 /* SpotifyRecommendations.swift */,
+				5A0F17000000000000000006 /* SpotifyHome.swift */,
+				5A0F17000000000000000008 /* SpotifyCatalog.swift */,
+				5A0F17000000000000000004 /* Spotify.xcstrings */,
+				5A0F17000000000000000005 /* Brand.xcassets */,
+			);
+			path = Spotify;
+			sourceTree = "<group>";
+		};
 		FACE20000000000000000001 /* WidgetShared */ = {
 			isa = PBXGroup;
 			children = (
@@ -246,6 +280,7 @@
 			);
 			name = Side.A;
 			packageProductDependencies = (
+				5A0F17000000000000000032 /* SpotifyiOS */,
 			);
 			productName = Side.A;
 			productReference = DECA2F03B6918A8A9B77B029 /* Side.A.app */;
@@ -320,6 +355,7 @@
 			);
 			mainGroup = F7AA8A97277F5F8115109DA5;
 			packageReferences = (
+				5A0F17000000000000000033 /* XCRemoteSwiftPackageReference "ios-sdk" */,
 			);
 			productRefGroup = B1490745077A062A698933C8 /* Products */;
 			projectDirPath = "";
@@ -342,6 +378,8 @@
 				A68100000000000000000001 /* LaunchScreen.storyboard in Resources */,
 				C4882F580A4B01F5845EDED9 /* Assets.xcassets in Resources */,
 				B1C2D3E4F5061728394A5B6C /* Localizable.xcstrings in Resources */,
+				5A0F17000000000000000014 /* Spotify.xcstrings in Resources */,
+				5A0F17000000000000000015 /* Brand.xcassets in Resources */,
 				9A0928000000000000000002 /* Licenses in Resources */,
 				9A0928000000000000000012 /* THIRD_PARTY_NOTICES.md in Resources */,
 				C7F381B0291B6A740D470365 /* PrivacyInfo.xcprivacy in Resources */,
@@ -365,6 +403,12 @@
 			files = (
 				AB10000000000000000000D1 /* LyricsData.swift in Sources */,
 				AB1000000000000000000001 /* AppleMusicStore.swift in Sources */,
+				5A0F17000000000000000011 /* SpotifyApp.swift in Sources */,
+				5A0F17000000000000000012 /* SpotifyAPI.swift in Sources */,
+				5A0F17000000000000000013 /* SpotifySession.swift in Sources */,
+				5A0F17000000000000000017 /* SpotifyRecommendations.swift in Sources */,
+				5A0F17000000000000000016 /* SpotifyHome.swift in Sources */,
+				5A0F17000000000000000018 /* SpotifyCatalog.swift in Sources */,
 				BA6990000000000000000001 /* TracklistDiskCache.swift in Sources */,
 				BA7720000000000000000001 /* PlaybackMemory.swift in Sources */,
 				AB10000000000000000000F1 /* ConfirmedEmptyAlbums.swift in Sources */,
@@ -654,6 +698,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		5A0F17000000000000000033 /* XCRemoteSwiftPackageReference "ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/spotify/ios-sdk.git";
+			requirement = {
+				kind = exactVersion;
+				version = 5.0.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		5A0F17000000000000000032 /* SpotifyiOS */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5A0F17000000000000000033 /* XCRemoteSwiftPackageReference "ios-sdk" */;
+			productName = SpotifyiOS;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 
 	};

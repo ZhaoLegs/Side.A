@@ -35,6 +35,9 @@ final class Audio {
     func pause() { pauses += 1; playing = false }
 }
 final class Playback {
+    let usesSpotify = false
+    enum SpotifyAction { case pause }
+    func runSpotify(_ action: SpotifyAction, request: Int) async { fatalError("Unexpected remote pause") }
     var playbackPauseRequested = false, endArmed = true, demoPlaying = true
     var isPreparing = false
     var existingPlayer: Audio?
@@ -49,6 +52,9 @@ final class Playback {
 """ + begin_request + "\n" + pause + r"""
 }
 final class Store {
+    final class SpotifySource { var hidden = Set<String>() }
+    var spotify: SpotifySource?
+    func displaySpotify(_ source: SpotifySource) { collections.removeAll { source.hidden.contains($0.id) } }
     static let hiddenKey = "vinyl.hiddenHome"
     let defaults: UserDefaults
     var collections: [MusicCollection]
@@ -65,6 +71,11 @@ let suite = "vinyl.hide.test.\(UUID().uuidString)"
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
 let albums = [MusicCollection(id: "one"), MusicCollection(id: "two")]
+let remote = Store(defaults, albums)
+remote.spotify = Store.SpotifySource()
+remote.hideFromHome(albums[0])
+check(remote.collections == [albums[1]] && remote.hiddenHome.isEmpty && HomeCache.saved.isEmpty,
+      "Hiding a Spotify album keeps Apple Music preferences and cache untouched")
 let store = Store(defaults, albums)
 store.hideFromHome(albums[0])
 check(store.collections == [albums[1]] && HomeCache.saved == [albums[1]], "hide updates display and disk cache together")

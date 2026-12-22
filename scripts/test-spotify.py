@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real Spotify auth and API code against a deterministic, offline transport."""
+"""Run Spotify auth, API, home and MusicKit display mapping against an offline transport."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix="sidea-spotify-") as work:
     binary = Path(work) / "check"
     subprocess.run([
         "xcrun", "swiftc", "-sdk", sdk, "-swift-version", "6", "-warnings-as-errors",
-        spotify / "SpotifySession.swift", spotify / "SpotifyAPI.swift",
-        root / "scripts/spotify_session_check.swift", "-o", binary,
+        spotify / "SpotifySession.swift", spotify / "SpotifyAPI.swift", spotify / "SpotifyHome.swift",
+        spotify / "SpotifyCatalog.swift", root / "scripts/spotify_session_check.swift", "-o", binary,
     ], check=True, timeout=120)
     subprocess.run([binary], check=True, timeout=30)

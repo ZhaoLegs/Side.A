@@ -41,6 +41,7 @@ final class Feedback {
     func show(_ text: String) { messages.append(text) }
 }
 @MainActor final class Store {
+    var usesSpotify = false
     let actionFeedback = Feedback()
     struct FollowedArtist { let id: String; let name: String }
     var followedArtists: [FollowedArtist] = []

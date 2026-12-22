@@ -47,6 +47,7 @@ struct HomeRequest {
     var kind: Kind
 }
 @MainActor final class AppleMusicStore {
+    var usesSpotify = false
     var collections: [MusicCollection] = []
     var lovedItems: [MusicCollection] = []
     var recommended: [MusicCollection] = []

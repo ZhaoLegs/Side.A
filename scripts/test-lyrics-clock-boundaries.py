@@ -6,8 +6,9 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
+library = (root / "Side.A/Side.A/Views/LibraryView.swift").read_text()
 
-def declaration(marker):
+def declaration(marker, source=source):
     start = source.index(marker)
     opening = source.index("{", start)
     depth, end = 1, opening + 1
@@ -42,6 +43,8 @@ assert "!previewSeekPending" in declaration("private var canApplyTiming:")
 assert "let liveFocus = focusIndex(lines, current: liveCurrent)" in source
 assert 'let requestID = song.id' in source and 'guard !Task.isCancelled else { return }' in source
 
+lift = source[source.index("    static let liftDuration ="):source.index("    static let topInset:", source.index("    static let liftDuration ="))]
+
 harness = r"""
 import Foundation
 func L(_ value: String) -> String { value }
@@ -57,14 +60,23 @@ struct Song { let id: String }
 extension String { var rawValue: String { self } }
 """ + declaration("private struct TappedLine").replace("private ", "") + "\n" + declaration("final class LineHold") + "\n" + declaration("final class KaraokeClock") + r"""
 struct Wipe {
-""" + declaration("static func highlight(") + r"""
+""" + lift + "\n" + declaration("static func highlight(") + "\n" + declaration("static func canBatch(") + r"""
 }
 struct Music {
     var livePlaybackTime = 0.0
     var current = true
+    var currentQueueCollection: MusicCollection?
     func isCurrent(_ song: Song) -> Bool { current }
 }
+struct MusicCollection {
+    var id: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
+""" + declaration("func matchesMixQueue(", library) + r"""
+}
 struct Fixture {
+    var collection = MusicCollection(id: "album")
     var exitState = ExitState()
     var timeline = Timeline()
     var tappedLine: TappedLine?
@@ -76,7 +88,7 @@ struct Fixture {
     var anchorDate = Date()
     var music = Music()
     var song = Song(id: "1")
-""" + declaration("private func currentIndex(").replace("private ", "") + "\n" + \
+""" + declaration("private var ownsPlayingTrack:") + "\n" + declaration("private func currentIndex(").replace("private ", "") + "\n" + \
     declaration("private func focusIndex(").replace("private ", "") + "\n" + read + "\nmutating func receive(_ p: Double) {" + callback + r"""
 }
 }
@@ -108,6 +120,9 @@ var tap = Fixture()
 tap.timeline.sampledAt = Date()
 let lines = [0.0, 10, 20, 30, 34, 40].map { LyricLine(time: $0) }
 var preview = Fixture()
+preview.music.currentQueueCollection = MusicCollection(id: "weekly", isPersonalMix: true)
+check(preview.focusIndex(lines) == -1, "a shared song cannot highlight a different CD's lyrics")
+preview.music.currentQueueCollection = nil
 preview.music.current = false
 check(preview.focusIndex(lines) == -1, "browsing a different album has no active line")
 preview.previewSeekPending = true
@@ -153,10 +168,10 @@ let jitter = LineHold()
 check(jitter.monotonic(2, time: 20.03, song: "1") == 2 &&
       jitter.monotonic(1, time: 19.98, song: "1") == 2, "sample correction still suppresses frame jitter")
 let glyphs = KaraokeClock()
-check(glyphs.monotonic(2.6, line: 1, sample: 2, playing: true) == 2.6, "initial glyph progress")
-check(glyphs.monotonic(2.5, line: 1, sample: 2.1, playing: true) == 2.6, "forward sample jitter cannot undo a sung letter")
-check(glyphs.monotonic(2.2, line: 1, sample: 2, playing: true) == 2.2, "real seek backwards can undo less than a letter")
-check(glyphs.monotonic(2.1, line: 1, sample: 2, playing: false) == 2.1, "pause uses actual sample")
+check(glyphs.monotonic(2.6, time: 2.18, line: 1, sample: 2, playing: true) == 2.6, "initial glyph progress")
+check(glyphs.monotonic(2.5, time: 2.14, line: 1, sample: 2.1, playing: true) == 2.6 && glyphs.time == 2.18, "forward sample jitter cannot undo a sung letter")
+check(glyphs.monotonic(2.2, time: 2.0, line: 1, sample: 2, playing: true) == 2.2 && glyphs.time == 2.0, "real seek backwards can undo less than a letter")
+check(glyphs.monotonic(2.1, time: 1.98, line: 1, sample: 2, playing: false) == 2.1 && glyphs.time == 1.98, "pause uses actual sample")
 check(LyricsTiming.switchLead == LyricsTiming.wipeLead, "line changes and glyphs use one clock")
 let ahead = LyricsTiming.boundaryDelay(next: 80.2, anchorPos: 80, anchorDate: anchor, at: anchor.addingTimeInterval(0.1))
 check(abs((ahead ?? -1) - 0.1) < 0.00001, "schedule the next boundary between polls")
@@ -164,6 +179,17 @@ check(LyricsTiming.boundaryDelay(next: 80.2, anchorPos: 80, anchorDate: anchor, 
       "a task starting late must reevaluate now, not on the next 250 ms poll")
 check(LyricsTiming.boundaryDelay(next: 80.6, anchorPos: 80, anchorDate: anchor, at: anchor.addingTimeInterval(0.25)) == nil,
       "a new timer cannot run beyond the buffering cap")
+check(Wipe.liftProgress(elapsed: -0.1, letter: 0) == 0, "movement cannot anticipate the singer")
+check(Wipe.liftProgress(elapsed: 0.1, letter: 0) > Wipe.liftProgress(elapsed: 0.1, letter: 3),
+      "letters rise in order while their entire word highlights together")
+check(Wipe.liftProgress(elapsed: 0.12, letter: 0) < 1 && Wipe.liftProgress(elapsed: 0.2, letter: 0) > 1,
+      "a completely highlighted syllable still has a visible rise and settle")
+check(Wipe.liftProgress(elapsed: 0.42, letter: 15) == 1,
+      "the tail of a long word settles during a rest without waiting for another word")
+check(Wipe.canBatch("想起你，I’ll be there…"), "plain CJK and English can share a draw call")
+for text in ["صباح الخير", "दिल है मेरा", "তুমি আমার", "a\u{301}"] {
+    check(!Wipe.canBatch(text), "overlapping strokes must retain per-glyph compositing")
+}
 for count in 1...60 {
     let start = Double(count - 1)
     check(Wipe.highlight(progress: start, start: start) == 0, "no early glow on future words")

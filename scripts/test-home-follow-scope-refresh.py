@@ -54,6 +54,9 @@ enum DemoLibrary { static func isDemoID(_ id: String) -> Bool { id.hasPrefix("de
 struct MusicCollection {
     let id: String
     let artist: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
     var title = "Album"
     var releaseDate: Date?
     var libraryAddedDate: Date?
@@ -93,7 +96,7 @@ final class RevisionHome {
         cache.items(source: source, sort: .year, revision: music.homeListRevision,
                     followedArtistNames: music.followedArtistNames,
                     artistOwnership: music.followedReleaseArtistIDs,
-                    onlyFollowed: homeAlbumScope == .followed)
+                    scope: homeAlbumScope)
     }
     func revisionChanged() {
 """ + revision_change + "\n}\n" + prune + r"""
@@ -122,7 +125,7 @@ home.homeCrateFadingItems = initialSnapshot.items
 music.playbackItems = initialSnapshot.items
 check(cache.items(source: source, sort: .year, revision: before,
                   followedArtistNames: names, artistOwnership: [:],
-                  onlyFollowed: true).map(\.id) == ["same-name"],
+                  scope: .followed).map(\.id) == ["same-name"],
       "A library album without an artist relationship retains exact-name fallback")
 music.followedReleaseArtistIDs = ["same-name": ["not-followed"]]
 let refreshed = HomeCratePreparationKey(sessionID: session, revision: music.homeListRevision,
@@ -133,7 +136,7 @@ check(started != refreshed,
       "Artwork prepared before ownership resolution must not pass the current snapshot guard")
 check(cache.items(source: source, sort: .year, revision: music.homeListRevision,
                   followedArtistNames: names, artistOwnership: music.followedReleaseArtistIDs,
-                  onlyFollowed: true).isEmpty,
+                  scope: .followed).isEmpty,
       "Resolved unrelated ownership must remove the cached same-name album")
 home.revisionChanged()
 check(home.homeCrateDisplayedSnapshot?.items.isEmpty == true
@@ -146,7 +149,7 @@ check(music.homeListRevision == unchanged, "Repeated identical ownership must re
 music.followedReleaseArtistIDs["same-name"] = ["followed"]
 check(cache.items(source: source, sort: .year, revision: music.homeListRevision,
                   followedArtistNames: names, artistOwnership: music.followedReleaseArtistIDs,
-                  onlyFollowed: true).map(\.id) == ["same-name"],
+                  scope: .followed).map(\.id) == ["same-name"],
       "A newly verified followed owner must become eligible without changing source IDs")
 let followKey = HomeCratePreparationKey(sessionID: session, revision: music.homeListRevision,
                                        sort: .year, scope: .followed)

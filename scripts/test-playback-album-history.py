@@ -49,6 +49,7 @@ final class Player {
     var currentAlbumTitle = ""
     var currentArtist = ""
     var queueOwner: (id: String, title: String, favorites: Bool)?
+    var currentQueueCollection: MusicCollection?
     var isPlaying = false
     init(_ defaults: UserDefaults) {
         self.defaults = defaults
@@ -91,6 +92,11 @@ check(player.lastPlayedAlbum?.collectionID == nil && player.lastPlayedAlbum?.alb
 player.queueOwner = ("next-album", "Next Album", false)
 player.rememberPlayedAlbum()
 check(player.lastPlayedAlbum?.collectionID == "next-album", "auto-next ownership must resolve to the new album")
+player.queueOwner = ("mix", "Favorites Mix", false)
+player.currentQueueCollection = MusicCollection(id: "mix", title: "Favorites Mix", artist: "Apple Music")
+player.rememberPlayedAlbum()
+check(player.lastPlayedAlbum?.collectionID == "mix" && player.lastPlayedAlbum?.albumTitle == "Next Album",
+      "The confirmed mix wins over an individual song's source album, with title fallback preserved")
 let next = player.lastPlayedAlbum
 player.currentSongID = nil
 player.rememberPlayedAlbum()

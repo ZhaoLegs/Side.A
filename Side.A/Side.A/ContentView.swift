@@ -68,7 +68,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: zoomModel.homeStartupReady) { _, ready in
-            guard ready else { return }
+            guard ready, !music.usesSpotify else { return }
             ArtistPileWidgetBridge.consumePendingOpen(music: music, zoom: zoomModel)
         }
         // Keyboard overlays the shared page, instead of shrinking this parent
@@ -92,7 +92,7 @@ struct ContentView: View {
         }
         // Keep the settings presenter stable when either tab rebuilds its top bar.
         .sheet(isPresented: $zoomModel.showSettings, onDismiss: { AppLanguageStore.shared.commit() }) {
-            SettingsSheet()
+            SettingsSheet(spotifyMode: music.usesSpotify)
                 // 298: language switch re-renders the open sheet in place (no dismiss); root adopts it on close
                 .environment(\.locale, AppLanguage.locale)
                 .id(language.id)
@@ -103,11 +103,16 @@ struct ContentView: View {
                 .presentationDragIndicator(.hidden)   // t565u: no grabber bar
         }
         .environmentObject(zoomModel)
-        .onOpenURL { ArtistPileWidgetBridge.open($0, music: music, zoom: zoomModel) }
+        .onOpenURL { url in
+            guard !music.usesSpotify else { return }
+            ArtistPileWidgetBridge.open(url, music: music, zoom: zoomModel)
+        }
         .onChange(of: music.homePageRevision) { _, _ in
+            guard !music.usesSpotify else { return }
             ArtistPileWidgetBridge.consumePendingOpen(music: music, zoom: zoomModel)
         }
         .onAppear {
+            guard !music.usesSpotify else { return }
             ArtistPileWidgetBridge.schedulePublish(from: music)
             ArtistPileWidgetBridge.consumePendingOpen(music: music, zoom: zoomModel)
         }

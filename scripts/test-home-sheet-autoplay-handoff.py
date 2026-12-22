@@ -18,7 +18,7 @@ closing = blocks.block(source, ".onChange(of: closing)")
 closed = blocks.block(source.split(closing, 1)[1], ".onChange(of: presented)")
 assert "if !open { miniWallEntryID = nil" in " ".join(closed.split())
 methods = "\n".join(blocks.block(source, marker).replace("private ", "") for marker in [
-    "private func openFromCrate(", "private func hidesCurrentPlayback(",
+    "private func playStationFromHome(", "private func openFromCrate(", "private func hidesCurrentPlayback(",
     "private func focusPreviewAlbum(", "private var suggestedCollection:", "private var idleHomeAlbum:",
     "private var miniUsesCurrentTrack:", "private var miniAlbum:",
     "private func openNowPlaying()", "private func openPreloaded(",
@@ -36,9 +36,14 @@ struct SingleGroup {
     func cached() -> [Song]? { tracks }
     func load() async throws -> [Song] { tracks }
 }
+enum PlaybackHaptic { static func fire() {} }
 struct Song { let id: String; var playParameters: Bool? = true }
 struct MusicCollection {
     let id: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
+""" + blocks.block(source, "func matchesMixQueue(") + r"""
     var title: String { id }
     var artist: String { id + "-artist" }
     var isCatalog: Bool { true }
@@ -106,6 +111,11 @@ enum AlbumData { static let featuredIndex = 0 }
     var played = [String]()
     var errorMessage: String?
     var acceptsPlayback = true
+    var playbackRequestAccepted: Bool { acceptsPlayback }
+    func playStation(_ c: MusicCollection, request: Int) async {
+        played.append(c.id)
+        releasePlaybackRequest(request)
+    }
     func reservePlaybackRequest() -> Int {
         requestID += 1; pendingRequest = requestID; return requestID
     }
@@ -185,6 +195,14 @@ enum AlbumData { static let featuredIndex = 0 }
 @MainActor func run() async {
     let a = MusicCollection(id: "all-A"), b = MusicCollection(id: "followed-B")
     let p = TrackPrefetch.shared
+    let station = MusicCollection(id: "station-1", isStation: true)
+    for layout in [HomeLayout.wall, .shelf] {
+        let radio = Host()
+        radio.homeLayout = layout
+        radio.openFromCrate(station)
+        await until { radio.music.played == [station.id] }
+        precondition(!radio.presented && radio.selectedCollection == nil && p.waiting[station.id] == nil)
+    }
     // During a cold tap the queue moves from A to the second track in a
     // grouped album outside the current filter. Opening must remain read-only.
     let advancing = queue(on: a)

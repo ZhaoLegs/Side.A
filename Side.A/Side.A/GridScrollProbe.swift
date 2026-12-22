@@ -64,7 +64,8 @@ enum GridScrollProfile {
         zoom.gridGeometry.cellFrames = [1000: CGRect(x: DS.contentInset, y: 80, width: 76.5, height: 76.5)]
         let checks: [String: Bool] = [
             "thumbnail230px": thumbnail?.cgImage?.width == 230 && thumbnail?.cgImage?.height == 230,
-            "rectangleShortEdge230px": rectangle?.cgImage?.width == 460 && rectangle?.cgImage?.height == 230,
+            // The 460 × 230 decode goes through CoverTrim.squareFill before reaching the cache.
+            "rectangleShortEdge230px": rectangle?.cgImage?.width == 230 && rectangle?.cgImage?.height == 230,
             "detail960px": detail?.cgImage?.width == 960 && detail?.cgImage?.height == 960,
             "sizeVariantsDistinct": thumbnail !== detail,
             "sameSourcePreviewAvailable": ArtworkCache.shared.cachedPreview(for: url) != nil,

@@ -19,6 +19,7 @@ def extract(source, marker):
 methods = "@discardableResult\n" + "\n".join(extract(store, marker) for marker in [
     "private func rebuildHome(", "private func publishHomeDisplay(",
     "private func topPinsFirst(",
+    "private func verifyHomeMixes(", "private func refreshLovedMixes(", "private func recommendedStations(",
     "static func uniqueItems(", "static func sameItem(",
     "func isTopPinned(", "func toggleTopPin(",
 ])
@@ -34,6 +35,9 @@ cache_save = cache_save.replace(
 )
 swift = r"""
 import Foundation
+import struct MusicKit.Artwork
+import struct MusicKit.Station
+import struct MusicKit.MusicItemCollection
 func L(_ value: String) -> String { value }
 @MainActor let defaults = UserDefaults(suiteName: "vinyl.home.releases.\(UUID().uuidString)")!
 struct Album: Codable {
@@ -43,25 +47,43 @@ struct Album: Codable {
     let releaseDate: Date?
     var libraryAddedDate: Date? { nil }
     var trackCount = 10
+    var artwork: Artwork? { nil }
 }
-struct Playlist: Codable { let id: String }
-struct Artwork { func url(width: Int, height: Int) -> URL? { nil } }
+extension String { var rawValue: String { self } }
+struct Playlist: Codable {
+    enum Kind: String, Codable { case personalMix, editorial, replay, userShared }
+    let id: String
+    var kind: Kind?
+    var lastModifiedDate: Date?
+    var artwork: Artwork? { nil }
+    var curatorName: String? { nil }
+    var name: String { id }
+}
+struct Song: Codable {
+    let id, title, artistName: String
+    let albumTitle: String?
+    var artwork: Artwork? { nil }
+}
+@MainActor enum MixProbe {
+    static var tracks: [String: Bool] = [:]
+}
 enum MusicCollection {
+    @MainActor func hasPlayableMixSong() async throws -> Bool {
+        guard let playable = MixProbe.tracks[id] else { throw URLError(.notConnectedToInternet) }
+        return playable
+    }
+    var isSpotify: Bool { false }
     case album(Album, catalog: Bool)
     case playlist(Playlist)
-    case librarySongs([String])
-    var id: String {
-        switch self {
-        case .album(let a, _): return "album-\(a.id)"
-        case .playlist(let p): return "playlist-\(p.id)"
-        case .librarySongs: return "library-songs"
-        }
-    }
-    var title: String { if case .album(let a, _) = self { return a.title }; return "" }
-    var artist: String { if case .album(let a, _) = self { return a.artistName }; return "" }
+    case station(Station)
+    case librarySongs([Song])
+""" + "\n".join(extract(store, marker) for marker in [
+    "var isStation: Bool", "var isPersonalRecommendation: Bool",
+    "var isPersonalMix: Bool", "var mixLastModified: Date?",
+    "var id: String {", "var title: String {", "var artist: String {", "var artwork: Artwork?",
+]) + r"""
     var releaseDate: Date? { if case .album(let a, _) = self { return a.releaseDate }; return nil }
     var libraryAddedDate: Date? { nil }
-    var artwork: Artwork? { nil }
     var catalogArtistID: String? { nil }
     // Simulate equal titles/cover art across genuinely distinct catalog IDs.
     var identityKeys: [String] { [id, "same-cover-and-title"] }
@@ -101,11 +123,15 @@ final class ArtworkCache {
     static let shared = ArtworkCache()
     func prefetch(_ urls: [URL], pixelSize: Int) {}
 }
-""" + extract(store, "enum HomeDisplayIdentity") + "\n" + extract(model, "enum HomeFeed") + "\n" + extract(store, "enum HomeFollowFilter") \
+""" + "@MainActor\n" + extract(store, "enum HomeMixAvailability").replace("UserDefaults.standard", "defaults") + "\n" + extract(store, "enum HomeDisplayIdentity") + "\n" + extract(model, "enum HomeFeed") + "\n" + extract(store, "enum HomeFollowFilter") \
     + "\n" + extract(store, "enum HomeFollowOwnership") \
     + "\n" + extract(store, "enum HomeOrder").replace("UserDefaults.standard", "defaults") \
     + "\n" + empty.replace("import MusicKit", "").replace("UserDefaults.standard", "defaults") + r"""
 @MainActor final class AppleMusicStore {
+    var recommendationsDue = Date.distantFuture
+    func canApply(_ generation: Int) -> Bool { generation == 1 }
+    let spotify: Never? = nil
+    func displaySpotify(_ source: Never) {}
     struct FollowedArtist { let id: String; let name: String }
     static let homeRecsCap = 60
     var authorized = true, homeFrozen = false, homeDirty = false, catalogHome = true
@@ -123,21 +149,18 @@ final class ArtworkCache {
 """ + methods + r"""
 }
 enum HomeCache {
-    enum Item: Codable { case album(Album, Bool); case playlist(Playlist); case librarySongs([String]) }
+""" + extract(store, "private enum Item: Codable") + r"""
     static let launch = Date()
     static var url: URL!
     static var pins: [MusicCollection] = [], saved: [MusicCollection] = []
     static let writeLock = NSLock()
     static var generation = 0
     static func save(_ items: [MusicCollection]) { saved = items }
+    static func saveLoved(_ items: [MusicCollection]) { saved = items }
     static func saveTopPins(_ items: [MusicCollection]) { pins = items }
     static func loadTopPins() -> [MusicCollection] { pins }
     static func seed(_ items: [MusicCollection]) throws {
-        let encoded = items.compactMap { c -> Item? in
-            if case .album(let a, let catalog) = c { return .album(a, catalog) }
-            if case .playlist(let p) = c { return .playlist(p) }
-            return nil
-        }
+        let encoded = cacheItems(items, favoritesOnly: false)
         try JSONEncoder().encode(encoded).write(to: url)
     }
 """ + cache_load + "\n" + cache_save + r"""
@@ -178,6 +201,7 @@ func album(_ id: String, _ title: String, days: Double = 0, tracks: Int = 10,
     defer {
         defaults.removeObject(forKey: "vinyl.hiddenHome")
         defaults.removeObject(forKey: "vinyl.homeDailyRecents")
+        defaults.removeObject(forKey: HomeMixAvailability.defaultsKey)
         defaults.removeObject(forKey: ConfirmedEmptyAlbums.defaultsKey)
         HomeFollowOwnership.clear(defaults: defaults)
     }
@@ -189,6 +213,87 @@ func album(_ id: String, _ title: String, days: Double = 0, tracks: Int = 10,
     let acoustic = album("acoustic", "Mother (Acoustic) - Single", days: 6, tracks: 1)
     let libraryCopy = album("local", "Record", days: 1, catalog: false)
     let releases = [plain, deluxe, live, single, remix, acoustic]
+    let mixes = AppleMusicStore()
+    let rotation = MusicCollection.playlist(Playlist(id: "heavy", kind: .personalMix, lastModifiedDate: .distantPast))
+    let chill = MusicCollection.playlist(Playlist(id: "pl.pm-chill"))
+    let editorial = MusicCollection.playlist(Playlist(id: "pl.pm-editorial", kind: .editorial))
+    let replay = MusicCollection.playlist(Playlist(id: "replay", kind: .replay))
+    let stationJSON = #"{"id":"heavy","type":"stations","attributes":{"#
+        + #""name":"Sam's Station","isLive":false,"stationProviderName":"Test Radio","#
+        + #""playParams":{"id":"heavy","kind":"station"},"#
+        + #""artwork":{"width":1000,"height":1000,"url":"https://example.com/{w}x{h}.jpg"}}}"#
+    let station = try JSONDecoder().decode(Station.self, from: Data(stationJSON.utf8))
+    let liveStation = try JSONDecoder().decode(Station.self, from: Data(stationJSON.replacingOccurrences(of: "false", with: "true").utf8))
+    let unavailable = try JSONDecoder().decode(Station.self, from: Data(stationJSON.replacingOccurrences(
+        of: #""playParams":{"id":"heavy","kind":"station"},"#, with: "").utf8))
+    let choices = mixes.recommendedStations(MusicItemCollection([liveStation, station, unavailable]))
+    check(choices.count == 1 && liveStation.isLive && unavailable.playParameters == nil,
+          "Only on-demand stations with valid play parameters can be used for radio playback")
+    let radio = choices[0]
+    check(radio.isStation && radio.isPersonalRecommendation && !radio.isPersonalMix
+          && radio.id == "station-heavy" && radio.id != rotation.id,
+          "Station is a recommendation, independent of playlists with the same raw ID")
+    mixes.recommended = [single, rotation, editorial, radio, chill, rotation, replay, radio]
+    mixes.topPins = [deluxe]
+    mixes.recentlyPlayed = [plain]
+    mixes.rebuildHome()
+    check(mixes.collections.map(\.id) == [deluxe, single, plain].map(\.id),
+          "A cold shelf must omit stations and mixes without a verified track list")
+    MixProbe.tracks = [rotation.id: true, chill.id: false]
+    await mixes.verifyHomeMixes(mixes.recommended, generation: 1)
+    mixes.rebuildHome()
+    check(mixes.collections.first?.id == rotation.id && !mixes.collections.contains { $0.id == chill.id },
+          "Only mixes with a playable song appear")
+    check(mixes.recommendationsDue.timeIntervalSinceNow <= 15 * 60, "Empty mixes should be checked again soon")
+    MixProbe.tracks = [chill.id: true]
+    await mixes.verifyHomeMixes(mixes.recommended, generation: 1)
+    mixes.rebuildHome()
+    let expected = [rotation, chill, deluxe, single, plain].map(\.id)
+    check(mixes.collections.map(\.id) == expected, "Returning tracks restore the CD in provider order")
+    mixes.toggleTopPin(rotation)
+    mixes.toggleTopPin(radio)
+    check(mixes.topPins.map(\.id) == [deluxe.id], "An automatic recommendation does not occupy a manual pin")
+    HomeCache.pins = mixes.topPins
+    try HomeCache.seed(mixes.collections + [editorial, replay, chill, radio])
+    let cached = HomeCache.load()
+    check(cached.map(\.id) == expected, "Cold launch preserves the recommendation order")
+    MixProbe.tracks = [rotation.id: false]
+    await mixes.verifyHomeMixes(mixes.recommended, generation: 0)
+    check(HomeCache.load().contains { $0.id == rotation.id }, "A superseded request cannot hide a CD")
+    await mixes.verifyHomeMixes(mixes.recommended, generation: 1)
+    check(!HomeCache.load().contains { $0.id == rotation.id },
+          "Even an older disk snapshot must respect the latest empty result")
+    HomeMixAvailability.record([(rotation, true)])
+    defaults.set([chill.id, radio.id], forKey: "vinyl.hiddenHome")
+    mixes.hiddenHome = [chill.id, radio.id]
+    mixes.rebuildHome()
+    check(mixes.collections.map(\.id) == expected.filter { !mixes.hiddenHome.contains($0) }
+          && mixes.collections.map(\.id) == HomeCache.load().map(\.id), "Hidden recommendations must stay hidden")
+    mixes.hiddenHome = []
+    mixes.rebuildHome()
+    check(mixes.collections.map(\.id) == expected, "Unhiding restores the mix to its original position")
+    let updated = MusicCollection.playlist(Playlist(id: "heavy", kind: .personalMix, lastModifiedDate: .distantFuture))
+    mixes.recommended[1] = updated
+    let renamed = stationJSON.replacingOccurrences(of: "Sam's Station", with: "My Station")
+    mixes.recommended[3] = .station(try JSONDecoder().decode(Station.self, from: Data(renamed.utf8)))
+    mixes.lovedItems = [plain, rotation, radio, deluxe]
+    mixes.refreshLovedMixes()
+    mixes.rebuildHome()
+    check(!mixes.collections.contains { $0.id == rotation.id },
+          "The previous revision's tracks cannot verify a revised mix")
+    HomeMixAvailability.record([(updated, true)])
+    check(mixes.rebuildHome() && mixes.collections[0].mixLastModified == .distantFuture,
+          "A revised mix must publish even when its cover, title, and ID didn't change")
+    check(mixes.lovedItems.map(\.id) == [plain.id, rotation.id, radio.id, deluxe.id]
+          && HomeCache.saved[1].mixLastModified == .distantFuture
+          && HomeCache.saved[2].title == "My Station", "Favorites update in place")
+    mixes.catalogHome = false
+    mixes.rebuildHome()
+    check(!mixes.collections.contains(where: \.isPersonalRecommendation), "No personal mixes or stations without catalog access")
+    defaults.removeObject(forKey: "vinyl.hiddenHome")
+    defaults.removeObject(forKey: "vinyl.homeDailyRecents")
+    HomeCache.pins = []
+    print("PASS: personal mixes, stations, identity, cached order, hides, favorites, revisions, and access")
     defaults.set(["album-old-empty", "same-cover-and-title"], forKey: ConfirmedEmptyAlbums.defaultsKey)
     check(!ConfirmedEmptyAlbums.contains(plain),
           "Legacy metadata-only empty keys must not hide distinct editions")

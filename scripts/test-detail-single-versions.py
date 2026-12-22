@@ -52,6 +52,7 @@ struct Music {
 }
 struct Detail {
     var music = Music()
+    var canMatchCurrentSong = true
     var pendingTrackID: MusicItemID?
     var coverPlaybackFeedback = PlaybackButtonFeedback()
     let coverName = "cover"

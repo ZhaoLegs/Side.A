@@ -35,11 +35,12 @@ checks = {
     and "struct LyricsExitState" in source,
     "lyrics_line_tap_seeks": ".onTapGesture { seek(to: line, in: lines) }" in panel
     and "private func seek(to line: LyricLine, in lines: [LyricLine])" in panel
-    and "let request = music.isCurrent(song) ? nil : music.reservePlaybackRequest()" in panel
+    and "music.isCurrent(song) && collection.matchesMixQueue(music.currentQueueCollection) != false" in panel
+    and "let request = ownsPlayingTrack ? nil : music.reservePlaybackRequest()" in panel
     and "if let request {" in panel
     and "await music.play(song, in: songs, fromCatalog: fromCatalog, collection: collection, request: request)" in panel
     and "guard accepted, music.isCurrentPlaybackRequest(request)" in panel
-    and "generation == seekGeneration, music.isCurrent(song)" in panel
+    and "generation == seekGeneration, ownsPlayingTrack" in panel
     and "private func requestSeek(to target: Double, tappedLine: TappedLine, line: LyricLine," in panel
     and "await music.seekAndConfirm(to: target)" in panel,
     # Reproduced in native SwiftUI: after -174pt offset, tapping visible row 5 hit row 2.

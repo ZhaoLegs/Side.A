@@ -7,7 +7,9 @@ detail = (root / "Side.A/Side.A/Views/AlbumDetailView.swift").read_text()
 bars = (root / "Side.A/Side.A/Components/PlayerBars.swift").read_text()
 spec = importlib.util.spec_from_file_location("blocks", Path(__file__).with_name("check-crate-motion.py"))
 b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
-identity = b.block(detail, "private var albumIsPlaying:").replace("private ", "")
+identity = "\n".join(b.block(detail, marker).replace("private ", "") for marker in
+                     ["private var canMatchCurrentSong:", "private var albumIsPlaying:"])
+mix_match = b.block((root / "Side.A/Side.A/Views/LibraryView.swift").read_text(), "func matchesMixQueue(")
 wave = b.block(detail, "private struct DetailWaveform:")
 
 def eligibility(source, name):
@@ -43,8 +45,15 @@ swift = r"""
 import Foundation
 func withAnimation(_ a: Int, _ body: () -> Void) { body() }
 struct Song { var id: String }
-struct Collection { var id: String }
+struct MusicCollection {
+    var id: String
+    var isPersonalMix = false
+    var isStation = false
+    var isPersonalRecommendation: Bool { isStation || isPersonalMix }
+""" + mix_match + r"""
+}
 final class Music {
+    var currentQueueCollection: MusicCollection?
     var hasCurrentTrack = true
     var currentSongID: String? = "A-song"
     var currentTitle = "actual A title"
@@ -53,10 +62,10 @@ final class Music {
 }
 final class Album {
     var music: Music
-    var collection: Collection?
+    var collection: MusicCollection?
     var songs: [Song]?
     init(_ music: Music, _ id: String, _ songs: [Song]?) {
-        self.music = music; collection = Collection(id: id); self.songs = songs
+        self.music = music; collection = MusicCollection(id: id); self.songs = songs
     }
 """ + identity + r"""
 }
@@ -81,6 +90,15 @@ check(Geometry.bubbleOffset() == top + slop, "Scrub and song bubbles must share 
 let music = Music()
 let a = Album(music, "A", [Song(id: "A-song")])
 let browsedB = Album(music, "B", [Song(id: "B-song")])
+let mix = Album(music, "weekly", a.songs)
+let secondMix = Album(music, "energy", a.songs)
+mix.collection?.isPersonalMix = true
+secondMix.collection?.isPersonalMix = true
+music.currentQueueCollection = mix.collection
+check(mix.albumIsPlaying && !a.albumIsPlaying && !secondMix.albumIsPlaying, "Only the playing mix owns a shared song")
+music.currentQueueCollection = a.collection
+check(a.albumIsPlaying && !mix.albumIsPlaying, "Playing a source album must not highlight a mix")
+music.currentQueueCollection = nil
 for preference in [false, true] {
     music.playFirstTrackOnAlbumSwipe = preference
     let opened = currentState(albumIsPlaying: browsedB.albumIsPlaying, music: music, landed: true, songs: browsedB.songs)

@@ -151,36 +151,63 @@ enum LyricHighlight {
         return result
     }
 
-    /// For a line without word times, give each English word at least one
-    /// beat. Vowel groups approximate syllables better than spelling length.
-    private static func englishGuide(_ text: String, start: Double, end: Double) -> [LyricLine.Mark]? {
-        guard isEnglishLine(text) else { return nil }
+    fileprivate static func englishWordRanges(_ text: String) -> [Range<Int>] {
+        guard isEnglishLine(text) else { return [] }
         let chars = Array(text)
-        let words = chars.indices.split { i in
+        return chars.indices.split { i in
             let c = chars[i]
             return !c.isLetter && !c.isNumber && !"'’-".contains(c)
-        }.compactMap { range -> (start: Int, end: Int, beats: Int)? in
+        }.compactMap { range in
             let chunk = chars[range]
             guard let first = chunk.firstIndex(where: { $0.isLetter || $0.isNumber }),
                   let last = chunk.lastIndex(where: { $0.isLetter || $0.isNumber }) else { return nil }
-            let word = String(chars[first...last]).lowercased()
-            let groups = word.split { !"aeiouy".contains($0) }.count
-            let silentE = word.hasSuffix("e") && !word.hasSuffix("le")
-            return (first, last + 1, max(1, groups - (silentE ? 1 : 0)))
+            return first..<(last + 1)
         }
-        guard words.count > 1, end > start else { return nil }
-        let beat = (end - start) / Double(words.reduce(0) { $0 + $1.beats })
-        var elapsed = 0
-        var guide: [LyricLine.Mark] = []
-        for word in words {
-            guide.append(.init(char: word.start, time: start + Double(elapsed) * beat))
-            elapsed += word.beats
-            guide.append(.init(char: word.end, time: start + Double(elapsed) * beat))
-        }
-        return guide
     }
 
-    init(line: LyricLine, end: Double) {
+    /// Only used without real word times. Reserve part of the existing line
+    /// for breaths so the next phrase doesn't light during a break.
+    private static func breath(_ gap: ArraySlice<Character>, english: Bool) -> Double {
+        if gap.contains(where: { "…—。！？!?；;".contains($0) }) || gap.starts(with: "...") { return 1 }
+        if gap.contains(where: { "，,、：:".contains($0) }) { return 0.55 }
+        if !english && gap.contains(where: \.isWhitespace) { return 0.4 }
+        return 0
+    }
+
+    private static let weakWords: Set<String> = [
+        "a", "an", "the", "and", "or", "of", "for", "to", "in", "at", "on", "with", "me"
+    ]
+
+    private static func estimatedMarks(_ chars: [Character], ranges: [Range<Int>],
+                                       start: Double, end: Double, english: Bool) -> [LyricLine.Mark] {
+        var elapsed = 0.0
+        var guide: [LyricLine.Mark] = []
+        for (i, range) in ranges.enumerated() {
+            if i > 0 {
+                let gap = chars[ranges[i - 1].upperBound..<range.lowerBound]
+                elapsed += breath(gap, english: english)
+            }
+            guide.append(.init(char: range.lowerBound, time: elapsed))
+            if english {
+                let word = String(chars[range]).lowercased()
+                let weak = i > 0 && i + 1 < ranges.count && weakWords.contains(word)
+                elapsed += weak ? 0.65 : syllables(word)
+            } else {
+                elapsed += 1
+            }
+            guide.append(.init(char: range.upperBound, time: elapsed))
+        }
+        let beat = (end - start) / elapsed
+        return guide.map { .init(char: $0.char, time: start + $0.time * beat) }
+    }
+
+    private static func syllables(_ word: String) -> Double {
+        let groups = word.split { !"aeiouy".contains($0) }.count
+        let silentE = word.hasSuffix("e") && !word.hasSuffix("le")
+        return Double(max(1, groups - (silentE ? 1 : 0)))
+    }
+
+    init(line: LyricLine, end: Double, words: [Range<Int>]? = nil) {
         if let timed = line.timedHighlight {
             self = timed
             return
@@ -195,12 +222,113 @@ enum LyricHighlight {
         // Respect a known sentence ending. Otherwise don't stretch a short
         // phrase through a long instrumental break or the last line's tail.
         let limit = markedEnd ?? (start + max(1, 0.6 * Double(letters.count)))
-        if let guide = Self.englishGuide(line.text, start: start, end: min(end, limit)) {
+        let ranges = words ?? Self.englishWordRanges(line.text)
+        if !ranges.isEmpty, min(end, limit) > start {
             // The guide is display-only. A real word-timed source can still replace it.
+            let guide = Self.estimatedMarks(Array(line.text), ranges: ranges, start: start,
+                                            end: min(end, limit), english: true)
             self = .timed(guide, count: count)
         } else {
             self = .estimated(start: start, end: min(end, limit), letters: letters, count: count)
         }
+    }
+
+    /// Prepare onset-based animation once per line. Keep source marks intact
+    /// for seeking, previews and later upgrades. English runs include their
+    /// original separators so wrapping and typography stay identical.
+    static func karaoke(line: LyricLine, end: Double) -> (highlight: Self, words: [String]) {
+        let words = englishWordRanges(line.text)
+        let raw = Self(line: line, end: end, words: words)
+        let english = !words.isEmpty
+        guard english || LyricsRecord.hasCJK(line.text) else { return (raw, []) }
+        let chars = Array(line.text)
+        let ranges = english ? words : chars.indices.compactMap { i in
+            chars[i].isLetter || chars[i].isNumber ? i..<(i + 1) : nil
+        }
+        guard !ranges.isEmpty else { return (raw, []) }
+        var marks: [LyricLine.Mark]
+        switch raw {
+        case .timed(let points, _):
+            marks = points
+        case .estimated(let start, let finish, _, _):
+            // Keep the existing continuous Chinese wipe without a phrasing cue.
+            guard finish > start, zip(ranges, ranges.dropFirst()).contains(where: {
+                breath(chars[$0.upperBound..<$1.lowerBound], english: false) > 0
+            }) else { return (raw, []) }
+            marks = estimatedMarks(chars, ranges: ranges, start: start, end: finish, english: false)
+        }
+        // Anchor each phrase at its first sung unit, even when the provider
+        // puts a space after the timestamp. Never distribute a rest over words.
+        if let first = marks.first, first.char > 0 {
+            marks.insert(.init(char: 0, time: line.time), at: 0)
+        }
+        if let last = marks.last, last.char < chars.count {
+            marks.append(.init(char: chars.count, time: max(last.time, end)))
+        }
+        var onsets: [Double] = []
+        for (a, b) in zip(marks, marks.dropFirst()) {
+            let first = onsets.count
+            var last = first
+            while last < ranges.count && ranges[last].lowerBound < b.char { last += 1 }
+            guard first < last else { continue }
+            let midWord = first > 0 && a.char < ranges[first - 1].upperBound
+            if last == first + 1 && !midWord {
+                onsets.append(a.time)
+                continue
+            }
+            // Estimate only within this pair of anchors. A split syllable
+            // from the previous word still occupies part of this interval.
+            var phrase = Array(ranges[first..<last])
+            if midWord { phrase.insert(a.char..<ranges[first - 1].upperBound, at: 0) }
+            let guide = estimatedMarks(chars, ranges: phrase, start: a.time, end: b.time, english: english)
+            for i in stride(from: midWord ? 2 : 0, to: guide.count, by: 2) {
+                onsets.append(guide[i].time)
+            }
+        }
+        guard onsets.count == ranges.count else { return (raw, []) }
+        var chunks: [String] = []
+        var display: [LyricLine.Mark] = []
+        for (i, range) in ranges.enumerated() {
+            let next = i + 1 < ranges.count ? onsets[i + 1] : end
+            let start = onsets[i]
+            let unit = english ? i : range.lowerBound
+            display.append(.init(char: unit, time: start))
+            display.append(.init(char: unit + 1, time: max(start, min(start + 0.12, next))))
+            if english {
+                let first = i == 0 ? 0 : range.lowerBound
+                let last = i + 1 < ranges.count ? ranges[i + 1].lowerBound : chars.count
+                chunks.append(String(chars[first..<last]))
+            }
+        }
+        return (.timed(display, count: english ? chunks.count : chars.count), chunks)
+    }
+
+    /// First instant each displayed unit can move. Repeated indices hold through rests.
+    /// Build outside the frame loop from the very same guide used for the ink.
+    var liftOnsets: [Double] {
+        var starts: [Double] = []
+        switch self {
+        case let .timed(marks, count):
+            guard let first = marks.first, let last = marks.last else { return [] }
+            starts.reserveCapacity(count)
+            starts.append(contentsOf: repeatElement(first.time, count: min(count, max(0, first.char))))
+            for (a, b) in zip(marks, marks.dropFirst()) where b.char > a.char {
+                while starts.count < min(count, b.char) {
+                    let fraction = Double(max(0, starts.count - a.char)) / Double(b.char - a.char)
+                    starts.append(a.time + (b.time - a.time) * fraction)
+                }
+            }
+            starts.append(contentsOf: repeatElement(last.time, count: count - starts.count))
+        case let .estimated(start, end, letters, count):
+            starts.reserveCapacity(count)
+            let step = max(0, end - start) / Double(max(1, letters.count))
+            for (beat, index) in letters.enumerated() {
+                while starts.count <= index { starts.append(start + Double(beat) * step) }
+            }
+            starts.append(contentsOf: repeatElement(letters.isEmpty ? start : max(start, end),
+                                                    count: count - starts.count))
+        }
+        return starts
     }
 
     func progress(at time: Double) -> Double {
@@ -523,9 +651,20 @@ enum LyricsParser {
                     body += word
                     continue
                 }
-                guard !word.isEmpty, ws.isFinite, wd.isFinite, ws >= last, wd >= 0,
-                      ws + wd <= start + duration else { validMarks = false; continue }
-                let we = ws + wd
+                // Some providers encode silence as a timestamp with no text.
+                // Its two marks have the same character index and hold the note.
+                guard ws.isFinite, wd.isFinite, ws >= last, wd >= 0,
+                      ws <= start + duration else { validMarks = false; continue }
+                // A slightly long release must not erase the onsets and rests
+                // of a whole line. Never move the following word's start.
+                var boundary = start + duration
+                if index + 1 < tokens.count,
+                   let onset = Double(rest.substring(with: tokens[index + 1].range(at: 1))),
+                   onset.isFinite, onset > ws {
+                    boundary = min(boundary, onset)
+                }
+                guard ws + wd <= boundary + 50 else { validMarks = false; continue }
+                let we = min(ws + wd, boundary)
                 body += "<\(stamp(ws))>\(word)<\(stamp(we))>"
                 last = we
             }
@@ -740,6 +879,29 @@ public struct LyricsFetch: Codable, Equatable, Sendable {
     public let matchedDuration: Double?
     public var isFound: Bool { result != .none }
 
+    private var exactCatalogTiming: Bool {
+        source == AMLLTiming.source && recordID.map(AMLLTiming.isCatalogID) == true
+    }
+
+    /// Count real onsets, independent of line breaks, punctuation and vocal rests.
+    private static func onsetCoverage(_ lines: [LyricLine]) -> (total: Int, timed: Int)? {
+        var total = 0, timed = 0
+        for line in lines {
+            let starts: [Int]
+            if LyricsRecord.hasCJK(line.text) {
+                starts = line.text.enumerated().compactMap { i, c in c.isLetter || c.isNumber ? i : nil }
+            } else {
+                starts = LyricHighlight.englishWordRanges(line.text).map(\.lowerBound)
+                if starts.isEmpty && line.text.contains(where: \.isLetter) { return nil }
+            }
+            total += starts.count
+            guard case .timed(let marks, _)? = line.timedHighlight else { continue }
+            let onsets = Set(marks.map(\.char))
+            for start in starts where onsets.contains(start) { timed += 1 }
+        }
+        return total > 0 ? (total, timed) : nil
+    }
+
     /// Compare the displayed windows, not the full tracks. A late word source
     /// must improve this excerpt without replacing it with silence or a fragment.
     func improvesTiming(over current: LyricsFetch) -> Bool {
@@ -750,11 +912,22 @@ public struct LyricsFetch: Codable, Equatable, Sendable {
         let timed = timedCount(incoming)
         guard timed > 0 else { return false }
         guard case .synced(let existing) = current.result else { return true }
-        guard timed > timedCount(existing) else { return false }
-        // Providers may split phrases differently. Keep the current version
-        // when the candidate omits most of the lyrics already on screen.
+        // A fragment can have the same number of words but omit most of the text.
         let existingLength = existing.reduce(0) { $0 + $1.text.count }
-        return incoming.reduce(0) { $0 + $1.text.count } * 2 >= existingLength
+        guard incoming.reduce(0, { $0 + $1.text.count }) * 2 >= existingLength else { return false }
+        let exact = exactCatalogTiming
+        if exact != current.exactCatalogTiming,
+           let next = Self.onsetCoverage(incoming), let old = Self.onsetCoverage(existing) {
+            // Allow small transcription differences. Prefer an exact recording
+            // when both sources time nearly the whole song.
+            let complete = 0.9
+            let minimum = complete * Double(max(next.total, old.total))
+            guard Double(next.total) >= minimum else { return false }
+            if Double(min(next.timed, old.timed)) >= minimum { return exact }
+            let oldRatio = Double(old.timed) / Double(old.total)
+            return next.timed > old.timed && Double(next.timed) / Double(next.total) >= min(complete, oldRatio)
+        }
+        return timed > timedCount(existing)
     }
 
     /// Make a display-only slice. Repository and prefetch caches always hold the full recording.

@@ -89,9 +89,11 @@ checks = {
     "launch_wordmark_only": storyboard.find(".//label") is None
     and "Start with an album" not in screen and "Self.caption" not in screen
     and '.accessibilityLabel(Text(verbatim: "Side.A"))' in screen,
-    "both_apps_and_settings_use_dark_appearance":
+    "shared_home_and_settings_use_dark_appearance":
         launch.get("UIUserInterfaceStyle") == spotify.get("UIUserInterfaceStyle") == "Dark"
-        and all(".preferredColorScheme(.dark)" in view for view in (app, spotify_app, content))
+        and all(".preferredColorScheme(.dark)" in view for view in (app, content))
+        and "MusicHome(spotify: spotify.isConnected ? spotify : nil)" in app
+        and "NavigationStack" not in spotify_app
         and ".preferredColorScheme(nil)" not in content
         and "ready ? .dark : nil" not in guide,
     "controls_use_dark_palette": "userInterfaceStyle" not in tokens + source

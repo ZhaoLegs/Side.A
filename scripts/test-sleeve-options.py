@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check single-cover pickers and independent SwiftUI persistence across launches."""
 from pathlib import Path
+import re
 from runpy import run_path
 import subprocess
 import tempfile
@@ -11,10 +12,19 @@ views = root / "Side.A/Side.A/Views"
 block = run_path(str(root / "scripts/check-crate-motion.py"))["block"]
 wall = (views / "HomeCrateStackView.swift").read_text()
 settings = block((views / "LibraryView.swift").read_text(), "struct SettingsSheet:")
-section = settings.split('SettingsHeader(L("个性化设置"))', 1)[1].split("SettingsHeader(", 1)[0]
-font = block(section, "selection: $sleeveTrackStyle")
+section = settings.split('SettingsHeader(L("单张专辑外观"))', 1)[1].split("SettingsHeader(", 1)[0]
+tracks = block(section, 'Picker(L("曲目样式"), selection: $sleeveTrackStyle)')
 paper = block(section, "selection: $sleeveBackgroundStyle")
-assert font.index(".tag(SleeveTrackStyle.black)") < font.index(".tag(SleeveTrackStyle.strips)")
+assert re.findall(r'Text\(L\("([^"]+)"\)\)\.tag\(SleeveTrackStyle\.(\w+)\)', tracks) == [
+    ("黑体", "black"), ("黑体 · 色条", "strips"),
+    ("点阵体", "unbackedDots"), ("点阵体 · 熔融", "dots"),
+]
+assert tracks.count(".tag(") == 4 and section.index(tracks) < section.index(paper)
+assert section.count("Picker(") == section.count(".pickerStyle(.menu)") == section.count(".menuOrder(.fixed)") == 2
+assert "Toggle(" not in section and "hasBacking" not in block(wall, "enum SleeveTrackStyle:")
+for name in ("sleeveTrackStyle", "sleeveBackgroundStyle"):
+    assert section.count("$" + name) == 1
+    assert f'.accessibilityIdentifier("settings.{name}")' in section
 assert paper.index(".tag(SleeveBackgroundStyle.halftone)") < paper.index(".tag(SleeveBackgroundStyle.ascii)")
 
 # The strips change the face and backing, but share the large track size and row height.
@@ -48,27 +58,38 @@ struct Wall {
 """ + bindings(wall) + """
 }
 let settings = Settings()
-func check(_ font: SleeveTrackStyle, _ paper: SleeveBackgroundStyle) {
-    precondition(settings.sleeveTrackStyle == font && settings.sleeveBackgroundStyle == paper)
-    precondition(Wall().trackStyle == font && Wall().sleeveBackgroundStyle == paper)
+precondition(SleeveTrackStyle.key == "vinyl.sleeveTrackStyle")
+precondition(SleeveBackgroundStyle.key == "vinyl.sleeveBackgroundStyle")
+// Four legacy styles must retain their stored strings and typefaces.
+let styles: [(String, SleeveTrackStyle, SleeveTrackStyle.Typeface)] = [
+    ("contrast", .black, .sansSerif), ("strips", .strips, .sansSerif),
+    ("unbackedDots", .unbackedDots, .dotMatrix), ("dots", .dots, .dotMatrix)
+]
+precondition(SleeveTrackStyle.allCases.count == styles.count)
+for (raw, style, face) in styles {
+    precondition(SleeveTrackStyle(rawValue: raw) == style && style.typeface == face)
+}
+func check(_ style: SleeveTrackStyle, _ paper: SleeveBackgroundStyle) {
+    precondition(settings.sleeveTrackStyle == style && settings.sleeveBackgroundStyle == paper)
+    precondition(Wall().trackStyle == style && Wall().sleeveBackgroundStyle == paper)
 }
 switch CommandLine.arguments[2] {
 case "initial":
     check(.black, .halftone)
-    settings.sleeveBackgroundStyle = .ascii
-case "ascii":
-    check(.black, .ascii)
-    settings.sleeveTrackStyle = .strips
-case "both":
-    check(.strips, .ascii)
-    settings.sleeveBackgroundStyle = .halftone
-case "strips":
-    check(.strips, .halftone)
-    settings.sleeveTrackStyle = .black
-case "restored":
-    check(.black, .halftone)
     for key in [SleeveTrackStyle.key, SleeveBackgroundStyle.key] { suite.set("unknown", forKey: key) }
 case "fallback": check(.black, .halftone)
+case "write", "read":
+    let style = SleeveTrackStyle(rawValue: CommandLine.arguments[3])!
+    let paper = SleeveBackgroundStyle(rawValue: CommandLine.arguments[4])!
+    if CommandLine.arguments[2] == "write" {
+        let previousPaper = settings.sleeveBackgroundStyle
+        settings.sleeveTrackStyle = style
+        check(style, previousPaper)
+        settings.sleeveBackgroundStyle = paper
+    }
+    check(style, paper)
+    precondition(suite.string(forKey: SleeveTrackStyle.key) == style.rawValue)
+    precondition(suite.string(forKey: SleeveBackgroundStyle.key) == paper.rawValue)
 case "cleanup": suite.removePersistentDomain(forName: domain)
 default: fatalError()
 }
@@ -80,8 +101,12 @@ with tempfile.TemporaryDirectory(prefix="sidea-sleeve-") as temp:
     subprocess.run(["swiftc", source, "-o", binary], check=True)
     domain = f"sidea.sleeve.test.{uuid.uuid4()}"
     try:
-        for phase in ("initial", "ascii", "both", "strips", "restored", "fallback"):
+        for phase in ("initial", "fallback"):
             subprocess.run([binary, domain, phase], check=True)
+        for style in ("strips", "unbackedDots", "dots", "contrast"):
+            for background in ("ascii", "halftone"):
+                for phase in ("write", "read"):
+                    subprocess.run([binary, domain, phase, style, background], check=True)
     finally:
         subprocess.run([binary, domain, "cleanup"], check=True)
-print("PASS: single-cover pickers, independent persistence, restoration and unknown values")
+print("PASS: single track picker, legacy values and all 4 styles × 2 backgrounds across launches")

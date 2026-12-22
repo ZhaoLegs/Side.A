@@ -1388,7 +1388,6 @@ enum JewelFitCache { nonisolated(unsafe) static var value: (CGFloat, JewelCaseFi
 
 // MARK: - 333 motion cover on the detail booklet
 
-private struct MotionCoverKey: EnvironmentKey { static let defaultValue: MotionCoverSpec? = nil }
 /// the album whose booklet may play its motion cover + whether it may play now (landed, front side, not closing)
 struct MotionCoverSpec: Equatable {
     let collection: MusicCollection
@@ -1397,7 +1396,7 @@ struct MotionCoverSpec: Equatable {
 }
 extension EnvironmentValues {
     @Entry var closedCaseAdjustment = CGSize(width: 1, height: 1)
-    var motionCover: MotionCoverSpec? { get { self[MotionCoverKey.self] } set { self[MotionCoverKey.self] = newValue } }
+    @Entry var motionCover: MotionCoverSpec? = nil
 }
 
 /// 333 (user): Apple Music's animated album cover (editorialVideo, square cut) as a muted loop on the detail booklet.

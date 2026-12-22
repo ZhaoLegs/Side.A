@@ -121,7 +121,8 @@ checks = {
     and 'L("已关注")' in menu
     and "selectHomeAlbumScope" in menu
     and "Divider()" in menu
-    and 0 <= menu.find(".tag(HomeAlbumScope.all)") < menu.find(".tag(HomeAlbumScope.followed)") < menu.find(".tag(HomeAlbumSort.year)")
+    and 0 <= menu.find(".tag(HomeAlbumScope.all)") < menu.find(".tag(HomeAlbumScope.followed)")
+    < menu.find(".tag(HomeAlbumSort.year)")
     and 'L("名称")' in menu
     and 'L("添加日期")' in menu
     and 'L("艺人")' in menu
@@ -156,6 +157,11 @@ checks = {
         == {"de", "en", "es", "fr", "ja", "ko", "zh-Hans", "zh-Hant"}
         for key in ("布局与筛选", "CD 架", "封面墙", "每行数量", "随机", "每屏 1 张", "每行 %lld 张", "筛选")
     ),
+    "removed_recommendation_scope_falls_back_to_all": menu.count(".tag(HomeAlbumScope.") == 2
+    and "苹果推荐" not in library and ".recommended" not in menu
+    and "case recommended" not in block(library, "private enum HomeAlbumScope:")
+    and "HomeAlbumScope(rawValue: homeAlbumScopeRaw) ?? .all" in block(library, "private var homeAlbumScope:")
+    and "scope: homeAlbumScope" in scope_items,
     "home_notice_has_no_hidden_favorites_scope": "if homeAlbumScope == .loved" not in library,
     "crate_uses_scoped_items": "let crateItems = homeCrateFadingOut ? homeCrateFadingItems : homeItems" in library
     and "HomeCrateStackView(items: crateItems" in library,

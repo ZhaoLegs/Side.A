@@ -29,7 +29,7 @@ assert "warmHomeAppleArtwork(nearby" in wall and "density.groupHeight(width: wid
 assert "@State private var patternPhase = Int.random(in: 0..<6)" in wall
 assert ".layout(band, count: items.count, density: density, phase: patternPhase)" in wall
 assert "items.count < max(2, density.columns)" in wall
-assert "HomeCrateCoverSession.shared.source(for: item" in wall and ".id(item.id)" in wall
+assert "HomeCrateCoverSession.shared.source(for: item" in wall and ".id(item.cdContentID)" in wall
 assert "refine: large && !moving" in wall and "disablesAnimations = true" in wall
 assert "revealPending && isActive && !reduceMotion" in wall
 assert "if busy {" in wall and "finishEntrance()" in wall and "let reveal = entrance?.animation(for: slot)" in wall and ".animation(reveal, value: entrance != nil)" in wall
@@ -176,11 +176,11 @@ assert upgrade.index("while WallImages.pausesRefinement") < upgrade.index("short
 assert upgrade.index("!Task.isCancelled") < upgrade.index("bitmap = image")
 zoom_cells = source.split("private struct ZoomCover: View", 1)[1].split("\n}", 1)[0]
 assert "NSMapTable<NSString, UIImage>.strongToWeakObjects()" in source
-assert "WallImages.note(image, id: item.id, in: sessionID)" in warm
-assert "WallImages.pin(cached, id: item.id, in: sessionID)" in zoom_cells
+assert "WallImages.note(image, id: item.cdContentID, in: sessionID)" in warm
+assert "WallImages.pin(cached, id: item.cdContentID, in: sessionID)" in zoom_cells
 assert "pinned[key] ?? mounted.object(forKey: key as NSString)" in source
-assert artwork.index("WallImages.image(item.id, in: sessionID)") < artwork.index("source.cachedArtwork(for: item)")
-assert zoom_cells.index("WallImages.image(item.id, in: sessionID)") < zoom_cells.index("Image(uiImage: cached)")
+assert artwork.index("WallImages.image(item.cdContentID, in: sessionID)") < artwork.index("source.cachedArtwork(for: item)")
+assert zoom_cells.index("WallImages.image(item.cdContentID, in: sessionID)") < zoom_cells.index("Image(uiImage: cached)")
 assert zoom_cells.index("Image(uiImage: cached)") < zoom_cells.index("WallArtwork.cachedPreview(") < zoom_cells.index("WallArtwork(")
 
 # Record animation arguments and selection events without real-time sleeps or device haptics.

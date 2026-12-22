@@ -161,7 +161,7 @@ struct MiniArtworkSnapshot: Equatable {
         self.artwork = artwork
         let px = Int((320 * scale).rounded())
         let url = artwork?.url(width: px, height: px)
-        remote = url?.scheme == "http" || url?.scheme == "https" || url?.scheme == "vinyl-demo"
+        remote = ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url?.scheme ?? "")
         if let official, let hit = OfficialCoverStore.shared.cachedImage(for: official.id) {
             image = hit
             cacheKey = "official:\(official.id)"
@@ -231,6 +231,11 @@ struct MiniArtworkSnapshot: Equatable {
 
 final class ArtworkCache: @unchecked Sendable {
     static let shared = ArtworkCache()
+    private static let spotifySession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
     private let memory = NSCache<NSString, UIImage>()
     // Keep a small version of the same cover available after the 448px
     // image is evicted. It must never satisfy a full-size cache lookup.
@@ -285,7 +290,8 @@ final class ArtworkCache: @unchecked Sendable {
     }
 
     func cached(for url: URL, pixelSize: Int?) -> UIImage? {
-        cached(Self.key(for: url, pixelSize: pixelSize))
+        if url.scheme == "sidea-spotify-art" { return SpotifyArtwork.image(for: url) }
+        return cached(Self.key(for: url, pixelSize: pixelSize))
     }
 
     func cachedHomeCover(for url: URL) -> UIImage? {
@@ -309,8 +315,9 @@ final class ArtworkCache: @unchecked Sendable {
     }
 
     func preview(for artwork: Artwork?) -> UIImage? {
-        guard let source = artwork?.url(width: 1, height: 1)?.absoluteString,
-              let key = lock.withLock({ previews[source] }) else { return nil }
+        guard let url = artwork?.url(width: 1, height: 1) else { return nil }
+        if url.scheme == "sidea-spotify-art" { return SpotifyArtwork.image(for: url) }
+        guard let key = lock.withLock({ previews[url.absoluteString] }) else { return nil }
         return cached(key)
     }
 
@@ -330,6 +337,9 @@ final class ArtworkCache: @unchecked Sendable {
     /// this before it builds the CD stack, so a cover's first visible bitmap is
     /// final for that visit.
     func warmCachedImage(for url: URL, pixelSize: Int? = nil) async -> UIImage? {
+        if url.scheme == "sidea-spotify-art" || SpotifyAlbum.isSpotifyCover(url) {
+            return cached(for: url, pixelSize: pixelSize)
+        }
         if url.scheme == "vinyl-demo" {
             return await image(for: url, pixelSize: pixelSize, priority: .utility)
         }
@@ -346,6 +356,7 @@ final class ArtworkCache: @unchecked Sendable {
 
     func image(for url: URL, pixelSize: Int? = nil, official: Bool = false,
                downloadedData: Data? = nil, priority: TaskPriority = .userInitiated) async -> UIImage? {
+        if url.scheme == "sidea-spotify-art" { return SpotifyArtwork.image(for: url) }
         let key = Self.key(for: url, pixelSize: pixelSize)
         if let m = cached(key) { return m }
         let (task, created) = lock.withLock { () -> (Task<UIImage?, Never>, Bool) in
@@ -359,8 +370,10 @@ final class ArtworkCache: @unchecked Sendable {
                     store(img, key: key, source: 1, url: url)
                     return img
                 }
-                let f = file(url.absoluteString)
-                if let data = try? Data(contentsOf: f), let img = await decode(data, pixelSize: pixelSize) {
+                // Spotify artwork stays memory-only, including URL loading.
+                let spotify = SpotifyAlbum.isSpotifyCover(url)
+                let f = spotify ? nil : file(url.absoluteString)
+                if let f, let data = try? Data(contentsOf: f), let img = await decode(data, pixelSize: pixelSize) {
                     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
                     store(img, key: key, source: 1, url: url)
                     return img
@@ -374,13 +387,16 @@ final class ArtworkCache: @unchecked Sendable {
                           response.statusCode == 200 else { return nil }
                     data = bytes
                 } else {
-                    guard let (bytes, response) = try? await URLSession.shared.data(from: url),
+                    let session = spotify ? Self.spotifySession : URLSession.shared
+                    guard let (bytes, response) = try? await session.data(from: url),
                           let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else { return nil }
                     data = bytes
                 }
-                guard let img = await decode(data, pixelSize: pixelSize) else { return nil }
-                try? data.write(to: f, options: .atomic)
-                compactOnDisk(data, at: f)
+                guard let img = await decode(data, pixelSize: pixelSize, trim: !spotify) else { return nil }
+                if let f {
+                    try? data.write(to: f, options: .atomic)
+                    compactOnDisk(data, at: f)
+                }
                 store(img, key: key, source: 2, url: url)
                 return img
             }
@@ -473,13 +489,14 @@ final class ArtworkCache: @unchecked Sendable {
         }
     }
 
-    private func decode(_ data: Data, pixelSize: Int?) async -> UIImage? {
+    private func decode(_ data: Data, pixelSize: Int?, trim: Bool = true) async -> UIImage? {
         await withCheckedContinuation { continuation in
             decoder.async {
                 assert(!Thread.isMainThread)
                 guard let pixelSize else {
                     let raw = UIImage(data: data)
-                    continuation.resume(returning: (raw?.cgImage.map { UIImage(cgImage: CoverTrim.squareFill($0)) } ?? raw)?.preparingForDisplay())
+                    let image = trim ? raw?.cgImage.map { UIImage(cgImage: CoverTrim.squareFill($0)) } ?? raw : raw
+                    continuation.resume(returning: image?.preparingForDisplay())
                     return
                 }
                 let options = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -504,7 +521,7 @@ final class ArtworkCache: @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: UIImage(cgImage: CoverTrim.squareFill(image)))   // 323
+                continuation.resume(returning: UIImage(cgImage: trim ? CoverTrim.squareFill(image) : image))   // 323
             }
         }
     }
@@ -623,7 +640,7 @@ final class ArtworkCache: @unchecked Sendable {
                 index += 1
                 guard let artwork = collection.artwork,
                       let url = artwork.url(width: pixelSize, height: pixelSize),
-                      url.scheme == "http" || url.scheme == "https" || url.scheme == "vinyl-demo",
+                      ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url.scheme ?? ""),
                       let source = artwork.url(width: 1, height: 1)?.absoluteString else { continue }
                 batchSize += 1
                 if cached(for: url, pixelSize: pixelSize) != nil {
@@ -740,7 +757,7 @@ struct CachedArtwork: View {
     private var appleURL: URL? {
         let px = pixels
         guard let artwork, let u = artwork.url(width: px, height: px),
-              u.scheme == "http" || u.scheme == "https" || u.scheme == "vinyl-demo" else { return nil }
+              ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(u.scheme ?? "") else { return nil }
         return u
     }
 
@@ -844,7 +861,13 @@ final class OfficialCoverStore: Sendable {
     static let deferredHomePrefetchDelay: Duration = .seconds(1)
     private init() {}
 
+    // A station title may include the listener's name. Never send it to an album lookup.
+    private static func allowsLookup(_ id: String) -> Bool {
+        !id.hasPrefix("station-") && !id.hasPrefix("album-spotify-") && !id.hasPrefix("library-song-spotify-")
+    }
+
     func cachedImage(for id: String, pixelSize: Int? = nil, allowFullSizeFallback: Bool = true) -> UIImage? {
+        guard Self.allowsLookup(id) else { return nil }
         if id == "mini-official-fixture", let d = Self.diagnosticHit { return d }
         guard let url = OfficialCoverLookup.shared.cachedURL(for: id) else { return nil }
         return ArtworkCache.shared.cached(for: url, pixelSize: pixelSize)
@@ -861,7 +884,7 @@ final class OfficialCoverStore: Sendable {
 
     func image(for query: OfficialCoverQuery, pixelSize: Int? = nil,
                priority: TaskPriority = .userInitiated) async -> UIImage? {
-        guard !GridScrollProfile.enabled, !DemoLibrary.isDemoID(query.id) else { return nil }   // 343: demo covers are our own
+        guard Self.allowsLookup(query.id), !GridScrollProfile.enabled, !DemoLibrary.isDemoID(query.id) else { return nil }
         do {
             guard let result = try await OfficialCoverLookup.shared.resolve(query) else { return nil }
             return await ArtworkCache.shared.image(for: result.match.url, pixelSize: pixelSize, official: true,
@@ -874,7 +897,7 @@ final class OfficialCoverStore: Sendable {
     /// first frame and leaves new downloads for the regular background prefetch.
     func warmCached(_ items: [OfficialCoverQuery], pixelSize: Int = ArtworkCache.homeCoverPixelSize) async {
         guard !GridScrollProfile.enabled else { return }
-        let urls = items.compactMap { query in
+        let urls = items.filter { Self.allowsLookup($0.id) }.compactMap { query in
             OfficialCoverLookup.shared.cachedURL(for: query.id)
         }
         for start in stride(from: 0, to: urls.count, by: 4) {
@@ -893,6 +916,7 @@ final class OfficialCoverStore: Sendable {
     func prefetchAfterHomeSettles(_ items: [OfficialCoverQuery],
                                   pixelSize: Int = ArtworkCache.homeCoverPixelSize) -> Task<Void, Never> {
         Task.detached(priority: .background) {
+            let items = items.filter { Self.allowsLookup($0.id) }
             guard !items.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(1)) }
             catch { return }

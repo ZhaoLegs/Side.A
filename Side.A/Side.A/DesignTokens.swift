@@ -223,10 +223,6 @@ enum Motion {
         for _ in 0..<40 { let m = (lo + hi) / 2; if zoomEase.value(at: m) < 0.85 { lo = m } else { hi = m } }
         return hi * zoomOpenDuration
     }()
-    /// 343 (user t1210u: 点击缩小，回弹的时候和现有的放大 cd 动画直接衔接上): a home-row open launched by releasing a pressed
-    /// case — same 0.38 s, same end (deceleration) and path; only the start tangent leaves rest with speed, so the
-    /// rebound out of the press IS the zoom's first frames (zoomEase starts at zero speed = a visible stop after the press)
-    static let zoomEaseFromPress = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.16, y: 0.12), endControlPoint: UnitPoint(x: 0.1, y: 1))
     static let zoomCloseDuration: Double = 0.31
     static let zoomCloseEased = Animation.timingCurve(0.32, 0, 0.1, 1, duration: zoomCloseDuration)
     /// t149u：按飞行距离动态设定（setFlight），默认值仅在首次测量前使用

@@ -17,16 +17,16 @@ load = load[:load.index("{") + 1] + "\n        var tracks: Batch? = first\n" + l
 partial = blocks.block(source, "struct IncompleteTracklist") if "struct IncompleteTracklist" in source else ""
 swift = r"""
 import Foundation
-struct Song: Sendable, Equatable { let id: Int }
+struct Song: Sendable, Equatable { let id: Int; var playParameters: Int? { id > 0 ? id : nil } }
 enum Track { case song(Song), video }
-final class Batch {
+final class Batch: Sequence {
     let items: [Track]
     var next: Batch?
     var fails = false
     var count: Int { items.count }
     var hasNextBatch: Bool { next != nil || fails }
     init(_ ids: [Int]) { items = ids.map { .song(Song(id: $0)) } }
-    func compactMap<T>(_ f: (Track) -> T?) -> [T] { items.compactMap(f) }
+    func makeIterator() -> IndexingIterator<[Track]> { items.makeIterator() }
     func nextBatch() async throws -> Batch? {
         if fails { throw NSError(domain: "offline", code: 1) }
         return next
@@ -57,6 +57,17 @@ struct Reader {
         } catch {}
         let empty = try await Reader(first: Batch([])).loadSongs()
         precondition(empty.isEmpty)
+        let mix = Batch([-1]); mix.next = Batch([42]); mix.next?.fails = true
+        let match = try await Reader(first: mix).loadSongs(firstPlayableOnly: true)
+        precondition(match.map(\.id) == [42], "A playable later page is sufficient")
+        mix.next = nil
+        let unavailable = try await Reader(first: mix).loadSongs(firstPlayableOnly: true)
+        precondition(unavailable.isEmpty, "Unavailable songs do not make a CD visible")
+        mix.fails = true
+        do {
+            _ = try await Reader(first: mix).loadSongs(firstPlayableOnly: true)
+            fatalError("A failed later page must not hide a previously verified CD")
+        } catch is IncompleteTracklist {}
         print("PASS: incomplete, failed, empty and complete pagination remain distinct")
     }
 }

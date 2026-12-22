@@ -43,6 +43,7 @@ func L(_ value: String) -> String { value }
     var playbackTime = 0.0
 }
 @MainActor final class Store {
+    var usesSpotify = false
     var authorized = true
     var isPreparing = false
     var isRestoringPlayback = false
@@ -98,6 +99,10 @@ func L(_ value: String) -> String { value }
                               duration: 200, playMode: 1, savedAt: Date()))
         return s
     }
+    let remote = store()
+    remote.usesSpotify = true
+    let restoredApple = await remote.resumeRememberedPlayback()
+    precondition(!restoredApple && remote.plays == 0, "Spotify cannot resume a remembered Apple Music queue")
     let cold = store()
     let resumed = await cold.resumeRememberedPlayback()
     precondition(resumed && cold.player.playbackTime == 42 && cold.mode == 1 && cold.plays == 1)

@@ -23,7 +23,7 @@ methods = "\n".join(block(marker) for marker in [
     "func setHomePlaybackOrder(", "private var playbackOrderRevision:",
     "private var playbackAlbumItems:", "private func removeUpcomingEntries(",
     "private func resolveAppendedAlbum(", "private func trackAutoNextQueue()",
-    "private func computeNextAlbumAfterCurrent()", "private func previousAlbumAtQueueStart()",
+    "private func nextAlbumAfterCurrent()", "private func computeNextAlbumAfterCurrent()", "private func previousAlbumAtQueueStart()",
     "private var atCurrentAlbumStart:",
     "private func beginAutoNext(",
     "private func removeAutoAppendedAlbum(",
@@ -43,8 +43,12 @@ import Foundation
 typealias MusicItemID = String
 enum MusicCollection: Equatable {
     case album(String, String, String)
+    case mix(Date)
+    case station
+    var isStation: Bool { self == .station }
     case librarySongs
-    var id: String { if case .album(let id, _, _) = self { return id }; return "songs" }
+    var id: String { if case .album(let id, _, _) = self { return id }; return mixLastModified == nil ? "songs" : "mix" }
+    var mixLastModified: Date? { if case .mix(let date) = self { return date }; return nil }
     var title: String { if case .album(_, let title, _) = self { return title }; return "Songs" }
     var artist: String { if case .album(_, _, let artist) = self { return artist }; return "" }
     var catalogArtistID: String? { nil }
@@ -88,12 +92,13 @@ enum MusicPlayer {
 """ + production + r"""
 @MainActor final class Store {
     var collections = [MusicCollection]()
-    var displayedLovedItems = [MusicCollection]()
+    var displayedLovedItems = [MusicCollection]() { didSet { listRevision += 1 } }
     var lovedItems: [MusicCollection] { displayedLovedItems }
     var homePlaybackItems: [MusicCollection]?
     var homePlaybackRevision = 0
     var listRevision = 0
     var queueOwner: (id: String, title: String, favorites: Bool)? = ("a", "A", false)
+    var isStationQueue = false
     var queueOwnerCollection: MusicCollection? = .album("a", "A", "Artist")
     var queueOwnerSongIDs = Set<String>()
     var queueOwnerEntryIDs = Set<String>()
@@ -150,7 +155,6 @@ enum MusicPlayer {
         queueOwnerCollection = collection
         return true
     }
-    func nextAlbumAfterCurrent() -> MusicCollection? { computeNextAlbumAfterCurrent() }
 """ + methods + r"""
 }
 func album(_ id: String, _ artist: String = "Artist") -> MusicCollection {
@@ -193,6 +197,8 @@ func album(_ id: String, _ artist: String = "Artist") -> MusicCollection {
         followedArtistNames: [:], artistOwnership: owners).isEmpty)
     precondition(HomePlaybackOrder.neighbor(in: [c, a, b], ownerID: "a", ownerTitle: "A", next: true) == b)
     precondition(HomePlaybackOrder.neighbor(in: [c, a, b], ownerID: "a", ownerTitle: "A", next: false) == c)
+    precondition(HomePlaybackOrder.neighbor(in: [a, .station, b], ownerID: "a", ownerTitle: "A", next: true) == b)
+    precondition(HomePlaybackOrder.neighbor(in: [a, .station, b], ownerID: "b", ownerTitle: "B", next: false) == a)
     precondition(HomePlaybackOrder.neighbor(in: [c, b], ownerID: "a", ownerTitle: "A", next: true) == nil)
     let store = Store()
     store.autoNextAlbum = false
@@ -205,6 +211,10 @@ func album(_ id: String, _ artist: String = "Artist") -> MusicCollection {
     store.player.playbackTime = 0
     store.queueOwnerSongIDs = ["a1", "a2"]
     precondition(store.previousAlbumAtQueueStart() == b, "Previous album must follow the new order")
+    store.isStationQueue = true
+    precondition(store.previousAlbumAtQueueStart() == nil, "Station skips must not start an adjacent album")
+    precondition(store.nextAlbumAfterCurrent() == nil, "A cached adjacent album must not be appended to radio")
+    store.isStationQueue = false
     store.player.queue.currentEntry = store.player.queue.entries[1]
     precondition(store.previousAlbumAtQueueStart() == nil, "Previous within an album keeps its track order")
     store.player.queue.currentEntry = store.player.queue.entries[0]
@@ -246,6 +256,19 @@ func album(_ id: String, _ artist: String = "Artist") -> MusicCollection {
                  "Changing filters must preserve current track, time and paused state")
     live.removeUpcomingEntries(["a1", "a2"], from: live.player.queue)
     precondition(live.player.queue.entries.map(\.id) == ["a1"], "Never remove the current entry")
+
+    let refreshed = Store()
+    let old = MusicCollection.mix(Date(timeIntervalSince1970: 1000))
+    let new = MusicCollection.mix(Date(timeIntervalSince1970: 605800))
+    refreshed.homePlaybackItems = [a, old]
+    refreshed.player.queue.entries.append(.init(id: "old", item: .song(Song(id: "old"))))
+    refreshed.appendedNext = ("mix", old.title, old, ["old"], ["old"])
+    refreshed.setHomePlaybackOrder([a, new])
+    while refreshed.appendingNext { await Task.yield() }
+    precondition(refreshed.appendedNext?.collection == new &&
+                 refreshed.player.queue.entries.map(\.id) == ["a1", "a2", "mix1"] &&
+                 refreshed.player.queue.currentEntry?.id == "a1" && refreshed.player.playbackTime == 37,
+                 "Refresh future mix tracks without interrupting or seeking the current CD")
 
     let fetching = Store()
     fetching.collections = [a, b, c]

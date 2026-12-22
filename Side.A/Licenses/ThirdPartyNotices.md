@@ -14,3 +14,8 @@ projection, hinge travel, lighting, retaining clips and disc placement separatel
 Required Notice: Copyright (c) 2026 Dmytro Barylo (https://github.com/dmtrbrl/discography)
 
 No artwork, scans, fonts or other assets from that repository are included.
+
+## Spotify iOS SDK
+
+Side.A uses the [Spotify iOS SDK](https://github.com/spotify/ios-sdk/tree/v5.0.1) for personalized playlists.
+The SDK includes MPMessagePack. See the [MIT license](MPMessagePack-LICENSE.md).

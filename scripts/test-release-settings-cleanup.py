@@ -15,6 +15,7 @@ settings = library.split("struct SettingsSheet: View {", 1)[1].split(
 row = library.split("private struct SettingsRow<Trailing: View>", 1)[1].split("private struct SettingsRowPress", 1)[0]
 brand, symbol = row.split("if isAppIcon {", 1)[1].split("} else {", 1)
 removed_labels = ("音频质量", "空间音频", "由系统管理", "高品质", "无损", "杜比 Atmos")
+track_styles = ("黑体", "黑体 · 色条", "点阵体", "点阵体 · 熔融")
 tip_labels = (
     "请开发者吃点好的", "一杯奶茶", "一碗牛肉面", "一张专辑", "打赏",
     "感谢打赏。", "暂时无法完成打赏。", "购买确认中，请稍后再看。", "购买未能完成。",
@@ -31,8 +32,10 @@ checks = {
         and all(f'icon: "{name}AppIcon", isAppIcon: true' in settings for name in ("Music", "Spotify"))
     ),
     "apple_music_shows_connection_state_without_album_count": (
-        'Text(authText)' in settings
-        and 'needsMusicConnection ? L("请连接") : L("已连接")' in settings
+        'Text(connected ? L("已连接") : L("请连接"))' in settings
+        and "appleConnected: !needsMusicConnection" in settings
+        and "status(appleConnected && !spotify.isConnected)" in settings
+        and "status(spotify.isConnected)" in settings
         and all(key not in strings for key in ("有 1 张专辑", "有 %lld 张专辑"))
     ),
     "release_has_no_debug_compilation_condition": 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";' in project
@@ -61,20 +64,27 @@ checks = {
         any(label in key for label in removed_labels) for key in strings
     ),
     "single_cover_style_has_its_own_section": (
-        'SettingsHeader(L("个性化设置"))' in settings
-        and 'SettingsRow(icon: "text.alignleft", title: L("字体样式"), divider: false)'
-        in settings.split('SettingsHeader(L("个性化设置"))', 1)[1].split('SettingsHeader(', 1)[0]
-        and 'Picker(L("背景样式"), selection: $sleeveBackgroundStyle)' in settings
-        and strings["个性化设置"]["localizations"].keys() == strings["偏好"]["localizations"].keys()
+        'SettingsHeader(L("单张专辑外观"))' in settings
+        and 'SettingsRow(icon: "text.alignleft", title: L("曲目样式"), divider: false)'
+        in settings.split('SettingsHeader(L("单张专辑外观"))', 1)[1].split('SettingsHeader(', 1)[0]
+        and 'Picker(L("曲目样式"), selection: $sleeveTrackStyle)' in settings
+        and '文字底色' not in settings and '$sleeveTrackStyle.' not in settings
+        and 'Picker(L("专辑背景样式"), selection: $sleeveBackgroundStyle)' in settings
+        and strings["单张专辑外观"]["localizations"].keys() == strings["偏好"]["localizations"].keys()
     ),
     "single_cover_style_preserves_the_original_default": (
         '@AppStorage(SleeveTrackStyle.key) private var sleeveTrackStyle = SleeveTrackStyle.black' in settings
-        and 'Picker(L("字体样式"), selection: $sleeveTrackStyle)' in settings
-        and 0 <= settings.find('Text(L("点阵体")).tag(SleeveTrackStyle.unbackedDots)')
-        < settings.find('Text(L("黑色底点阵体")).tag(SleeveTrackStyle.dots)')
-        < settings.find('Text(L("黑体")).tag(SleeveTrackStyle.black)')
-        and all(strings[key]["localizations"].keys() == strings["字体样式"]["localizations"].keys()
-                for key in ("点阵体", "黑色底点阵体", "黑体", "彩色底黑体", "背景样式", "网点"))
+        and 'Text(L("黑体")).tag(SleeveTrackStyle.black)' in settings
+    ),
+    "single_cover_style_has_distinct_localized_options": (
+        all(strings[key]["localizations"].keys() == strings["偏好"]["localizations"].keys()
+            for key in ("曲目样式", *track_styles, "专辑背景样式", "网点"))
+        and all(
+            len({strings[key]["localizations"][lang]["stringUnit"]["value"].strip()
+                 for key in track_styles} - {""}) == len(track_styles)
+            for lang in strings["偏好"]["localizations"]
+        )
+        and not {"字体样式", "文字底色", "黑色底点阵体", "彩色底黑体", "背景样式"}.intersection(strings)
     ),
     "supported_preferences_remain": all(
         marker in settings

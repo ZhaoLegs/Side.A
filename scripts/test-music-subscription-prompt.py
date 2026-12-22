@@ -80,6 +80,7 @@ struct MusicSubscription: Equatable {
 }
 """ + preview + "\n" + policy + "\n" + foreground + r"""
 @MainActor final class Store {
+    var usesSpotify = false
     var authorized = true
     var authorization: MusicAuthorization.Status { MusicAuthorization.currentStatus }
     var showingDemo = false
@@ -123,6 +124,14 @@ struct MusicSubscription: Equatable {
     gate.update(.active)
     check(gate.visit == 2, "Returning from Settings checks access once")
 
+    Backend.reset()
+    let spotify = Store()
+    spotify.usesSpotify = true
+    spotify.applySubscription(Backend.missing)
+    Backend.value = Backend.active
+    try await spotify.refreshSubscription()
+    check(spotify.accessPrompt == nil && !spotify.canPlayCatalog,
+          "Spotify neither shows Apple Music subscription prompts nor refreshes Apple entitlements")
     Backend.reset()
     let store = Store()
     check(store.accessPrompt == nil, "Unknown subscription is not proof of no subscription")

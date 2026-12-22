@@ -43,6 +43,7 @@ enum MusicCollection {
 }
 @MainActor final class Store {
     struct FollowedArtist: Hashable { let id: String; let name: String }
+    var usesSpotify = false
     var authorized = true
     var accessGeneration = 0
     var followedArtists = [FollowedArtist(id: "a", name: "Artist A")]
@@ -85,6 +86,10 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 }
 func album(_ id: String, _ artist: String) -> Album { Album(id: MusicItemID(rawValue: id), artistName: artist) }
 @MainActor func run() async {
+    let spotify = Store()
+    spotify.usesSpotify = true
+    await spotify.refreshNewReleases()
+    check(spotify.waiting.isEmpty && spotify.publications.isEmpty, "Spotify must not fetch Apple releases")
     let store = Store()
     let first = Task { await store.refreshNewReleases() }
     await awaitCondition { store.waiting["a"] != nil }

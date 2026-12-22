@@ -25,6 +25,10 @@ if "private func requestCoverPlayback()" in detail:
 
 swift = r"""
 import Foundation
+@MainActor enum PlaybackHaptic {
+    static var count = 0
+    static func fire() { count += 1 }
+}
 struct Song: Equatable { let id: String; var playParameters: Bool? = true }
 struct MusicCollection { let id: String; var isCatalog = true }
 """ + blocks.block(bars, "struct PlaybackButtonFeedback") + r"""
@@ -70,7 +74,6 @@ struct MusicCollection { let id: String; var isCatalog = true }
     var pendingRowRequest: RowPlaybackRequest?
     var acceptedRow: (song: Song, request: Int)?
     var rowWorkerRunning = false
-    var coverPlayTick = 0
     var albumIsPlaying: Bool { songs?.contains(where: music.isCurrent) == true }
     func userInteracted() {}
     var lidStarts = [Double]()
@@ -97,6 +100,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     let page = Page()
     page.music.isPreparing = true // A is still completing a queue request when B becomes tappable.
     page.coverTap()
+    precondition(PlaybackHaptic.count == 1, "One immediate haptic per playback tap")
     try? await Task.sleep(for: .milliseconds(80))
     page.music.isPreparing = false
     guard await until({ page.music.waiting != nil }) else {
@@ -108,6 +112,7 @@ struct MusicCollection { let id: String; var isCatalog = true }
     precondition(page.coverPlaybackFeedback.displayed(actual: false), "The pending click remains acknowledged")
     page.music.finish(true)
     precondition(await until({ !page.rowWorkerRunning }))
+    precondition(PlaybackHaptic.count == 1, "Playback acceptance must not trigger a second haptic")
     precondition(page.music.current.id == "b" && page.coverPlaybackFeedback.accepted)
     precondition(page.lidStarts == [2], "Full disc animation begins at acceptance, not before the preparation budget")
     page.coverPlaybackFeedback.confirm(actual: true, generation: page.coverPlaybackFeedback.generation)

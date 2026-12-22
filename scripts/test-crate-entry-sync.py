@@ -88,6 +88,7 @@ final class LibraryHarness {
     var homeCrateFadingOut = false
     struct Snapshot { let firstIndexByID: [String: Int] }
     var homeCrateDisplayedSnapshot: Snapshot?
+    var homeCrateFilterTransition = false
     var homeItems: [MusicCollection] { music.collections }
     func warmCrateAlbum(_ c: MusicCollection) {}
 """ + "\n".join(motion.block(library, marker) for marker in [

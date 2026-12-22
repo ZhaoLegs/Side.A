@@ -1,24 +1,42 @@
 import SwiftUI
 import ImageIO
 
-/// Spotify authorization belongs to a separate app. Only pass a launch URL, never account data.
-struct SpotifyCompanionLink<Label: View>: View {
-    @Environment(\.openURL) private var openURL
-    @State private var missingSpotify = false
-    var didOpen: (() -> Void)? = nil
+enum MusicServiceOptions {
+    // Only controls the connection UI. Existing sessions keep their credentials.
+    static let showsSpotify = false
+}
+
+/// Let the app root switch services only after OAuth and the first library request succeed.
+struct SpotifyLink<Label: View>: View {
+    @EnvironmentObject private var spotify: SpotifySession
+    @State private var connecting = false
+    @State private var failure: String?
     @ViewBuilder let label: (@escaping () -> Void) -> Label
 
     var body: some View {
-        label {
-            openURL(URL(string: "sidea-spotify://welcome")!) { opened in
-                if opened { didOpen?() } else { missingSpotify = true }
+        label { connecting = true }
+            .disabled(connecting)
+            .overlay {
+                if connecting {
+                    ProgressView().padding(12).background(.regularMaterial, in: Circle())
+                }
             }
-        }
-        .alert("Spotify", isPresented: $missingSpotify) {
-            Button(L("好"), role: .cancel) {}
-        } message: {
-            Text(L("请在独立的 Side.A Spotify 应用中连接。"))
-        }
+            .task(id: connecting) {
+                guard connecting else { return }
+                defer { connecting = false }
+                do { try await spotify.connect() }
+                catch is CancellationError { }
+                catch { failure = spotifyErrorMessage(error, connecting: true) }
+            }
+            .alert("Spotify", isPresented: Binding(
+                get: { failure != nil },
+                set: { if !$0 { failure = nil } }
+            )) {
+                Button(L("重试")) { connecting = true }
+                Button(L("取消"), role: .cancel) {}
+            } message: {
+                Text(failure ?? "")
+            }
     }
 }
 
@@ -124,7 +142,9 @@ struct MusicServiceGuide: View {
                 Text(L("今天听哪张？"))
                     .font(.system(size: titleSize, weight: .heavy))
                     .accessibilityAddTraits(.isHeader)
-                Text(L("选个音乐平台，或者先试听几首。"))
+                Text(MusicServiceOptions.showsSpotify
+                     ? L("选个音乐平台，或者先试听几首。")
+                     : L("连接 Apple Music，或者先试听几首。"))
                     .sideATextStyle(.body)
                     .foregroundStyle(.white.opacity(0.7))
             }
@@ -143,8 +163,10 @@ struct MusicServiceGuide: View {
     private var providers: some View {
         VStack(spacing: 12) {
             service(L("连接 Apple Music"), "guide.apple", apple)
-            SpotifyCompanionLink(didOpen: skip) { open in
-                service(L("连接 Spotify"), "guide.spotify", open)
+            if MusicServiceOptions.showsSpotify {
+                SpotifyLink { open in
+                    service(L("连接 Spotify"), "guide.spotify", open)
+                }
             }
         }
         .frame(maxWidth: 420)

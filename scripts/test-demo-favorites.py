@@ -24,7 +24,7 @@ import Foundation
 let suite = "sidea.preview-favorites.\(UUID().uuidString)"
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
-struct MusicCollection: Equatable { let id: String }
+struct MusicCollection: Equatable { let id: String; var isSpotify: Bool { false } }
 let first = MusicCollection(id: "album-demo-1")
 let second = MusicCollection(id: "album-demo-2")
 let real = MusicCollection(id: "album-real")
@@ -48,6 +48,7 @@ final class Feedback {
     func favoriteChanged(_ on: Bool) { changes.append(on) }
 }
 final class Store {
+    var usesSpotify = false
     let actionFeedback = Feedback()
     var authorized = false
     var listRevision = 0

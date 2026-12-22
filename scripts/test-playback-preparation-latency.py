@@ -174,7 +174,20 @@ final class DemoAudio {
     func play(_ songs: [Song], startingAt: Song) { active = true; unavailable = willFail }
     func toggle() { unavailable = willFail }
 }
+enum SpotifyAction: Equatable { case play(String), pause, resume }
+struct SpotifySource {
+    var catalog: Self { self }
+    func action(for song: Song, in collection: MusicCollection?) -> SpotifyAction? { .play(song.id) }
+}
 @MainActor final class Store {
+    var spotify: SpotifySource?
+    var usesSpotify: Bool { spotify != nil }
+    var remoteActions: [SpotifyAction] = []
+    func runSpotify(_ action: SpotifyAction, owner: MusicCollection? = nil, request: Int) async -> Bool {
+        precondition(isCurrentPlaybackRequest(request))
+        remoteActions.append(action)
+        return true
+    }
     var homeSingleGroups = [String: SingleGroup]()
     var previewRefreshes = 0
     var bannerRefreshes = 0
@@ -369,6 +382,13 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     check(!DemoLibrary.shouldShow && access.previewRefreshes == 2 && access.bannerRefreshes == 2,
           "Restored catalog access must return to the previously connected library")
     let songs = [Song(id: "one"), Song(id: "two")]
+    let remote = Store()
+    remote.spotify = SpotifySource()
+    let accepted = await remote.play(songs[0], in: songs, fromCatalog: true)
+    remote.isPlaying = true
+    await remote.togglePlayback()
+    check(accepted && remote.remoteActions == [.play("one"), .pause] && remote.queueStarts.isEmpty,
+          "Spotify controls do not prepare an Apple Music queue")
     let known = Store()
     Subscriptions.calls = 0
     await known.play(songs[0], in: songs, fromCatalog: true)

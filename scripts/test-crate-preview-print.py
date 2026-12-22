@@ -22,6 +22,7 @@ methods = "\n".join(block(preview, marker) for marker in
 swift = """
 typealias Song = Int
 enum MusicCollection {
+    var isStation: Bool { false }
     case album(String, catalog: Bool)
     var id: String { switch self { case let .album(id, _): return id } }
 }

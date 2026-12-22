@@ -59,12 +59,16 @@ actor TracklistDiskCache {
     }
 }
 enum MusicCollection: Sendable {
+    var isSpotify: Bool { false }
     typealias ID = String
     case album(Album, catalog: Bool)
     var id: String { switch self { case .album(let a, _): return a.id.rawValue } }
     var title: String { switch self { case .album(let a, _): return a.title } }
     var artist: String { "Artist" }
     var releaseDate: Date? { nil }
+    var isStation: Bool { false }
+    var isPersonalMix: Bool { false }
+    var mixLastModified: Date? { nil }
     var isCatalog: Bool { switch self { case .album(_, let catalog): return catalog } }
     @MainActor func songs() async throws -> [Song] {
         Reads.counts[id, default: 0] += 1

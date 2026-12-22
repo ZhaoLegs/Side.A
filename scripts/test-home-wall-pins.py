@@ -22,7 +22,7 @@ swift += source[source.index("@MainActor private enum WallImages"):source.index(
 swift += source[source.index("final class ZoomPresentation"):source.index("private struct CoverWallZoom:")]
 swift += r"""
 final class UIImage {}
-struct MusicCollection { let id: String }
+struct MusicCollection { let id: String; var cdContentID: String { id } }
 @MainActor enum FrameRamp {
     static var jobs = [() -> Void]()
     static func nextFrame(_ body: @escaping () -> Void) { jobs.append(body) }
@@ -48,7 +48,7 @@ struct MusicCollection { let id: String }
 }
 @MainActor enum WallArtwork {
     static func cachedPreview(for item: MusicCollection, source: String, sessionID: UUID) -> UIImage? {
-        WallImages.image(item.id, in: sessionID) ?? UIImage()
+        WallImages.image(item.cdContentID, in: sessionID) ?? UIImage()
     }
 }
 func withoutAnimation(_ body: () -> Void) { body() }

@@ -152,6 +152,7 @@ enum HomeCoverWallBand: Equatable {
                 let index = (start + (offset < 0 ? slots - 1 - i : i)) % count
                 if disjoint || seen.insert(index).inserted { indices.append(index) }
             }
+            if indices.count == count { break }
         }
         return indices
     }
@@ -378,16 +379,18 @@ struct CoverWallPinch: Equatable {
         let blockStride = 2 * extent * columns
         var result = [Tile]()
         result.reserveCapacity(window.rows.count * window.columns.count)
+        func wrap(_ i: Int) -> Int {
+            let r = i % count
+            return r < 0 ? r + count : r
+        }
         for row in window.rows {
+            let base = gridIndex + row * columns
+            let target = window.landing.map { gridIndex + row * $0.columns }
             for column in window.columns {
                 let block = Int(floor(CGFloat(startColumn + column) / CGFloat(columns)))
-                let i = gridIndex + column + row * columns + block * blockStride
-                let index = (i % count + count) % count
-                let alternate = window.landing.flatMap { level -> Int? in
-                    let next = ((gridIndex + column + row * level.columns) % count + count) % count
-                    return next == index ? nil : next
-                }
-                result.append(Tile(id: .init(row: row, column: column), index: index, alternate: alternate))
+                let index = wrap(base + column + block * blockStride)
+                let next = target.map { wrap($0 + column) }
+                result.append(Tile(id: .init(row: row, column: column), index: index, alternate: next == index ? nil : next))
             }
         }
         return result
@@ -431,6 +434,7 @@ struct HomeCoverWall: View {
     let maximum: CoverWallDensity
     let menuSelection: Int?
     let pinchOrigin: (index: Int, crop: CGFloat)?
+    let focusID: String?
     let onPinch: (CoverWallPinch) -> Void
     @Binding var revealPending: Bool
     let isActive: Bool
@@ -438,6 +442,7 @@ struct HomeCoverWall: View {
     let onFocus: (MusicCollection) -> Void
     let onOpen: (MusicCollection) -> Void
     @State private var firstGroup: Int? = 0
+    @State private var retainedOrigin: Int?
     @Environment(\.expandedHomeHeaderHeight) private var expandedHeaderHeight
     @State private var moving = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -481,7 +486,7 @@ struct HomeCoverWall: View {
             let placement = pinchOrigin ?? viewport.landing ?? menuSelection.flatMap {
                 density.centeredOrigin($0, count: items.count, size: layout.visible, phase: patternPhase)
             }
-            let origin = placement?.index ?? 0
+            let origin = retainedOrigin ?? placement?.index ?? 0
             let crop = (placement?.crop ?? 0) * side
             let hasViewport = width > 0 && geometry.size.height > 0
             let plan = waiting && hasViewport ? entrancePlan(in: layout.visible) : nil
@@ -535,6 +540,16 @@ struct HomeCoverWall: View {
             .onChange(of: hasViewport, initial: true) { _, ready in
                 // Freeze the first valid landing so a resize never reorders a scrolled wall.
                 if ready && viewport.landing == nil { viewport.landing = placement }
+            }
+            .onChange(of: items.prefix(while: \.isPersonalRecommendation).map(\.id)) { _, _ in
+                // A late recommendation response inserts CDs ahead of the
+                // visible grid. Keep the same album under a settled gesture.
+                guard hasViewport, !shortLibrary, !moving,
+                      viewport.hasScrolled || placement != nil,
+                      let focusID, let target = items.firstIndex(where: { $0.id == focusID }) else { return }
+                let center = density.centerIndex(firstGroup: groups.lowerBound, scrollY: viewport.scrollY + crop,
+                                                 size: layout.visible, count: items.count, phase: patternPhase)
+                retainedOrigin = (target - center + items.count) % items.count
             }
             .onChange(of: geometry.size) { _, _ in
                 if entrance != nil { finishEntrance() }
@@ -655,7 +670,7 @@ struct HomeCoverWall: View {
             // coordinates while requesting remote bitmaps at display size.
             WallArtwork(item: item, sessionID: coverSessionID, source: source,
                         side: source == .local ? side : side * scale, refine: large && !moving, moving: moving)
-                .id(item.id)
+                .id(item.cdContentID)
                 .modifier(WallTileClip(side: side))
                 .contentShape(Rectangle())
                 .animationsDisabled()
@@ -954,7 +969,7 @@ private struct WallArtwork: View {
         let full = WallImages.pausesRefinement ? nil : sleeve?.cached
         let warm = full == nil ? Self.cachedPreview(for: item, source: source, sessionID: sessionID) : nil
         _bitmap = State(initialValue: full)
-        if let image = full ?? warm { WallImages.note(image, id: item.id, in: sessionID) }
+        if let image = full ?? warm { WallImages.note(image, id: item.cdContentID, in: sessionID) }
         // Keep undersized cache hits visible in the loading branch. Pinning
         // them as completed previews would skip the task when scrolling stops.
         let needsPreview = source != .local && source != .placeholder
@@ -964,7 +979,7 @@ private struct WallArtwork: View {
 
     fileprivate static func cachedPreview(for item: MusicCollection, source: HomeCrateCoverSource, sessionID: UUID) -> UIImage? {
         let pixels = ArtworkCache.homeCrateCoverPixelSize
-        if let hit = WallImages.image(item.id, in: sessionID)
+        if let hit = WallImages.image(item.cdContentID, in: sessionID)
             ?? source.cachedArtwork(for: item)
             ?? ShownCover.image(artwork: item.artwork, official: item.officialQuery, pixels: [pixels])
             ?? ArtworkCache.shared.preview(for: item.artwork) {
@@ -1026,7 +1041,7 @@ private struct WallArtwork: View {
         if let image = bitmap ?? preview ?? (WallImages.pausesRefinement ? nil : sleeve?.cached) {
             Image(uiImage: image).wallFill
                 .onChange(of: ObjectIdentifier(image), initial: true) { _, _ in
-                    WallImages.note(image, id: item.id, in: sessionID)
+                    WallImages.note(image, id: item.cdContentID, in: sessionID)
                     onCover?(image)
                     guard bitmap == nil, sleeve == nil else { return }
                     ShownCover.note(image, artwork: item.artwork, official: item.officialQuery, pixels: pixels)
@@ -1038,8 +1053,6 @@ private struct WallArtwork: View {
             Group {
                 if let cached {
                     Image(uiImage: cached).wallFill
-                } else if case let .apple(url) = source, let small = ArtworkCache.shared.wallThumbnail(for: url) {
-                    Image(uiImage: small).wallFill
                 } else if source == .local, let artwork = item.artwork {
                     WallLocalCover(artwork: artwork, side: side)
                 } else {
@@ -1222,7 +1235,7 @@ private struct CoverWallZoom: ViewModifier {
         } else if start.opensPage(at: next.width), let page = start.landing(for: next) {
             expandingPage = true
             settle(start, to: page)
-        } else {
+        } else if next != frame {
             frame = next
         }
     }
@@ -1296,10 +1309,10 @@ private struct CoverWallZoom: ViewModifier {
         func pinIndex(_ idx: Int) {
             guard items.indices.contains(idx), seen.insert(idx).inserted else { return }
             let item = items[idx]
-            if WallImages.pinExisting(item.id, in: sessionID) { return }
+            if WallImages.pinExisting(item.cdContentID, in: sessionID) { return }
             let source = HomeCrateCoverSession.shared.source(for: item, sessionID: sessionID)
             if let cached = WallArtwork.cachedPreview(for: item, source: source, sessionID: sessionID) {
-                WallImages.pin(cached, id: item.id, in: sessionID)
+                WallImages.pin(cached, id: item.cdContentID, in: sessionID)
             }
         }
         for tile in pinch.tiles(in: window) {
@@ -1312,6 +1325,7 @@ private struct CoverWallZoom: ViewModifier {
         let cols = max(pinch.source.columns, effectiveLanding?.columns ?? maximum.columns, 5)
         let span = cols * 6
         for delta in -span...span where delta != 0 {
+            if seen.count == items.count { break }
             pinIndex(((focus + delta) % items.count + items.count) % items.count)
         }
     }
@@ -1424,13 +1438,13 @@ private struct ZoomCover: View, Equatable {
     }
 
     var body: some View {
-        if let cached = WallImages.image(item.id, in: sessionID) {
+        if let cached = WallImages.image(item.cdContentID, in: sessionID) {
             Image(uiImage: cached).wallFill
         } else {
             let source = HomeCrateCoverSession.shared.source(for: item, sessionID: sessionID)
             if let cached = WallArtwork.cachedPreview(for: item, source: source, sessionID: sessionID) {
                 Image(uiImage: cached).wallFill
-                    .onAppear { WallImages.pin(cached, id: item.id, in: sessionID) }
+                    .onAppear { WallImages.pin(cached, id: item.cdContentID, in: sessionID) }
             } else {
                 // refine:false keeps HD replacement off the pinch plane.
                 WallArtwork(item: item, sessionID: sessionID, source: source, side: side, refine: false)
@@ -1670,7 +1684,7 @@ struct SingleAlbumWall: View {
                 // LazyVStack can have no mounted page for a frame when rebasing.
                 // Keep paper behind the whole viewport, inside the zoom plane.
                 .background {
-                    SleeveHalftone.paper(WallImages.ink(current.id, in: coverSessionID) ?? DetailTheme.onColor.ink)
+                    SleeveHalftone.paper(WallImages.ink(current.cdContentID, in: coverSessionID) ?? DetailTheme.onColor.ink)
                 }
                 .scrollDisabled(items.count == 1 || swipe.locksPaging || covered)
                 .scrollIndicators(.hidden)
@@ -1805,7 +1819,7 @@ struct SingleAlbumWall: View {
                              covered: covered, revision: revision, progress: focused ? swipe.progress : 0,
                              lyricsMounted: focused && lyricsMounted, onPlayedAlbum: onPlayedAlbum,
                              destination: lyricsFollow.destination, onFollowAlbum: followLyrics)
-            .id(item.id)
+            .id(item.cdContentID)
             .frame(width: size.width, height: size.height)
             .clipped()
             .scaleEffect(revealPending && !reduceMotion ? 0.86 : 1)
@@ -1866,10 +1880,18 @@ private enum SleeveTrackLine: Hashable {
 
 
 enum SleeveTrackStyle: String, CaseIterable {
-    // Preserve the stored selection for users of the former inverted style.
-    case black = "contrast", dots, unbackedDots, strips
+    // Keep the four original persisted values when switching to a single picker.
+    case black = "contrast", strips, unbackedDots, dots
     static let key = "vinyl.sleeveTrackStyle"
-    var usesDotFont: Bool { self != .black }
+
+    enum Typeface: Hashable { case dotMatrix, sansSerif }
+
+    var typeface: Typeface {
+        switch self {
+        case .black, .strips: .sansSerif
+        case .unbackedDots, .dots: .dotMatrix
+        }
+    }
 }
 
 enum SleeveBackgroundStyle: String {
@@ -1973,16 +1995,16 @@ private struct ZoomSleeveHalftone: ViewModifier {
 
     func body(content: Content) -> some View {
         let active = amount > 0
-        let ink = active ? WallImages.ink(item.id, in: sessionID) ?? sampled : nil
+        let ink = active ? WallImages.ink(item.cdContentID, in: sessionID) ?? sampled : nil
         content
             .modifier(SleeveHalftone(ink: ink ?? DetailTheme.onColor.ink,
                                      tile: tile, amount: amount))
             .task(id: active ? item.id : nil) {
-                guard active, WallImages.ink(item.id, in: sessionID) == nil else { return }
-                let image = WallImages.image(item.id, in: sessionID)?.cgImage
+                guard active, WallImages.ink(item.cdContentID, in: sessionID) == nil else { return }
+                let image = WallImages.image(item.cdContentID, in: sessionID)?.cgImage
                 let theme = await DetailTheme.playback(for: item, image: image, themeKey: item.id)
                 guard !Task.isCancelled else { return }
-                WallImages.noteInk(theme.ink, id: item.id, in: sessionID)
+                WallImages.noteInk(theme.ink, id: item.cdContentID, in: sessionID)
                 sampled = theme.ink
             }
     }
@@ -2037,7 +2059,7 @@ private struct PrintedSleeve: View {
         return SleeveStrip(ThemeColor.RGB(item.artwork?.backgroundColor) ?? sampledStrip ?? .init(r: 0, g: 0, b: 0))
     }
     private var dotsInk: Color {
-        resolvedInk ?? WallImages.ink(item.id, in: sessionID) ?? DetailTheme.onColor.ink
+        resolvedInk ?? WallImages.ink(item.cdContentID, in: sessionID) ?? DetailTheme.onColor.ink
     }
 
     var body: some View {
@@ -2067,22 +2089,22 @@ private struct PrintedSleeve: View {
                 sampledStrip = ThemeColor.RGB(r: dominant.x, g: dominant.y, b: dominant.z)
             }
             .task(id: cover.map(ObjectIdentifier.init)) {
-                if cover == nil, WallImages.ink(item.id, in: sessionID) != nil { return }
+                if cover == nil, WallImages.ink(item.cdContentID, in: sessionID) != nil { return }
                 let theme = await DetailTheme.playback(for: item, image: cover, themeKey: item.id)
                 guard !Task.isCancelled else { return }
-                WallImages.noteInk(theme.ink, id: item.id, in: sessionID)
+                WallImages.noteInk(theme.ink, id: item.cdContentID, in: sessionID)
                 resolvedInk = theme.ink
             }
             .task(id: settled ? revision : nil) {
-                guard settled else { return }
+                guard settled, !item.isStation else { return }
                 await load()
             }
             .task(id: prefetchSong?.id, priority: .utility) {
-                guard let song = prefetchSong, !FlipProbe.fakeLyrics else { return }
+                guard let song = prefetchSong, !song.isSpotify, !FlipProbe.fakeLyrics else { return }
                 do { try await Task.sleep(for: Motion.sleeveHold) } catch { return }
                 guard !Task.isCancelled else { return }
                 _ = try? await LyricsStore.shared.lyrics(title: song.title, artist: song.artistName,
-                                                        album: song.albumTitle ?? item.title,
+                                                        album: song.albumTitle ?? (item.isStation ? "" : item.title),
                                                         duration: DemoLibrary.lyricsDuration(for: song),
                                                         foreground: false)
             }
@@ -2098,15 +2120,16 @@ private struct PrintedSleeve: View {
                     if !revealed { fadingDots = false }
                 }
             }
-            .task(id: settled && !rows.isEmpty) {
-                guard settled, !rows.isEmpty, !revealed else { return }
+            .task(id: settled && (item.isStation || !rows.isEmpty)) {
+                guard settled, item.isStation || !rows.isEmpty, !revealed else { return }
                 do { try await Task.sleep(for: Motion.sleeveHold) } catch { return }
                 if !Task.isCancelled { fadingDots = false; revealed = true }
             }
     }
 
-    // Pausing clears the ink without losing the position in a long tracklist.
+    // Pausing clears the playing style without losing the position in a long tracklist.
     private var currentIndex: Int? {
+        guard item.matchesMixQueue(music.currentQueueCollection) != false else { return nil }
         // Resolve identical titles on different releases by the player IDs first, as in detail.
         for case let id? in [music.currentSongID, music.currentCatalogID, music.currentSongCatalogID] {
             if let index = rows.firstIndex(where: { $0.song.id == id }) { return index }
@@ -2126,10 +2149,11 @@ private struct PrintedSleeve: View {
         let current = currentIndex
         let playing = music.isPlaying ? current : nil
         let available = size.height - insets.top - insets.bottom - 2 * DS.coverGap
-        let lines = SleeveTrackLine.visible(count: rows.count, current: current, height: available, lineHeight: lineHeight)
-        let plain = playing == nil ? Color.black : DetailTheme.tinted(.black).mid
-        let text = trackStyle == .dots ? Color.white : plain
-        let ink = trackStyle == .dots ? dotsInk : Color.black
+        // The station has a name but no numbered track list.
+        let lines: [SleeveTrackLine] = item.isStation ? [.side(item.title)]
+            : SleeveTrackLine.visible(count: rows.count, current: current, height: available, lineHeight: lineHeight)
+        let text = trackStyle == .dots ? Color.white : Color.black
+        let playingText = trackStyle == .dots ? dotsInk : Color.black.opacity(0.48)
         let strip = strip
         let sideInset = DS.contentInset + (strip == nil ? 0 : abs(outerTracklistShift))
         let split = lines.dropFirst().firstIndex(of: .side("B")) ?? lines.endIndex
@@ -2144,9 +2168,17 @@ private struct PrintedSleeve: View {
                                 .foregroundStyle(text)
                                 .padding(.bottom, strip == nil ? DS.albumHeadingGap : 0)
                         case .track(let i):
-                            sleeveLine(rows[i].title, number: i + 1, duration: rows[i].duration,
-                                       position: position, count: lines.count, strip: strip, playing: i == playing)
-                                .foregroundStyle(i == playing ? ink : text)
+                            let row = rows[i]
+                            Button {
+                                playTappedAlbum(startingAt: row.song)
+                            } label: {
+                                sleeveLine(row.title, number: i + 1, duration: row.duration,
+                                           position: position, count: lines.count, strip: strip, playing: i == playing)
+                                    .foregroundStyle(i == playing ? playingText : text)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .allowsHitTesting(revealed)
                         }
                     }
                 }
@@ -2185,7 +2217,7 @@ private struct PrintedSleeve: View {
                 glyphs.sideATextStyle(.sleeveTrack, weight: .regular)
                     .fontDesign(.monospaced)
                     .foregroundStyle(strip.ink.opacity(playing ? 0.48 : 1))
-            } else if trackStyle.usesDotFont {
+            } else if trackStyle.typeface == .dotMatrix {
                 glyphs.sideATextStyle(.sleeveDots)
             } else {
                 glyphs.sideATextStyle(.sleeveTrack, weight: .semibold)
@@ -2261,12 +2293,12 @@ private extension PrintedSleeve {
 
     var pages: some View {
         ZStack {
-            printedTracks
-                .contentShape(Rectangle())
-                .onTapGesture { location in
-                    let hitTitle = abs(location.y - size.height / 2) <= (max(lineHeight, 44) + 24) / 2
-                    playTappedAlbum(single: hitTitle && songs.count == 1 ? songs.first : nil)
-                }
+            ZStack {
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture { playTappedAlbum() }
+                    .accessibilityHidden(true)
+                printedTracks
+            }
                 .allowsHitTesting(settled && !lyricsMounted)
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isButton)
@@ -2279,7 +2311,8 @@ private extension PrintedSleeve {
                     if let song = sleeveLyricsSong {
                         let next = destination.flatMap { $0 == item.id ? nil : $0 }
                         SleeveLyricsReader(target: next.map(SleeveLyricsChange.Target.album)
-                                            ?? .track(song, preview: !music.isCurrent(song)),
+                                            ?? .track(song, preview: !music.isCurrent(song)
+                                                || item.matchesMixQueue(music.currentQueueCollection) == false),
                                            songs: songs, item: item,
                                            onPlayedAlbum: onPlayedAlbum,
                                            onFollowAlbum: onFollowAlbum)
@@ -2314,21 +2347,23 @@ private extension PrintedSleeve {
         .clipped()
     }
 
-    /// A single's title targets the exact song. The rest of the cover uses the home's album order.
-    func playTappedAlbum(single song: Song? = nil) {
-        let current = song.map { music.isCurrent($0) } ?? (music.hasCurrentTrack
-            && music.currentAlbumTitle.caseInsensitiveCompare(item.title) == .orderedSame)
-        OpenHaptic.fire()
+    func playTappedAlbum(startingAt song: Song? = nil) {
+        let mixOwner = item.matchesMixQueue(music.currentQueueCollection)
+        let current = song.map { mixOwner != false && music.isCurrent($0)
+            && (music.currentQueueAlbumID == nil || music.currentQueueAlbumID == item.id) }
+            ?? (mixOwner ?? (music.hasCurrentTrack
+                && music.currentAlbumTitle.caseInsensitiveCompare(item.title) == .orderedSame))
+        PlaybackHaptic.fire()
         let request = music.reservePlaybackRequest()
         Task { @MainActor in
             if current {
                 await music.togglePlayback(request: request)
                 return
             }
-            if let song {
-                await music.play(song, in: [song], fromCatalog: item.isCatalog, collection: item, request: request)
-            } else {
+            if item.isStation || (item.isSpotify && song == nil) {
                 await music.playCollection(item, shuffle: false, request: request, homeOrder: true)
+            } else {
+                _ = await music.playHomeTrack(in: item, startingAt: song, request: request)
             }
             // A delayed or rejected request must not retarget the mini player's detail sheet.
             guard music.isCurrentPlaybackRequest(request), music.playbackRequestAccepted else { return }
@@ -2394,7 +2429,7 @@ private struct SleeveLyricsReader: View {
         ZStack(alignment: .top) {
             if case .track(let song, let preview) = change.displayed {
                 LyricsPanel(song: song, songs: songs, collection: item,
-                            albumTitle: song.albumTitle ?? item.title, fromCatalog: item.isCatalog,
+                            albumTitle: song.albumTitle ?? (item.isStation ? "" : item.title), fromCatalog: item.isCatalog,
                             presentation: preview ? .sleevePreview : .sleeve,
                             onPlayedAlbum: onPlayedAlbum,
                             onReady: {
@@ -2733,16 +2768,20 @@ private struct VinyleCamera {
         // drag the left of the row off-screen or change the pull direction.
         let cx = W / 2 - (pulled.x - rest.x) * 0.65
         let cy = H / 2
-        var best = CGFloat.greatestFiniteMagnitude
-        var sFocal: CGFloat = VS.total / 2
-        var s: CGFloat = 0
-        while s <= VS.total {
-            let p = project(SIMD3<Float>(Float(s - VS.avant), Float(VS.pochetteH * 0.45), 0))
-            let d = (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy)
-            if d < best { best = d; sFocal = s }
-            s += 8
+        // The projected shelf is a straight line. Search the original 8-unit
+        // samples for its nearest point, keeping the earlier slot on a tie.
+        func distance(_ slot: Int) -> CGFloat {
+            let p = project(SIMD3<Float>(Float(CGFloat(slot * 8) - VS.avant), Float(VS.pochetteH * 0.45), 0))
+            return (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy)
         }
-        return sFocal
+        var low = 0, high = Int(VS.total / 8)
+        // A transient, near-zero viewport can put the shelf through the camera.
+        if H < 32 { return CGFloat((low...high).min { distance($0) < distance($1) } ?? 0) * 8 }
+        while low < high {
+            let mid = (low + high) / 2
+            if distance(mid) <= distance(mid + 1) { high = mid } else { low = mid + 1 }
+        }
+        return CGFloat(low * 8)
     }
 
     /// Object-local → world, Euler YZX as in bac.js `rotation.set(0, yaw, lean, "YZX")`.
@@ -2769,6 +2808,7 @@ private struct CratePose {
     // through filtering and gesture capture, then expand only the planes needed.
     let faceTL, faceTR, faceBL, faceBR, backTL, backTR, backBL: CGPoint
     let bounds: CGRect
+    var shelfRotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
     var stackOffset: CGFloat?
     var vertical: Bool { stackOffset != nil }
     // A face-on rail has a singular projection. SwiftUI can draw that texture
@@ -3230,15 +3270,18 @@ private struct VerticalCrate {
         let spacing = self.spacing
         let angle: CGFloat = 64 * .pi / 180
         let halfTurnCenter = caseH * 0.93 * cos(angle * sqrt(0.5)) / 2
-        let parkedCenter = caseH / 2 + spacing - 0.86 * (caseH * cos(angle) / 2 + thickness * sin(angle))
+        let parkedCos = cos(angle), parkedSin = sin(angle)
+        let parkedCenter = caseH / 2 + spacing - 0.86 * (caseH * parkedCos / 2 + thickness * parkedSin)
         return VS.verticalIndices(count: count, position: position).map { index in
             let offset = CGFloat(index) - position
             let d = abs(offset), below = offset >= 0
-            let turn = sin(min(d, 1) * .pi / 2)
+            // Only the two cases crossing the center change pitch.
+            let turn = d >= 1 ? 1 : sin(d * .pi / 2)
             let pitch = turn * angle
+            let tilt = d >= 1 ? parkedSin : sin(pitch)
             let scale = (1 - 0.14 * turn * turn) / (1 + 0.035 * max(0, d - 1))
-            let h = caseH * scale * cos(pitch)
-            let lip = thickness * scale * sin(pitch)
+            let h = caseH * scale * (d >= 1 ? parkedCos : cos(pitch))
+            let lip = thickness * scale * tilt
 
             // The two faces share a seam at the depth handoff. Ease the center
             // into the stack afterwards so the shrinking face never backs up.
@@ -3256,7 +3299,7 @@ private struct VerticalCrate {
             let y = height / 2 + (below ? inner : -inner - h)
             let edgeY = below ? lip : -lip
             let half = width * scale / 2
-            let taper = half * sin(pitch) * (below ? -0.075 : 0.075)
+            let taper = half * tilt * (below ? -0.075 : 0.075)
             let a = half + taper, b = half - taper
             return CratePose(index: index, caseW: width, caseH: caseH, thickness: thickness,
                              faceTL: CGPoint(x: centerX - a, y: y), faceTR: CGPoint(x: centerX + a, y: y),
@@ -3388,12 +3431,13 @@ private struct CratePreviewPrint<Content: View>: View {
 
     var body: some View {
         let songs = loaded ?? cachedSongs()
-        let playing = songs.firstIndex { music.isCurrent($0) }
+        let playing = album.matchesMixQueue(music.currentQueueCollection) == false
+            ? nil : songs.firstIndex { music.isCurrent($0) }
         content(CaseTrackPage(songs, playingIndex: playing), PlayheadColor.tint(for: album) ?? ink, snapshot)
             .task(id: album.id) {
                 // Store even a miss so dragging the box never queries the cache per frame.
                 loaded = songs
-                if songs.isEmpty { await loadSongs() }
+                if songs.isEmpty, !album.isStation { await loadSongs() }
             }
             .task(id: album.id) {
                 guard needsSnapshot || PlayheadColor.tint(for: album) == nil else { return }
@@ -3462,6 +3506,7 @@ private struct VerticalCasePreview: View {
                 .scaleEffect(width / JewelCase.detailCaseRect.width)
                 .allowsHitTesting(false)
         }
+        .id(album.cdContentID)
     }
 }
 
@@ -3810,7 +3855,7 @@ struct HomeCrateStackView: View {
                                                    tray: JewelCaseArt.loadedTray,
                                                    inertia: lifted ? freePlayInertia : .resting, lifted: lifted,
                                                    startW: pose.caseW * pressScale,
-                                                   shelfRotation: freePlayShelfRotation(for: pose.index),
+                                                   shelfRotation: pose.shelfRotation,
                                                    targetW: JewelCase.detailCaseRect.width,
                                                    travel: lifted ? CGSize(width: center.x - x, height: center.y - y) : .zero)
                             }
@@ -4179,10 +4224,13 @@ struct HomeCrateStackView: View {
             include(backBL)
             include(backTR)
             let bounds = CGRect(x: low.x, y: low.y, width: high.x - low.x, height: high.y - low.y)
+            // Reuse the hit-test rotation for the shell, reflected from Y-up to Y-down.
+            let q = cam.qInv * rotation
             out.append(CratePose(index: i,
                                  caseW: caseW, caseH: caseH, thickness: thickness,
                                  faceTL: faceTL, faceTR: faceTR, faceBL: faceBL, faceBR: faceBR,
-                                 backTL: backTL, backTR: backTR, backBL: backBL, bounds: bounds))
+                                 backTL: backTL, backTR: backTR, backBL: backBL, bounds: bounds,
+                                 shelfRotation: simd_quatf(ix: -q.imag.x, iy: q.imag.y, iz: -q.imag.z, r: q.real)))
         }
         return out
     }
@@ -4439,13 +4487,6 @@ struct HomeCrateStackView: View {
         }
     }
 
-    private func freePlayShelfRotation(for index: Int) -> simd_quatf {
-        // Match the shelf camera, including the individual case's lean and pull.
-        // Reflect the camera's Y-up coordinate system into Core Animation's Y-down one.
-        let q = camera.qInv * engine.variation(index).rotation(pull: engine.pull(index))
-        return simd_quatf(ix: -q.imag.x, iy: q.imag.y, iz: -q.imag.z, r: q.real)
-    }
-
     private func dismissFreePlay() {
         guard freePlayPhase != .idle, freePlayPhase != .dismissing else { return }
         dragState.feedback.stop()
@@ -4591,14 +4632,14 @@ private struct HomeCrateTitles: View, Equatable {
         theme = .onColor
         var image = ArtworkCache.shared.preview(for: collection.artwork)
         if image == nil, let url = collection.artwork?.url(width: 160, height: 160),
-           ["http", "https", "vinyl-demo"].contains(url.scheme ?? "") {
+           ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url.scheme ?? "") {
             image = await ArtworkCache.shared.image(for: url, pixelSize: 160)
         }
         guard !Task.isCancelled else { return }
         if let image { await applyCoverTheme(image) }
         // The case may replace its Apple image with official artwork later.
         // Reuse that lookup so the fallback hue follows the final displayed cover.
-        guard !Task.isCancelled,
+        guard !collection.isSpotify, !Task.isCancelled,
               let official = await OfficialCoverStore.shared.image(for: collection.officialQuery, pixelSize: 160),
               !Task.isCancelled else { return }
         await applyCoverTheme(official)
@@ -4660,7 +4701,7 @@ final class HomeCrateCoverSession: @unchecked Sendable {
     }
 
     fileprivate func source(for collection: MusicCollection, sessionID: UUID) -> HomeCrateCoverSource {
-        let key = collection.id
+        let key = collection.cdContentID
         if let existing = lock.withLock({ activeSessionID == sessionID ? sources[key] : nil }) {
             return existing
         }
@@ -4668,7 +4709,7 @@ final class HomeCrateCoverSession: @unchecked Sendable {
         let resolved: HomeCrateCoverSource
         if let url = artwork?.url(width: ArtworkCache.homeCrateCoverPixelSize,
                                   height: ArtworkCache.homeCrateCoverPixelSize),
-           ["http", "https", "vinyl-demo"].contains(url.scheme ?? "") {
+           ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url.scheme ?? "") {
             resolved = .apple(url)
         } else {
             resolved = artwork == nil ? .placeholder : .local
@@ -4793,7 +4834,7 @@ private struct CrateBooklet: View {
 
     var body: some View {
         HomeCrateCoverFace(collection: collection, width: w, height: h, coverSessionID: coverSessionID)
-            .id("\(collection.id)|\(coverSessionID.uuidString)")
+            .id("\(collection.cdContentID)|\(coverSessionID.uuidString)")
     }
 }
 
@@ -4873,7 +4914,7 @@ private struct HomeCrateCoverFace: View, Equatable {
                                                                   pixelSize: pixelSize) {
                 image = cached
             } else if let url = collection.artwork?.url(width: pixelSize, height: pixelSize),
-                      ["http", "https", "vinyl-demo"].contains(url.scheme ?? "") {
+                      ["http", "https", "vinyl-demo", "sidea-spotify-art"].contains(url.scheme ?? "") {
                 image = await ArtworkCache.shared.homeCrateImage(for: url, pixelSize: pixelSize)
             } else {
                 image = nil
@@ -5111,10 +5152,11 @@ private struct CrateFreePlayStage: View, Animatable {
         let center = CGPoint(x: travel.width * p, y: travel.height * p)
         let q = lifted ? simd_slerp(shelfRotation, inertia.rotation, Float(t)) : shelfRotation
         let model = CrateFreePlay.model(rotation: q, center: center, width: caseW, progress: t)
-        let normal = q.act(SIMD3<Float>(0, 0, 1))
-        let pitch = CGFloat(asin(max(-1, min(1, normal.y))))
-        let yaw = CGFloat(atan2(normal.x, normal.z))
-        let rearDegrees = max(-80, min(80, Double(atan2(-normal.x, -normal.z)) * 180 / .pi))
+        // The rear print and glints only exist on the lifted case.
+        let needsLighting = lifted || t > 0
+        let normal = needsLighting ? q.act(SIMD3<Float>(0, 0, 1)) : .zero
+        let pitch = needsLighting ? CGFloat(asin(max(-1, min(1, normal.y)))) : 0
+        let yaw = needsLighting ? CGFloat(atan2(normal.x, normal.z)) : 0
         // The title card remains readable through the clear lid at the shelf angle.
         let sight = shelfRotation.inverse.act(SIMD3<Float>(0, 0, 1))
         let depth = CGFloat(max(0.001, sight.z))
@@ -5128,7 +5170,8 @@ private struct CrateFreePlayStage: View, Animatable {
             if lifted {
                 CrateFreePlayRearFace(collection: collection, coverSessionID: coverSessionID,
                                       w: model.width, h: model.height,
-                                      rearDegrees: rearDegrees, pitch: pitch)
+                                      rearDegrees: max(-80, min(80, Double(atan2(-normal.x, -normal.z)) * 180 / .pi)),
+                                      pitch: pitch)
                     .id(collection.id)
                     .transition(.identity)
             }
@@ -5337,6 +5380,7 @@ private struct CrateFreePlayRearFace: View {
             .scaleEffect(w / JewelCase.detailCaseRect.width)
             .frame(width: w, height: h)
         }
+        .id(collection.cdContentID)
     }
 }
 
@@ -5429,23 +5473,17 @@ private struct CrateSpineInsert: View {
                         .clipShape(RoundedRectangle(cornerRadius: w * 0.04, style: .continuous))
                 }
                 .frame(width: cardW, height: cardH)
-            // t1939u: lay the title out along the spine HEIGHT first, then turn it.
-            GeometryReader { geo in
-                let gw = geo.size.width, gh = geo.size.height
-                let verticalPad = gh * 0.07
-                let font = max(3, gw * 0.80)   // t1939u: fuller spine print (cap height ≈ 0.7 em)
-                Text(collection.title)
-                    .font(.system(size: font, weight: .semibold))
-                    .tracking(min(0.8, font * 0.07))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.45)
-                    .truncationMode(.tail)
-                    .foregroundStyle(s.ink)
-                    .frame(width: max(1, gh - 2 * verticalPad), height: max(1, gw))
-                    .rotationEffect(.degrees(90))
-                    .frame(width: gw, height: gh)
-            }
-            .frame(width: cardW, height: cardH)
+            let font = max(3, cardW * 0.80)
+            Text(collection.title)
+                .font(.system(size: font, weight: .semibold))
+                .tracking(min(0.8, font * 0.07))
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .truncationMode(.tail)
+                .foregroundStyle(s.ink)
+                .frame(width: max(1, cardH - 2 * (cardH * 0.07)), height: cardW)
+                .rotationEffect(.degrees(90))
+                .frame(width: cardW, height: cardH)
         }
         .frame(width: w, height: h)
         .allowsHitTesting(false)
