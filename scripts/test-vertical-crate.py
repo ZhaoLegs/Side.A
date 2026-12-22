@@ -11,7 +11,7 @@ assert 'translation: v.translation.height' in source and 'v.predictedEndTranslat
     'vertical drag must agree with landing'
 assert 'position: engine.verticalPosition' in source and 'vertical ? engine.dragStartSlot' in source
 assert 'engine.edgeLanding ??' in source, 'an edge pull must take priority over projected momentum'
-assert '.zIndex(pose.stackOrder)' in source and 'rack.hit(at: v.startLocation, in: poses)' in source
+assert '.zIndex(pose.stackOrder)' in source and 'rack?.hit(at: v.startLocation, in: poses)' in source
 spec = importlib.util.spec_from_file_location('motion', Path(__file__).with_name('check-crate-motion.py'))
 motion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(motion)
@@ -22,18 +22,24 @@ assert 'HomeCrateTitles(collection: items[current]' in titles
 assert 'HomeCrateTitles(' not in shelf.replace(titles, '') and 'Text(album.' not in shelf, \
     'only the diagonal shelf displays standalone album titles'
 drag = motion.block(shelf, 'private func crateDrag(')
-assert 'casePress.begin(itemIDs[hit.index])' in motion.block(drag, '.onChanged {')
-assert 'hypot(dx, dy) >= 10 { casePress.cancel() }' in drag
-assert motion.block(drag, '.onEnded {').count('casePress.release {') == 2
+assert 'dragState.tap = pressed.flatMap { engine.tap(at: $0.index) }' in motion.block(drag, '.onChanged {')
+move = motion.block(drag, 'if dragState.tap != nil')
+assert 'guard hypot(dx, dy) >= 10 else { return }' in move
+assert 'casePress.cancel()' in move and 'dragState.cancelTap()' in move
+assert 'tap = nil' in motion.block(source, 'func cancelTap()')
+end = motion.block(drag, '.onEnded {')
+assert 'finishCrateTap(tap)' in motion.block(end, 'if travel < 10, let tap = dragState.tap')
+assert 'onOpen(' not in drag and 'openCurrent()' not in drag, 'blank space and drags cannot open an album'
 assert 'casePress.target == itemIDs[pose.index]' in shelf
 assert 'x: pose.bounds.midX * (1 - pressScale), y: pose.bounds.midY * (1 - pressScale)' in shelf
 assert 'startW: pose.caseW * pressScale' in shelf
 assert '.init(progress, startW)' in motion.block(source, 'private struct CrateFreePlayStage:')
 assert 'vertical ? rack?.hit(at: v.startLocation, in: poses)' in drag
 assert 'poses.first(where: { $0.contains(v.startLocation) })' in drag
-hold = motion.block(drag, 'if !engine.wasCoasting, let hit = pressed')
-assert 'turnPreview(at: hit.index)' in motion.block(hold, 'if vertical {')
-assert 'freePlayAlbumID = albumID' in hold and 'freePlayInertia.reset(showBack: true)' in hold
+hold = motion.block(drag, 'if let tap = dragState.tap, tap.canOpen')
+assert 'casePress.begin(tap.albumID)' in hold and 'engine.tap(at: tap.index) == tap' in hold
+assert 'turnPreview(at: tap.index)' in motion.block(hold, 'if vertical {')
+assert 'freePlayAlbumID = tap.albumID' in hold and 'freePlayInertia.reset(showBack: true)' in hold
 assert 'freePlayPhase = .presentingBack' in hold
 turn = motion.block(shelf, 'if phase == .presentingBack')
 feedback = 'dragState.feedback.play(.turning, duration: Motion.flipDuration)'
@@ -41,7 +47,7 @@ assert shelf.count(feedback) == 1 and feedback in motion.block(turn, 'if !reduce
 assert turn.index(feedback) < turn.index('withAnimation(')
 assert 'dragState.feedback.stop()' in motion.block(shelf, 'private func dismissFreePlay()')
 assert 'dragState.feedback.stop()' in motion.block(shelf, 'private func clearPreview()')
-assert 'vertical || hit.index == engine.chosen' in hold, 'only the selected horizontal CD can expand'
+assert end.index('if let held = dragState.heldIndex') < end.index('finishCrateTap(tap)')
 assert 'MagnifyGesture(' not in shelf, 'spreading two fingers on the shelf must not start a preview'
 assert 'guard freePlayPhase == .expanded' in motion.block(shelf, 'private func freePlayUIKitPinch(')
 # A slot keeps its renderer and stacking order through the entire turn.
@@ -70,9 +76,8 @@ assert 'static let frontTabs = render([.tabs],' in motion.case_source
 assert 'static let rearCarrier = render([.tray],' in motion.case_source
 assert 'parts.contains(.spine) || parts.contains(.tray)' not in motion.case_source
 projection = stage[stage.index('let sight ='):stage.index('JewelCaseShell(')]
-assert 'guard hypot(dx, dy) >= 10 else { return }' in drag
-assert 'dragState.cancelHold()' in motion.block(drag, '.onEnded { v in')
-assert 'previewAngles[itemIDs[pose.index]]' in shelf and 'turnPreview(at: hit.index)' in shelf
+assert 'dragState.cancelTap()' in motion.block(shelf, 'private func endCrateDrag()')
+assert 'previewAngles[itemIDs[pose.index]]' in shelf and 'turnPreview(at: tap.index)' in shelf
 assert '.modifier(VerticalCrateFade(enabled: vertical))' in shelf
 turned = motion.block(shelf, 'if let angle {')
 layers = motion.block(turned, 'ZStack(alignment: .topLeading)')
@@ -259,7 +264,7 @@ for size in sizes {
             let y = above ? wing.bounds.minY + 1 : wing.bounds.maxY - 1
             if y > 4 && y < size.height - 4 {
                 check(rack.hit(at: CGPoint(x: center.x, y: y), in: idle)?.index == wing.index,
-                      "the visible edge opens the corresponding album")
+                      "the visible edge targets the corresponding album for selection")
             }
             let cornerY = above ? wing.faceBL.y - 1 : wing.faceTL.y + 1
             check(!wing.contains(CGPoint(x: wing.bounds.minX + 1, y: cornerY))

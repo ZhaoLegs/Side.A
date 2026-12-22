@@ -3214,6 +3214,20 @@ private final class VinyleCrateEngine: ObservableObject {
         return pulls[i]
     }
 
+    /// Capture the visible case and its role before a focus change can turn
+    /// the same touch into an open. The vertical rack presents its center face.
+    struct Tap: Equatable {
+        let index: Int
+        let albumID: String
+        let canOpen: Bool
+    }
+
+    func tap(at index: Int) -> Tap? {
+        guard !wasCoasting, albumIDs.indices.contains(index) else { return nil }
+        return Tap(index: index, albumID: albumIDs[index],
+                   canOpen: chosen == index && (vertical || pull(index) >= VS.seuil))
+    }
+
     func neighborPull(_ i: Int) -> CGFloat {
         let n = count
         guard n > 0 else { return 0 }
@@ -4293,31 +4307,30 @@ struct HomeCrateStackView: View {
                     dragState.heldIndex = nil
                     let pressed = vertical ? rack?.hit(at: v.startLocation, in: poses)
                         : poses.first(where: { $0.contains(v.startLocation) })
-                    // Hold this pose until the tap, drag or turn takes ownership.
-                    if !engine.wasCoasting, !reduceMotion, let hit = pressed, itemIDs.indices.contains(hit.index) {
-                        casePress.begin(itemIDs[hit.index])
-                    }
-                    if !engine.wasCoasting, let hit = pressed, itemIDs.indices.contains(hit.index),
-                       vertical || hit.index == engine.chosen {
-                        let albumID = itemIDs[hit.index]
+                    dragState.tap = pressed.flatMap { engine.tap(at: $0.index) }
+                    if let tap = dragState.tap, tap.canOpen {
+                        if !reduceMotion { casePress.begin(tap.albumID) }
                         dragState.hold = Task { @MainActor in
                             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                            guard !Task.isCancelled, dragState.origin != nil else { return }
+                            guard !Task.isCancelled, dragState.origin != nil,
+                                  engine.tap(at: tap.index) == tap else { return }
                             if vertical {
-                                dragState.heldIndex = hit.index
+                                dragState.heldIndex = tap.index
                                 casePress.cancel()
-                                turnPreview(at: hit.index)
+                                turnPreview(at: tap.index)
                             } else {
-                                guard freePlayPhase == .idle, shouldRunEngine,
-                                      hit.index == engine.chosen else { return }
+                                guard freePlayPhase == .idle, shouldRunEngine else { return }
                                 cancelCrateDrag()
                                 engine.vitesse = 0
-                                freePlayAlbumID = albumID
+                                freePlayAlbumID = tap.albumID
                                 freePlayInertia.reset(showBack: true)
                                 freePlayProgress = 0
                                 freePlayPhase = .presentingBack
                             }
                         }
+                    } else {
+                        // A new selection or a blank touch supersedes a delayed open.
+                        casePress.cancel()
                     }
                     browseTargetID = nil
                     dragging = true
@@ -4328,10 +4341,10 @@ struct HomeCrateStackView: View {
                 let dx = v.translation.width
                 let dy = v.translation.height
                 guard dragState.heldIndex == nil else { return }
-                if casePress.target != nil, hypot(dx, dy) >= 10 { casePress.cancel() }
-                if dragState.hold != nil {
+                if dragState.tap != nil {
                     guard hypot(dx, dy) >= 10 else { return }
-                    dragState.cancelHold()
+                    casePress.cancel()
+                    dragState.cancelTap()
                 }
                 if let rack, let base = dragState.scrollBase {
                     let from = base
@@ -4354,30 +4367,21 @@ struct HomeCrateStackView: View {
             .onEnded { v in
                 guard dragState.origin != nil, freePlayPhase == .idle else { return }
                 let travel = hypot(v.translation.width, v.translation.height)
-                if let rack, let base = dragState.scrollBase {
-                    if let held = dragState.heldIndex {
-                        cancelCrateDrag(landing: held)
-                        return
-                    }
-                    let from = base
-                    // Crossing the drag threshold cancels the press for good,
-                    // even if an edge pull ends right back at its starting point.
-                    let tap = dragState.hold != nil && travel < 10 && !engine.wasCoasting
-                    let target = rack.landing(from: from, translation: v.translation.height,
-                                              predicted: tap ? 0 : v.predictedEndTranslation.height)
-                    cancelCrateDrag(landing: target)
-                    if tap, let hit = rack.hit(at: v.startLocation, in: poses),
-                       items.indices.contains(hit.index) {
-                        casePress.release {
-                            if previewAngles[itemIDs[hit.index]] != nil { turnPreview(at: hit.index) }
-                            else { onOpen(items[hit.index]) }
-                        }
-                    } else {
-                        casePress.cancel()
-                    }
+                if let held = dragState.heldIndex {
+                    cancelCrateDrag(landing: held)
                     return
                 }
-                dragState.cancelHold()
+                if travel < 10, let tap = dragState.tap {
+                    endCrateDrag()
+                    finishCrateTap(tap)
+                    return
+                }
+                if let rack, let base = dragState.scrollBase {
+                    let target = rack.landing(from: base, translation: v.translation.height,
+                                              predicted: v.predictedEndTranslation.height)
+                    cancelCrateDrag(landing: target)
+                    return
+                }
                 let axis = camera.filAxis
                 if let base = dragState.scrollBase {
                     let along = (v.translation.width * axis.dx + v.translation.height * axis.dy) * VS.drag
@@ -4385,43 +4389,43 @@ struct HomeCrateStackView: View {
                     engine.clampScroll()
                 }
                 // entrees.js relacher: vitesse = last move's along * 1.6
-                engine.vitesse = dragState.lastAlongDelta * 1.6
-                let coasting = engine.wasCoasting
-                dragState.origin = nil
-                dragState.scrollBase = nil
-                dragging = false
-                dragState.lastAlongDelta = 0
-                if travel < 10 {
-                    engine.vitesse = 0
-                    if !coasting, freePlayPhase == .idle {
-                        // The frontmost case has the lowest index. Keep the
-                        // focused album as the fallback for empty space.
-                        casePress.release {
-                            if let hit = poses.first(where: { $0.contains(v.startLocation) }),
-                               hit.index != current, items.indices.contains(hit.index) {
-                                onOpen(items[hit.index])
-                            } else {
-                                openCurrent()
-                            }
-                        }
-                    }
-                } else {
-                    casePress.cancel()
-                }
+                engine.vitesse = travel < 10 ? 0 : dragState.lastAlongDelta * 1.6
+                cancelCrateDrag()
                 engine.wake()
             }
     }
 
+    private func finishCrateTap(_ tap: VinyleCrateEngine.Tap) {
+        guard isActive, engine.tap(at: tap.index) == tap else {
+            casePress.cancel()
+            return
+        }
+        guard tap.canOpen else {
+            jump(to: tap.index, glide: true)
+            return
+        }
+        casePress.release {
+            // The press animation can finish after selection or the library changed.
+            guard engine.tap(at: tap.index) == tap else { return }
+            if vertical, previewAngles[tap.albumID] != nil { turnPreview(at: tap.index) }
+            else { openCurrent() }
+        }
+    }
+
     private func cancelCrateDrag(landing: Int? = nil) {
-        if landing == nil { casePress.cancel() }
+        casePress.cancel()
         let snap = vertical && dragging
-        dragState.cancelHold()
+        endCrateDrag()
+        if snap { jump(to: engine.edgeLanding ?? landing ?? current, glide: landing != nil) }
+    }
+
+    private func endCrateDrag() {
+        dragState.cancelTap()
         dragState.heldIndex = nil
         dragging = false
         dragState.origin = nil
         dragState.scrollBase = nil
         dragState.lastAlongDelta = 0
-        if snap { jump(to: engine.edgeLanding ?? landing ?? current, glide: landing != nil) }
     }
 
     private func jump(to index: Int, glide: Bool = false) {
@@ -4467,8 +4471,8 @@ struct HomeCrateStackView: View {
            let index = itemIDs.firstIndex(of: id), items.indices.contains(index) {
             freePlayInertia.grab()
             onOpen(items[index])
-        } else if freePlayPhase == .idle, items.indices.contains(current) {
-            onOpen(items[current])
+        } else if freePlayPhase == .idle, let index = engine.chosen, items.indices.contains(index) {
+            onOpen(items[index])
         }
     }
 
@@ -4548,9 +4552,14 @@ struct HomeCrateStackView: View {
 /// Touch bookkeeping is consumed by the engine, not by the view layout.
 /// Only drag start/end invalidate SwiftUI; position publishes at display rate.
 private final class CrateDragState {
+    var tap: VinyleCrateEngine.Tap?
     var hold: Task<Void, Never>?
     var heldIndex: Int?
     lazy var feedback = CaseMotionHaptics()
+    func cancelTap() {
+        tap = nil
+        cancelHold()
+    }
     func cancelHold() {
         hold?.cancel()
         hold = nil

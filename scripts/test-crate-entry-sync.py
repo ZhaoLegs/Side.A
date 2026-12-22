@@ -32,7 +32,8 @@ orientation = motion.block(engine_callbacks, ".onChange(of: vertical)")
 assert "revealAxis = nil" in orientation and "clearPreview()" in orientation and "cancelCrateDrag()" in orientation
 assert "engine.vertical = vertical" in orientation and "engine.positionInitially(on: index)" in orientation
 assert "poses.first(where: { $0.contains(v.startLocation) })" in shelf
-assert "onOpen(items[hit.index])" in shelf and "onOpen(items[current])" in shelf
+drag = motion.block(shelf, "private func crateDrag(")
+assert "onOpen(" not in drag and "finishCrateTap(tap)" in drag
 assert "CrateFocusFrameKey" not in shelf and "CrateOpenQuad" not in shelf
 assert "@State private var cratePlaybackFollow = CratePlaybackFollowState()" in library, (
     "Playback-follow history must survive a HomeCrateStackView rebuild"
@@ -51,6 +52,9 @@ production = (
     + "\n" + motion.block(crate, "struct CratePlaybackFollowState")
     + "\n" + motion.block(crate, "private enum CrateFreePlayPhase:").replace("private ", "")
     + "\n" + motion.extract(crate, "New")
+    + "\n" + motion.extract_vertical(crate, "New")
+    + "\ntypealias VS = NewVS\ntypealias VinyleCrateEngine = NewVinyleCrateEngine\n"
+    + motion.block(crate, "final class CrateDragState").replace("lazy var feedback = CaseMotionHaptics()", "")
     + "\nfunc L(_ s: String) -> String { s }\n" + motion.block(library, "enum HomeLayout:")
 )
 support = motion.SUPPORT.replace(
@@ -101,8 +105,28 @@ final class LibraryHarness {
     var miniAlbumID: String? {{ suggestedCollection?.id }}
 }}
 """ + r"""
+struct Touch {
+    let startLocation: CGPoint
+    var translation = CGSize.zero
+    var predictedEndTranslation: CGSize { translation }
+}
+final class Press {
+    var beforeRelease: (() -> Void)?
+    func begin(_ id: String) {}
+    func cancel() {}
+    func release(_ action: () -> Void) { beforeRelease?(); action() }
+}
 final class CrateHarness {
     let engine = NewVinyleCrateEngine()
+    let camera = NewVinyleCamera(width: 402, height: 700)
+    let dragState = CrateDragState()
+    let casePress = Press()
+    var vertical: Bool { engine.vertical }
+    var reduceMotion: Bool { engine.reduceMotion }
+    var shouldRunEngine: Bool { isActive }
+    var browseTargetID: String?
+    var previewAngles: [String: Double] = [:]
+    func turnPreview(at index: Int) { previewAngles[itemIDs[index]] = nil }
     var items: [MusicCollection] = []
     var itemIDs: [String] { items.map(\.id) }
     var isActive = true
@@ -121,7 +145,7 @@ final class CrateHarness {
     var opened: [String] = []
     var current: Int { engine.chosen ?? 0 }
     func grab() { spinning = false }
-    func reset() { grab() }
+    func reset(showBack: Bool = false) { grab() }
     func onFreePlayChange(_ shown: Bool) { previewHidesControls = shown }
     func onOpen(_ album: MusicCollection) { opened.append(album.id) }
     func withoutAnimation(_ body: () -> Void) { body() }
@@ -129,8 +153,16 @@ final class CrateHarness {
     func reportMotion() {}
     func reportFocus() {}
 """ + "\n".join(motion.block(shelf, method).replace("private ", "") for method in (
-    "private func followPlayback()", "private func hardResetFreePlay()", "private func openCurrent()"
+    "private func followPlayback()", "private func hardResetFreePlay()", "private func openCurrent()",
+    "private func jump(to index:", "private func finishCrateTap(", "private func endCrateDrag()",
+    "private func cancelCrateDrag("
 )) + f"""
+    func changed(_ v: Touch, poses: [NewCratePose], rack: VerticalCrate?) {{
+        {callback(drag, '.onChanged')}
+    }}
+    func ended(_ v: Touch, rack: VerticalCrate?) {{
+        {callback(drag, '.onEnded')}
+    }}
     func changeActive(_ active: Bool) {{
         isActive = active
         {activation}
@@ -195,7 +227,89 @@ for pose in poses {
         hitIndices.insert(hit.index)
     }
 }
-check(hitIndices.count > 2, "an exposed neighboring cover must be tappable independently")
+check(hitIndices.count > 2, "exposed neighboring covers must remain selectable")
+
+// Feed both gesture callbacks with the actual projected cases and selection springs.
+for vertical in [false, true] {
+    for reduced in [false, true] {
+        let shelf = CrateHarness(), size = CGSize(width: 402, height: 700)
+        let rack = vertical ? VerticalCrate(size: size, leading: 0, trailing: 0) : nil
+        shelf.items = albums
+        let engine = shelf.engine
+        engine.vertical = vertical
+        engine.reduceMotion = reduced
+        engine.sFocal = camera.sampleFocal()
+        engine.prepare(ids: shelf.itemIDs)
+        engine.positionInitially(on: 1)
+        shelf.settle()
+        func touch(_ index: Int?, dragBack: Bool = false, repeatImmediately: Bool = false) {
+            let poses = rack?.poses(count: 3, position: engine.verticalPosition)
+                ?? NewCrateLayout(camera: camera, engine: engine, count: 3).poses(in: size)
+            var point = CGPoint.zero
+            if let index {
+                let pose = poses.first { $0.index == index }!
+                // Neighbors overlap. Tap the exposed edge, not the covered center.
+                if vertical {
+                    let y = index == engine.chosen ? pose.bounds.midY :
+                        (index < engine.chosen! ? pose.bounds.minY + 3 : pose.bounds.maxY - 3)
+                    point = CGPoint(x: pose.bounds.midX, y: y)
+                } else {
+                    let t = CATransform3DGetAffineTransform(pose.face)
+                    let y = index == engine.chosen ? pose.caseH / 2 : 3
+                    point = CGPoint(x: pose.caseW / 2, y: y).applying(t)
+                }
+            }
+            var v = Touch(startLocation: point)
+            shelf.changed(v, poses: poses, rack: rack)
+            check(shelf.dragState.tap?.index == index,
+                  "wrong case at \(point), vertical=\(vertical), expected=\(String(describing: index))")
+            if index != engine.chosen {
+                check(shelf.dragState.hold == nil, "a neighbor must not start a flip or enlarged preview")
+            }
+            if dragBack {
+                v.translation = CGSize(width: 18, height: 12)
+                shelf.changed(v, poses: poses, rack: rack)
+                v.translation = .zero
+                shelf.changed(v, poses: poses, rack: rack)
+            }
+            shelf.ended(v, rack: rack)
+            if repeatImmediately {
+                shelf.changed(v, poses: poses, rack: rack)
+                check(shelf.dragState.tap == nil, "a second touch during travel cannot open a CD")
+                shelf.ended(v, rack: rack)
+            }
+            shelf.settle()
+        }
+        touch(nil)
+        touch(1, dragBack: true)
+        check(shelf.opened.isEmpty && engine.chosen == 1, "blank space or a returning drag opened a CD")
+        if !reduced {
+            touch(0, repeatImmediately: true)
+            check(shelf.opened.isEmpty, "rapid taps before the case moves must not open a CD")
+            engine.focus(on: 1)
+            shelf.settle()
+        }
+        touch(0)
+        check(shelf.opened.isEmpty && engine.chosen == 0, "first tap only selects the neighbor")
+        touch(0)
+        check(shelf.opened == ["a"], "second tap opens the newly selected album once")
+        touch(1)
+        check(shelf.opened == ["a"] && engine.chosen == 1, "selecting another album never opens it")
+        if vertical {
+            shelf.previewAngles["b"] = 180
+            touch(1)
+            check(shelf.previewAngles.isEmpty && shelf.opened == ["a"], "tapping a back flips it to the front")
+        }
+        shelf.casePress.beforeRelease = {
+            engine.prepare(ids: ["a", "replacement", "c"])
+            engine.positionInitially(on: 1)
+            shelf.settle()
+        }
+        touch(1)
+        shelf.casePress.beforeRelease = nil
+        check(shelf.opened == ["a"], "a replaced album must not receive a pending tap")
+    }
+}
 home.items = albums
 home.engine.prepare(count: albums.count)
 home.engine.recenterOnMiddle()
@@ -260,7 +374,7 @@ if !failures.isEmpty {
     for failure in failures { print("FAIL: \(failure)") }
     exit(1)
 }
-print("PASS: single-home focus, current-song entry, deferred skips, drag and CD pull")
+print("PASS: two-step CD taps on both racks, blank space, drags, reduced motion, focus and playback follow")
 """
 
 with tempfile.TemporaryDirectory(prefix="vinyl-crate-entry-") as temp:
