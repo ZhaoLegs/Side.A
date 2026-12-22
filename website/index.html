@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Side.A · Apple Music 的随身唱片架</title>
+  <meta name="description" content="Side.A 将你的 Apple Music 资料库变成随身唱片架。翻找专辑，打开 CD 盒，跟着歌词听。适用于 iPhone 和 iPad。">
+  <link rel="icon" href="disc.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="stylesheet" href="home.css">
+  <script src="language.js"></script>
+  <script src="film.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="intro">
+      <div class="identity">
+        <img src="disc.png" class="icon" width="84" height="84" alt="">
+        <h1>Side<span>.</span>A</h1>
+      </div>
+      <p><span lang="zh-Hans">把 Apple Music 变成随身唱片架。</span><span lang="en">A CD shelf for your Apple Music library.</span></p>
+      <button id="play" type="button" aria-controls="film" aria-describedby="usage" hidden>
+        <svg aria-hidden="true" viewBox="-12 -12 42 42" width="42" height="42">
+          <circle cx="9" cy="9" r="15" fill="currentColor"/>
+          <circle id="progress" cx="9" cy="9" r="18" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" fill="none" stroke="currentColor" stroke-width="1.5" transform="rotate(-90 9 9)"/>
+          <path class="triangle" d="M3.8 3.57C3.8 2.04 5.02 1.39 6.23 2.14l9.03 5.55c1.12.69 1.12 1.93 0 2.62l-9.03 5.55c-1.21.75-2.43.1-2.43-1.43Z"/>
+          <path class="bars" d="M3 3Q3 2 4 2H6.2Q7.2 2 7.2 3V15Q7.2 16 6.2 16H4Q3 16 3 15ZM10.8 3Q10.8 2 11.8 2H14Q15 2 15 3V15Q15 16 14 16H11.8Q10.8 16 10.8 15Z"/>
+        </svg>
+        <span id="label"></span>
+      </button>
+      <span id="usage" hidden></span>
+      <a id="fallback" hidden href="assets/film.mp4"><span lang="zh-Hans">打开演示视频 ↗</span><span lang="en">Open video ↗</span></a>
+      <noscript><a href="assets/film.mp4">观看演示 / Watch demo</a></noscript>
+    </div>
+    <div class="device">
+      <div class="keys" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="screen">
+        <video id="film" src="assets/film.mp4" width="816" height="1774" playsinline disablepictureinpicture preload="none" poster="assets/start.webp" aria-label="Side.A 专辑浏览、开盒播放和同步歌词演示">
+          <track kind="captions" srclang="zh" label="简体中文" src="assets/zh.vtt">
+          <track kind="captions" srclang="en" label="English" src="assets/en.vtt">
+        </video>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <nav>
+      <a href="support/index.html"><span lang="zh-Hans">支持</span><span lang="en">Support</span></a>
+      <a href="privacy/index.html"><span lang="zh-Hans">隐私</span><span lang="en">Privacy</span></a>
+      <a class="locale" href="?lang=en" lang="en" hreflang="en">English</a>
+      <a class="locale" href="?lang=zh" lang="zh-Hans" hreflang="zh-Hans">简体中文</a>
+    </nav>
+  </footer>
+</body>
+</html>

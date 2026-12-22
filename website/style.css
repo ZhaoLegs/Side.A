@@ -1,0 +1,118 @@
+/* Side.A DesignTokens — use the app's paper, ink, type and content inset. */
+:root {
+  color-scheme: light dark;
+  --ink: #1a1a1c;
+  --paper: #f4f1ee;
+  --secondary: #8b8783;
+  --accent: #8fd694;
+  --muted: color-mix(in srgb, var(--ink) 45%, var(--secondary));
+  --rule: color-mix(in srgb, var(--ink) 15%, transparent);
+  --inset: 22px;
+  --subhead: .875rem;
+  --title: 1.375rem;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Segoe UI", sans-serif;
+  line-height: 1.65;
+  color: var(--ink);
+  background: var(--paper);
+}
+html[data-language="en"] body [lang="zh-Hans"]:not(.language),
+html[data-language="zh"] body [lang="en"]:not(.language),
+html[data-language="en"] .language[lang="en"],
+html[data-language="zh"] .language[lang="zh-Hans"],
+html:not([data-language]) .language { display: none }
+* { box-sizing: border-box }
+body {
+  max-width: 46rem;
+  margin: auto;
+  padding: env(safe-area-inset-top) max(var(--inset), env(safe-area-inset-right))
+    env(safe-area-inset-bottom) max(var(--inset), env(safe-area-inset-left));
+  overflow-wrap: anywhere;
+}
+header, footer, nav, .brand, .intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+header, footer, nav { flex-wrap: wrap }
+header, footer { padding: var(--inset) 0; font-size: var(--subhead) }
+header { border-bottom: 1px solid var(--rule) }
+footer { border-top: 1px solid var(--rule); color: var(--muted) }
+a { color: inherit; text-underline-offset: .2em }
+a:focus-visible, summary:focus-visible { outline: 2px solid; outline-offset: 4px }
+header a, footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+}
+.brand { font-size: var(--title); font-weight: 700; letter-spacing: -.04em; gap: 6px; margin-left: -5px }
+.language { border: 1px solid var(--rule); border-radius: 28px; padding: 0 18px }
+img { display: block; mix-blend-mode: multiply }
+.intro { padding: 32px 0; min-height: 12rem }
+.intro img { width: min(30%, 180px); height: auto; margin-right: -2.5% }
+h1, h2, h3, p, ul, ol { margin: 0 }
+h1 { font-size: 2rem; letter-spacing: -.03em; line-height: 1.2; font-weight: 800; text-wrap: balance }
+h2 { font-size: var(--title); font-weight: 600; line-height: 1.35; letter-spacing: -.02em }
+h3 { font-size: 1rem; font-weight: 600; margin-top: 22px }
+.contact { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 8px }
+.contact::after { content: "↗"; font-size: var(--subhead) }
+section { counter-reset: track }
+details { counter-increment: track; border-bottom: 1px solid var(--rule) }
+details:first-of-type { margin-top: 16px; border-top: 1px solid var(--rule) }
+summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.4rem 1fr 1.3rem;
+  align-items: center;
+  min-height: 66px;
+  padding: 16px 0;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+  list-style: none;
+}
+summary::-webkit-details-marker { display: none }
+summary::before {
+  content: counter(track, decimal-leading-zero);
+  color: var(--muted);
+  font: 400 var(--subhead)/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+summary::after {
+  content: "";
+  width: 16px;
+  height: 16px;
+  justify-self: end;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
+}
+details[open] summary::after { background-size: 100% 1.5px, 0 0 }
+details p { margin: 0 1.3rem 12px 2.4rem; color: var(--muted) }
+details p:last-child { padding-bottom: 10px }
+aside, .policy { padding: 48px 0 }
+aside p, .policy p, .policy ul, .policy ol { margin-top: 12px }
+aside p, .date { color: var(--muted) }
+.date { font-size: var(--subhead) }
+article + article { margin-top: 48px }
+.policy h2 { margin-top: 36px }
+.policy li + li { margin-top: 8px }
+.policy ol, .policy ul { padding-left: 1.4rem }
+@media (hover: hover) {
+  nav a:not(.language):hover, footer a:hover { text-decoration: underline }
+  .language:hover { border-color: var(--secondary) }
+  summary:hover::after, .contact:hover { color: var(--muted) }
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #f2f0ed; --paper: #1c1b1a; --secondary: #a8a49f; --accent: #a3e3a8 }
+  img { mix-blend-mode: normal; clip-path: circle(38.7% at 50% 48.1%) }
+}
+@media (max-width: 24rem) {
+  header, nav { gap: 10px }
+  .language { padding: 0 12px }
+  .intro { gap: 8px; min-height: 10rem }
+  .intro img { width: 24% }
+}
+@media (forced-colors: active) {
+  summary::after { content: "+"; background: none; line-height: 1 }
+  details[open] summary::after { content: "−" }
+}
